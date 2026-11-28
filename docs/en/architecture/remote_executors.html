@@ -207,6 +207,13 @@ before anything is touched, a missing folder is created, and the source is
 removed only after the file has its new name on the same disk or a verified
 copy exists.</p>
 
+<p>A move's destination template uses each file's values: an absolute path
+can start the destination, but embedding it after another part causes that
+row to be refused and counted in the question before consent. In long jobs,
+when a name is already taken, that file stays in place and the other files
+continue. The answer counts moved and unmoved files and states the reason;
+later steps of the plan remain stopped. Undo restores the successful moves.</p>
+
 <p>Writing or copying on the server also creates missing destination folders
 within granted rights; when folder creation is disabled, the parent must
 already exist. Undo removes the files first, then the created folders, deepest

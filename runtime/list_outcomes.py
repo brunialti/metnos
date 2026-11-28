@@ -7,6 +7,7 @@ def reasons(rows):
     from messages import get as message
     groups = Counter()
     fixed = {message(key) for key in ("MSG_MOVE_CAUSE_FOLDER", "MSG_MOVE_CAUSE_SYSTEM_FILE")}
+    name_taken = message("MSG_MOVE_CAUSE_NAME_TAKEN")
     for row in rows:
         code = str(row.get("error_code") or row.get("error_class") or "")
         category = ("TIME" if code in {"timeout", "remote_timeout", "ERR_FS_REQUEST_EXPIRED",
@@ -14,8 +15,10 @@ def reasons(rows):
                     "PERMISSION" if code in {"permission_denied", "ERR_FS_PERMISSION_REQUIRED"} else
                     "CHANGED" if code == "ERR_FS_SOURCE_CHANGED" else
                     "FIXED" if code in {"unsafe_target", "ERR_REFUSE_MOVE"} else "OTHER")
-        groups[row["error"] if code == "ERR_REFUSE_MOVE" and row.get("error") in fixed else category] += 1
-    return "; ".join(message("MSG_LIST_REFUSED_CAUSE", count=count, cause=name) if name in fixed
+        groups[row["error"] if (code == "ERR_REFUSE_MOVE" and row.get("error") in fixed
+                                or row.get("error_class") == "conflict" and row.get("error") == name_taken)
+               else category] += 1
+    return "; ".join(message("MSG_LIST_REFUSED_CAUSE", count=count, cause=name) if name in fixed or name == name_taken
                      else message("MSG_LIST_CAUSE_" + name, count=count)
                      for name, count in sorted(groups.items()))
 

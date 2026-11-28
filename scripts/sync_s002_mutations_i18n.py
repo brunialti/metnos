@@ -8,6 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import sync_undo_request_i18n as seed
 
 TRANSLATIONS = {
+    "MSG_MOVE_CAUSE_ABSOLUTE_TEMPLATE": (
+        "il modello di destinazione inserisce un percorso assoluto dopo un’altra parte",
+        "the destination template inserts an absolute path after another part"),
     "MSG_LRE_STOPPED_ROWS": (
         "Operazioni sui file già completate: {done}. Effetti da verificare: {uncertain}. Scrivi «annulla» per riportare i file riconosciuti al loro posto.",
         "File operations already completed: {done}. Effects needing verification: {uncertain}. Say “undo” to return the recognized files to their original location."),

@@ -50,6 +50,9 @@ TRANSLATIONS = {
     "UI_DURABLE_CAUSE_TIMEOUT": ("Tempo scaduto", "Timed out"),
     "UI_DURABLE_CAUSE_REFUSED_FOLDER": ("È una cartella", "It is a folder"),
     "UI_DURABLE_CAUSE_REFUSED_SYSTEM_FILE": ("È un file di sistema", "It is a system file"),
+    "UI_DURABLE_CAUSE_CONFLICT": (
+        "nella cartella di destinazione c'è già un file con lo stesso nome",
+        "the destination folder already has a file with the same name"),
     "MSG_LRE_REMOVAL_NOT_DONE": (
         "Non ho eseguito la cancellazione: manca la tua conferma.",
         "I did not delete anything: your confirmation is needed."),

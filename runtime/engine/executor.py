@@ -3525,7 +3525,6 @@ class Executor:
                 result.final_kind = "error"
                 if r.get("_list_partial_notice"):
                     if ((runtime_ctx or {}).get("_gate_approved") and r.get("fail_count") == len(r.get("failed", []))
-                            and all(row.get("error_code") == "ERR_REFUSE_MOVE" for row in r["failed"])
                             and not any(r.get(key) for key in ("error_class", "error_code", "error"))):
                         result.final_kind = "answer"
                     result.final_text = r["_list_partial_notice"]

@@ -306,26 +306,22 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
             if native:
                 reply = server.execute(owner, manifest, item_args, turn_id,
                     timeout_s=_remaining(deadline), authority=authority, source_fd=source_fd)
-                if not reply.get('ok'):
-                    raise permissions.PermissionError(reply.get('error_code', 'ERR_FS_IO'))
-                if args.get('_row_observe') and not reply.get('results'):
-                    continue
-                entry = reply.get('entries' if operation == 'read' else 'results', [])[0]
             else:
                 remaining = _remaining(deadline)
                 sent = True
                 reply = _exchange(binding, message, authority, timeout_s=remaining, source_fd=source_fd)
                 sent = any(row.get('_unsure') for row in reply.get('failed', []))
-                entries = reply.get('entries' if operation == 'read' else 'results', [])
-                if reply.get('ok') and args.get('_row_observe') and not entries:
-                    continue
-                if not reply.get('ok') or len(entries) != 1:
-                    code = reply.get('error_code', 'ERR_FS_IO')
-                    # A move names two causes in the tool's own codes; the
-                    # words are always this service's, never the host's.
-                    code = {tool: closed for closed, tool in server._MOVE_CAUSES.items()}.get(code, code)
-                    raise permissions.PermissionError(code if code in permissions.ERROR_CODES else 'ERR_FS_IO')
-                entry = entries[0]
+            entries = reply.get('entries' if operation == 'read' else 'results', [])
+            if reply.get('ok') and args.get('_row_observe') and not entries:
+                continue
+            if not reply.get('ok') or len(entries) != 1:
+                rows = reply.get('failed') or []
+                code = reply.get('error_code') or (rows[0].get('error_code') if len(rows) == 1 else 'ERR_FS_IO')
+                # A move names two causes in the tool's own codes; the
+                # words are always this service's, never the host's.
+                code = {tool: closed for closed, tool in server._MOVE_CAUSES.items()}.get(code, code)
+                raise permissions.PermissionError(code if code in permissions.ERROR_CODES else 'ERR_FS_IO')
+            entry = entries[0]
             if operation in {'copy', 'write', 'delete', 'mkdir', 'move'}:
                 entry['_filesystem_backend'] = 'native' if native else 'host'
             results.append(entry)

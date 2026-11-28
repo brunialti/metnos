@@ -278,11 +278,12 @@ def fixed_refusal_preview(owner, manifest, args):
     from messages import get as message
     # These are the tool's own fixed, translated reasons, not a second
     # classifier. Other validation failures keep their bounded category.
-    fixed = Counter(row["error"] for row in refused if row["refused"] == "ERR_REFUSE_MOVE")
+    fixed = Counter(row["error"] for row in refused if row["refused"] == "ERR_REFUSE_MOVE"
+                    or row["error"] == message("MSG_MOVE_CAUSE_ABSOLUTE_TEMPLATE"))
     detail = [message("MSG_MUTATION_QUESTION_CAUSE", count=count, cause=cause)
               for cause, count in fixed.items()]
     other = reasons([{"error_code": row["refused"]} for row in refused
-                     if row["refused"] != "ERR_REFUSE_MOVE"])
+                     if row["error"] not in fixed])
     if other:
         detail.append(other)
     counts = Counter(item["partition"] for item, row in zip(args["entries"], rows)
@@ -322,10 +323,11 @@ def _settled_moves(owner, args):
             rows.append({"src": str(src), "refused": "ERR_REFUSE_MOVE", "error": _msg("MSG_MOVE_CAUSE_SYSTEM_FILE")})
             continue
         try:
-            destination = template.format(**local._entry_fields(entry, src))
+            destination = local._move_destination(template, local._entry_fields(entry, src))
         except (KeyError, IndexError, ValueError, AttributeError) as exc:
             rows.append({"src": str(src), "refused": "ERR_TEMPLATE_FAIL",
-                         "error": _msg("ERR_TEMPLATE_FAIL", stage="placeholder", reason=str(exc))})
+                         "error": str(exc) if str(exc) == _msg("MSG_MOVE_CAUSE_ABSOLUTE_TEMPLATE") else
+                         _msg("ERR_TEMPLATE_FAIL", stage="placeholder", reason=str(exc))})
             continue
         target = place(owner, destination)
         if target != _named_place(owner, destination):
@@ -1495,8 +1497,11 @@ def batch_result(owner, manifest, args, turn_id, operation, results, failed, *, 
     if operation == "move":
         from backends.files import local
         folders.sort(key=lambda folder: folder.count("/"), reverse=True)
+        for row in failed:
+            if row.get("error_code") == "ERR_DST_EXISTS":
+                row["error_class"] = local._MOVE_ERROR_CLASSES["ERR_DST_EXISTS"]
         value = local._move_result(results, failed, dirs_created=folders)
-        if failed and all(row.get("error_code") == "ERR_REFUSE_MOVE" for row in failed):
+        if failed and all(row.get("error_code") in {"ERR_REFUSE_MOVE", "ERR_DST_EXISTS"} for row in failed):
             for key in ("error", "error_code", "error_class"):
                 value.pop(key, None)  # Declared row refusals, not a failed invocation.
     else:
@@ -1664,6 +1669,11 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, autho
                             results.append(value)
                             continue
                     elif not args.get("_row_observe"):
+                        if operation == "move" and "dst" in spec:
+                            broker.check(spec["src"], "write")
+                            broker.check(spec["dst"], "write")
+                            if broker._present(spec["src"]) and broker._present(spec["dst"]):
+                                raise permissions.PermissionError("ERR_FS_DEST_EXISTS")
                         evidence = recognize_file(broker, args["_row_pattern"], spec)
                         saved = {"pattern": args["_row_pattern"], "evidence": evidence}
                         broker.authority.checkpoint({"index": ordinal, "item": spec,

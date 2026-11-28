@@ -3273,7 +3273,10 @@ def _ensure_verified_table_rows(final_message: str, steps: list) -> str:
                 or not result.get("contract_version") or not result.get("sheets")
                 or type(rows) is not int or rows < 0):
             continue
-        title = str(result.get("title") or Path(str(result.get("path") or "")).stem)
+        path = str(result.get("path") or "")
+        if path and final_message:
+            final_message = final_message.replace(path, _receipt_identity(path))
+        title = _receipt_identity(str(result.get("title") or Path(path).stem))
         if not title or (title, rows) in seen:
             continue
         seen.add((title, rows))

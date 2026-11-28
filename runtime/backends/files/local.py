@@ -1103,6 +1103,22 @@ def _entry_fields(entry, src_path):
     }
 
 
+def _move_destination(template, fields):
+    """Render once; an absolute field may start, never be embedded in a path."""
+    from string import Formatter
+    formatter, destination = Formatter(), ""
+    for literal, field, spec, conversion in formatter.parse(template):
+        destination += literal
+        if field is not None:
+            value, _ = formatter.get_field(field, (), fields)
+            if destination and isinstance(value, str) and (
+                    Path(value).is_absolute() or PureWindowsPath(value).is_absolute()):
+                raise ValueError(_msg("MSG_MOVE_CAUSE_ABSOLUTE_TEMPLATE"))
+            destination += formatter.format_field(formatter.convert_field(value, conversion),
+                                                   formatter.vformat(spec, (), fields))
+    return destination
+
+
 def _move_one(src_path, dst_path, overwrite, parents, copy=False):
     """Esegue lo spostamento (o la COPIA con copy=True); ritorna
     (ok, error, dirs_created). copy=True: src resta (usato dal reverse
@@ -1329,7 +1345,7 @@ def move(args: dict) -> dict:
             continue
         try:
             fields = _entry_fields(entry, src_path)
-            dst_str = dst_template.format(**fields)
+            dst_str = _move_destination(dst_template, fields)
         except KeyError as e:
             failed.append({"index": i, "src": str(src_path),
                            "error_code": "ERR_TEMPLATE_FAIL",
@@ -2842,6 +2858,7 @@ def write_spreadsheet(args: dict) -> dict:
     # accettiamo le entries (from_step) + le colonne e costruiamo la matrice qui.
     # Rows a producer rejected never enter the data; without Notes here, the
     # receipt declares them (no silent drop, §2.8).
+    create_args = args  # A new sheet keeps every row annotation for its verified Notes.
     args, row_actions = _split_record_actions(args, add_context=False)
     rejected_rows = sum(1 for action in row_actions if action["code"] == "MSG_TABLE_ROW_REJECTED")
     try:
@@ -2917,6 +2934,7 @@ def write_spreadsheet(args: dict) -> dict:
     sheet_name = (args.get("sheet_name") or "").strip()
     written_rows = rows
     prefixed_cells = 0
+    created_out = {}
     try:
         if _is_csv(path):
             import csv
@@ -2928,7 +2946,7 @@ def write_spreadsheet(args: dict) -> dict:
                 csv.writer(fh).writerows(neutralized_rows(written_rows))
         elif not existed:
             # Reuse the dependency-free create path, including its readback.
-            created_out = create_spreadsheet({**args, "path": str(path),
+            created_out = create_spreadsheet({**create_args, "path": str(path),
                                                "sheet_name": sheet_name or "Sheet"})
             if not created_out.get("ok"):
                 return {**created_out, "n_written": 0}
@@ -2961,7 +2979,7 @@ def write_spreadsheet(args: dict) -> dict:
                 "error_class": "io_error", "results": [], "used": 0, "n_written": 0}
     sid = str(path)
     updated_cells = sum(len(r) for r in written_rows)
-    data_rows = _data_row_count(args, rows)
+    data_rows = created_out.get("data_rows", _data_row_count(args, rows))
     created = not existed
     # Schema result §2.6 con campi-undo §2.3 letti dal catalogo:
     #   - file NUOVO → `created=true`+`path` → `delete_created_paths` lo rimuove.
@@ -2976,7 +2994,7 @@ def write_spreadsheet(args: dict) -> dict:
         result_row["prev_blob_path"] = prev_blob_path
     if prefixed_cells:
         result_row["text_prefixed_cells"] = prefixed_cells
-    out = {
+    out = {**created_out,
         "ok": True, "n_written": 1, "updated_cells": updated_cells,
         "updated_rows": len(written_rows), "spreadsheet_id": sid, "path": sid,
         "data_rows": data_rows, "mode": mode, "created": created,
@@ -2984,7 +3002,7 @@ def write_spreadsheet(args: dict) -> dict:
     }
     if prefixed_cells:
         out["text_prefixed_cells"] = prefixed_cells
-    out["final_message_hint"] = _msg(
+    out["final_message_hint"] = created_out.get("final_message_hint") or _msg(
         "MSG_SPREADSHEET_CREATED_RECEIPT" if created
         else "MSG_SPREADSHEET_UPDATED_RECEIPT",
         title=path.stem,
@@ -2992,8 +3010,9 @@ def write_spreadsheet(args: dict) -> dict:
     )
     if rejected_rows:
         out["rejected_unidentified_records"] = rejected_rows
-        out["final_message_hint"] += " " + _msg(
-            "WARN_TABLE_UNIDENTIFIED_REJECTED_ONE_SHEET", count=format_exact_integer(rejected_rows))
+        if not created_out:
+            out["final_message_hint"] += " " + _msg(
+                "WARN_TABLE_UNIDENTIFIED_REJECTED_ONE_SHEET", count=format_exact_integer(rejected_rows))
     # Undo onesto (§2.8): reverse_pattern multistage nel manifest
     # (`restore_blob_backup` + `delete_created_paths`); ogni stadio agisce sul
     # campo che lo riguarda (prev_blob_path vs created), saltando gli altri.
