@@ -272,7 +272,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'executor_scheduler.py': ('b4d3206cbae1afe77b676b978462dd117f718e63c701c776026b157bda98d857', (('comparison', 17),)),
     'executor_standard.py': ('f331dff6a923b4ed1b5090c404e9687ddfac2a863e6aeba4cbb7051d19eab90e', (('comparison', 16), ('membership', 3))),
     'executor_typing.py': ('79e5503103c2ef66f66b341489d87289a89e81401d44da25b194bb7fcdb32c45', (('comparison', 1),)),
-    'extract_entries.py': ('1def850403f6d3176ae6f59fc9049b459395df071d17f58dd986e778c796549e', (('comparison', 46), ('helper-argument', 7), ('iteration', 5), ('membership', 2), ('prefix-suffix', 3))),
+    'extract_entries.py': ('c395a152b12797ad849870e856d1e5613deecf162fc6a0d6c910052214b7fe7f', (('comparison', 46), ('helper-argument', 7), ('iteration', 6), ('membership', 2), ('prefix-suffix', 3), ('regex', 3))),
     'face_embedding.py': ('3efbcb393a072d37d7d15ed880d3904a36eaecaa92f911e199ea13cf136b72f4', (('helper-argument', 2),)),
     'fast_path.py': ('533d9d334b1e17e6260b98cd0019a531a417dd93c8592a694f7bc7b29e292f9e', (('comparison', 8), ('helper-argument', 1))),
     'filter_field_resolver.py': ('fd088eaab8beb364b949127d26454b63e36ea8b54e99fa3efbcfbf010cc7097b', (('comparison', 6), ('iteration', 2), ('membership', 1), ('prefix-suffix', 1))),

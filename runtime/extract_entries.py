@@ -121,15 +121,47 @@ def _source_date(value):
 from executor_helpers import ASSUMED_YEAR_MARK as _ASSUMED_YEAR_MARK
 
 
-def _normalize_extracted_date(field: str, value, *, lexicon=None):
-    """Normalise complete observed dates without inventing missing parts."""
+def _date_year_from_quote(field, value, facts, source_text):
+    """A literal field quote may disprove the model's unmarked year."""
+    if not isinstance(facts, list) or not isinstance(value, str):
+        return value
+    try:
+        extracted = date.fromisoformat(value.lstrip(_ASSUMED_YEAR_MARK))
+    except ValueError:
+        return value
+    for fact in facts:
+        quote = (fact.get("quote") if isinstance(fact, dict)
+                 and fact.get("field") == field else None)
+        if (not isinstance(quote, str) or not quote or len(quote) > 2048
+                or quote not in source_text or re.search(r"\d{4}", quote)):
+            continue
+        spans = list(re.finditer(re.escape(quote), source_text))
+        if any(re.search(r"\d{4}[\s,./-]*$", source_text[:span.start()])
+               or re.match(r"[\s,./-]*\d{4}\b", source_text[span.end():])
+               for span in spans):
+            continue
+        for separator in (" ", "/", "-", "."):
+            observed = normalize_observed_date(quote.strip() + separator + str(date.today().year))
+            try:
+                candidate = date.fromisoformat(observed)
+            except ValueError:
+                continue
+            if (candidate.month, candidate.day) == (extracted.month, extracted.day):
+                return _ASSUMED_YEAR_MARK + candidate.isoformat()
+    return value
+
+
+def _normalize_extracted_date(field: str, value, *, lexicon=None,
+                              facts=None, source_text=""):
+    """Normalize declared dates and check literal source evidence for their year."""
     if not isinstance(value, str) or not value.strip():
         return value
     if lexicon is None:
         lexicon = _reconciliation_lex.load()
     if _field_temporal_kind(field, lexicon=lexicon) is None:
         return value
-    return normalize_observed_date(value)
+    return _date_year_from_quote(
+        field, normalize_observed_date(value), facts, source_text)
 
 
 _WEB_AUDIT_DERIVED_FIELDS = frozenset({
@@ -2092,6 +2124,7 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                 field: _normalize_extracted_date(
                     field, extracted.get(field, ""),
                     lexicon=reconciliation_lexicon,
+                    facts=extracted.get("_identity_facts"), source_text=text,
                 )
                 for field in fields
             }
