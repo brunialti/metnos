@@ -325,7 +325,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'log_lifecycle.py': ('4ca599ce5c9d919da6f8455ca39d54e64954d373abd74c98a193cd585ca1bce1', (('comparison', 2), ('default', 1))),
     'loop_detect.py': ('e38bf6bc1f1a72b457e1126ab3da252b4b657c753ced798d09ef0280c00c7858', (('comparison', 1),)),
     'lre_config.py': ('15925252343bf03b7d4ff134c844243cf6c0d9cce73414242d6aefa3d29d27fd', (('comparison', 2),)),
-    'lre_submission.py': ('02b0619cbdc8275f50a7e5487daed6d1835daa2b278a4406d60945f732a351e2', (('comparison', 11), ('helper-argument', 1), ('prefix-suffix', 1))),
+    'lre_submission.py': ('bf6a1673e559dad5bae4abcd90f6dd3ebc3a569a5bfe57fab387ecfe3d21d421', (('comparison', 11), ('helper-argument', 1), ('prefix-suffix', 1))),
     'mail_account_resolver.py': ('985cda4450bd5d207c8a80cfbcbac0885324398ab1df934ef6815d771f6e6299', (('comparison', 2),)),
     'mail_client.py': ('1a6cc281075fe6e3223af4a8a2060b1118f75e532fe6b04c418428c23c48e278', (('comparison', 10),)),
     'manifest_inventory.py': ('01ed36158630279ddb2e21dedbfc3385278216c91ac9bdd1094e67243435b675', (('comparison', 6), ('regex', 2))),

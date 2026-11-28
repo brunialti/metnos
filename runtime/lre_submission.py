@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import time
 
 from durable_runtime_registry import (
     ADMISSION_NAMES, default_runtime_registry, invocation_plan_adapter,
@@ -440,6 +441,7 @@ def submit_rows(executor, args, context, framework, replay, query):
     except RuntimeError as exc:
         log.warning("row_service_unavailable reason=%s", exc)
         return _automatic_error("ERR_LRE_SUBMISSION_FAILED", error_class="service_unavailable")
+    phase, started = "prepare", time.monotonic()
     try:
         owner = context["owner_user_id"]
         if not lre_answers.rest_can_follow(owner_user_id=owner, channel=context["channel"]):
@@ -455,10 +457,13 @@ def submit_rows(executor, args, context, framework, replay, query):
         kept_plan = lre_answers.row_snapshot({**framework.to_dict(), "_rows_replay": replay,
             "_rows_approved": bool(context.get("_gate_approved")), "_row_references": references}, owner, references)
         key = "rows_" + frozen
+        phase, started = "open_store", time.monotonic()
         with DurableWorkloadStore.open() as store:
+            phase, started = "draft", time.monotonic()
             with feature_configuration_lock(path=store.database_path.with_name(store.database_path.name + ".submissions")):
                 draft = store.create_draft(owner, key, redacted_request=redacted)
                 # Persist the conversation and the frozen observations before queueing.
+                phase, started = "remember_origin", time.monotonic()
                 kept = lre_answers.remember(draft.workload_id, owner_user_id=owner,
                     channel=context["channel"], actor=context["actor"],
                     conversation_id=context.get("conversation_id", ""), turn_id=context["turn_id"],
@@ -468,12 +473,16 @@ def submit_rows(executor, args, context, framework, replay, query):
                     raise RuntimeError("origin unavailable")
                 if executor.execution_policy["effect"] != "read_only":
                     from undo import remember_rows
+                    phase, started = "undo_rows", time.monotonic()
                     remember_rows(draft.workload_id, owner, executor, context)
+                phase, started = "submit_candidate", time.monotonic()
                 result = submit_candidate(store, default_runtime_registry(), owner, key, candidate, inventory,
                     redacted_request=redacted, admission_boundary=_admission_boundary)
                 return _receipt(store, result)
     except Exception as exc:
-        log.warning("row_submission_failed type=%s reason=%s", type(exc).__name__, exc)
+        log.warning("row_submission_failed phase=%s elapsed_s=%.3f type=%s sqlite_code=%s",
+                    phase, time.monotonic() - started, type(exc).__name__,
+                    getattr(exc, "sqlite_errorcode", None))
         return _automatic_error("ERR_ROWS_NOT_ADMISSIBLE", error_class="request_rejected")
 
 
