@@ -61,6 +61,8 @@ RECURRENCE_CONCEPTS = (
     "parser.recurrence.quantifier",
     "parser.recurrence.unit",
     "parser.recurrence.at",
+    "parser.recurrence.clock_word",
+    "parser.recurrence.offset_prefix",
     "parser.recurrence.daily",
     "parser.recurrence.hourly",
     "parser.recurrence.task_noun",
@@ -209,6 +211,8 @@ _KINDS = {
     "parser.recurrence.quantifier": "phrases",
     "parser.recurrence.unit": "mapping",
     "parser.recurrence.at": "phrases",
+    "parser.recurrence.clock_word": "phrases",
+    "parser.recurrence.offset_prefix": "phrases",
     "parser.recurrence.daily": "phrases",
     "parser.recurrence.hourly": "phrases",
     "parser.recurrence.task_noun": "phrases",
@@ -477,22 +481,28 @@ def register_all() -> None:
       en=["how", "what", "which", "who", "why", "when", "where", "do",
           "does", "did", "is", "are", "can", "could"])
     R("parser.recurrence.quantifier", "phrases", match_mode="word",
-      it=["ogni"], en=["every"])
+      it=["ogni", "tutte le", "tutti i"], en=["every", "all"])
     R("parser.recurrence.unit", "mapping", match_mode="word",
       it={
           "half_hour": ["mezz'ora", "mezz ora", "mezzora"],
           "minute": ["minuto", "minuti"],
           "hour": ["ora", "ore"],
-          "day": ["giorno", "giorni", "di", "dì"],
+          "day": ["giorno", "giorni", "di", "dì", "mattina", "mattine", "sera", "sere"],
+          "week": ["settimana", "settimane"],
       },
       en={
           "half_hour": ["half hour", "half an hour"],
           "minute": ["minute", "minutes", "min", "mins"],
           "hour": ["hour", "hours", "hr", "hrs"],
-          "day": ["day", "days"],
+          "day": ["day", "days", "morning", "mornings", "evening", "evenings"],
+          "week": ["week", "weeks"],
       })
     R("parser.recurrence.at", "phrases", match_mode="word",
       it=["all", "alle"], en=["at"])
+    R("parser.recurrence.clock_word", "phrases", match_mode="word",
+      it=["ore"], en=["hours"])
+    R("parser.recurrence.offset_prefix", "phrases", match_mode="word",
+      it=["fra", "tra", "in"], en=["in"])
     R("parser.recurrence.daily", "phrases", match_mode="word",
       it=["daily"], en=["daily"])
     R("parser.recurrence.hourly", "phrases", match_mode="word",

@@ -434,14 +434,8 @@ def _strip_clause(query: str, span: tuple[int, int],
     return re.sub(r"\s{2,}", " ", body).strip()
 
 
-def parse_recurrence_query(query: str) -> dict | None:
-    """Parse deterministico di una query utente con ricorrenza esplicita.
-
-    Ritorna {"when": <daily@HH:MM|every_Nm>, "query": <corpo>, "label":
-    <etichetta derivata>} se il parse e' PULITO (cadenza rappresentabile +
-    corpo non vuoto). Altrimenti None (fallthrough al flusso normale —
-    mai indovinare §2.8).
-    """
+def _recurrence_lexicon(query: str) -> dict | None:
+    """Only a complete lexical family and a non-interrogative request."""
     if not query or not isinstance(query, str):
         return None
     lexicon = _parser_lex.load_family("recurrence")
@@ -452,20 +446,49 @@ def parse_recurrence_query(query: str) -> dict | None:
             rf"^\s*(?:{interrogatives})(?!\w)", query,
             re.IGNORECASE | re.UNICODE)):
         return None
+    return lexicon
+
+
+def is_scheduling_query(query: str) -> bool:
+    """A temporal request may be clear even when its schedule cannot be read."""
+    lexicon = _recurrence_lexicon(query)
+    if lexicon is None:
+        return False
+    prefixes = _phrase_alt(lexicon["parser.recurrence.quantifier"] +
+                           lexicon["parser.recurrence.offset_prefix"])
+    units = _phrase_alt(_surface_to_canonical(lexicon["parser.recurrence.unit"]))
+    standalone = _phrase_alt(lexicon["parser.recurrence.daily"] +
+                            lexicon["parser.recurrence.hourly"])
+    query = _strip_create_framing(_strip_clause(query, (0, 0), lexicon), lexicon)
+    return bool(re.match(
+        rf"\s*(?:(?:{prefixes})(?!\w)\s+(?:\d+\s*)?(?:{units})|{standalone})(?!\w)",
+        query, re.IGNORECASE | re.UNICODE))
+
+
+def parse_recurrence_query(query: str) -> dict | None:
+    """Read a closed schedule and its body; relative intervals run once."""
+    lexicon = _recurrence_lexicon(query)
+    if lexicon is None:
+        return None
+    query = _strip_create_framing(_strip_clause(query, (0, 0), lexicon), lexicon)
     when: str | None = None
     span: tuple[int, int] | None = None
+    times: int | None = None
     quantifiers = _phrase_alt(lexicon["parser.recurrence.quantifier"])
+    offsets = _phrase_alt(lexicon["parser.recurrence.offset_prefix"])
     reverse_units = _surface_to_canonical(
         lexicon["parser.recurrence.unit"])
     units = _phrase_alt(reverse_units)
     at_forms = _phrase_alt(lexicon["parser.recurrence.at"])
+    clock_words = _phrase_alt(lexicon["parser.recurrence.clock_word"])
+    clock = (rf"(?:\s+(?:{at_forms})(?!\w)\s+(?:(?:{clock_words})(?!\w)\s+)?"
+             rf"(?P<hh>\d{{1,2}})(?!\d)(?:[:.](?P<mm>\d{{2}}))?)?")
     if not quantifiers or not units or not at_forms:
         return None
     recurrence_rx = re.compile(
-        rf"(?<!\w)(?:{quantifiers})(?!\w)\s+(?:(?P<n>\d+)\s*)?"
+        rf"(?P<prefix>(?<!\w)(?:{quantifiers})|^(?:{offsets}))(?!\w)\s+(?:(?P<n>\d+)\s*)?"
         rf"(?P<unit>{units})(?!\w)"
-        rf"(?:\s+(?:{at_forms})(?!\w)\s+(?P<hh>\d{{1,2}})"
-        rf"(?:[:.](?P<mm>\d{{2}}))?)?",
+        + clock,
         re.IGNORECASE | re.UNICODE,
     )
     m = recurrence_rx.search(query)
@@ -473,6 +496,11 @@ def parse_recurrence_query(query: str) -> dict | None:
         n = int(m.group("n")) if m.group("n") else 1
         unit = reverse_units.get(m.group("unit").casefold())
         hh, mm = m.group("hh"), m.group("mm")
+        if m.group("prefix").casefold() in {
+                form.casefold() for form in lexicon["parser.recurrence.offset_prefix"]}:
+            if unit not in {"half_hour", "minute", "hour"} or hh is not None:
+                return None
+            times = 1
         if n <= 0:
             return None
         if unit == "half_hour":
@@ -492,8 +520,7 @@ def parse_recurrence_query(query: str) -> dict | None:
     else:
         daily = _phrase_alt(lexicon["parser.recurrence.daily"])
         daily_rx = re.compile(
-            rf"(?<!\w)(?:{daily})(?!\w)(?:\s+(?:{at_forms})(?!\w)\s+"
-            rf"(?P<hh>\d{{1,2}})(?:[:.](?P<mm>\d{{2}}))?)?",
+            rf"(?<!\w)(?:{daily})(?!\w)" + clock,
             re.IGNORECASE | re.UNICODE,
         )
         m = daily_rx.search(query) if daily else None
@@ -523,7 +550,7 @@ def parse_recurrence_query(query: str) -> dict | None:
     if len(re.sub(r"[^\w]", "", body, flags=re.UNICODE).replace("_", "")) < 3:
         return None
     label = body if len(body) <= 60 else body[:60].rsplit(" ", 1)[0]
-    return {"when": when, "query": body, "label": label}
+    return {"when": when, "query": body, "label": label, **({"times": times} if times else {})}
 
 
 def register_user_task(

@@ -114,6 +114,17 @@ di eseguirlo.</p>
 controlli. Conservano le firme delle capacità rilevanti. Se il mondo operativo
 cambia, il riuso non è più valido e Metnos torna alla pianificazione ordinaria.</p>
 
+<p>La creazione di un timer segue una via deterministica. Il lessico riconosce
+forme come «ogni mattina alle ore 8 mandami un riepilogo» e «fra 10 minuti
+ricordami di bere»: la prima registra una ricorrenza giornaliera, la seconda
+un solo scatto. La clausola temporale viene separata dal corpo della richiesta.
+Il tempo relativo deve aprire la frase, dopo eventuali connettori o
+l'inquadramento del timer; «ricordami di bere fra 10 minuti» resta fuori da
+questa via. Una ricorrenza periodica con orario può anche seguire il corpo.
+Se una richiesta apre con un segnale di ricorrenza ma l'orario non è leggibile,
+Metnos chiede di precisarlo senza registrare nulla. Un riferimento temporale
+all'interno di una richiesta ordinaria prosegue invece alla pianificazione.</p>
+
 <p>I modelli sono scelti per funzione attraverso livelli configurabili. Il
 runtime chiede, per esempio, un modello adatto alla pianificazione o alla
 sintesi; non dipende dal nome commerciale di un modello. La configurazione

@@ -7320,12 +7320,15 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
         # grammatica dello scheduler e' CHIUSA (daily@HH:MM | every_Nm) →
         # parse NL deterministico e limitato. Parse PULITO → registra via
         # handle_create_tasks (stesso handler del tool create_tasks);
-        # ambiguo/interrogativo → fallthrough al flusso normale.
+        # orario non letto → chiarimento; interrogativa → flusso normale.
         _rec_parsed = None
+        _rec_requested = False
         if not resume_with_scratchpad and not _ref_images_for_prompt:
             try:
                 from recurring_tasks import parse_recurrence_query as _parse_rec
+                from recurring_tasks import is_scheduling_query as _is_schedule
                 _rec_parsed = _parse_rec(user_query_for_run)
+                _rec_requested = _is_schedule(user_query_for_run) if not _rec_parsed else True
             except Exception as _ex_rec:
                 _LOG.warning("parse_recurrence_query failed: %s", _ex_rec)
                 _rec_parsed = None
@@ -7357,6 +7360,13 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
             log.final_kind = "error"
             log.final_message = (_rt_obs.get("error")
                                   or msg("ERR_QUERY_NOT_UNDERSTOOD"))
+            log.ts_end = time.time(); log.write(); return log
+
+        if _rec_requested:
+            log.final_kind = "error"
+            log.error_class = "invalid_input"
+            log.match_source = "scheduling"
+            log.final_message = msg("ERR_SCHEDULE_NOT_UNDERSTOOD")
             log.ts_end = time.time(); log.write(); return log
 
         # ── L3 Engine v2 (ADR 0164) ────────────────────────────────────

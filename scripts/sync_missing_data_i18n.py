@@ -13,6 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 TRANSLATIONS = {
+    'ERR_SCHEDULE_NOT_UNDERSTOOD': (
+        'Non ho capito l\'orario del timer. Prova, per esempio: «ogni giorno alle 8 ricordami di bere acqua».',
+        'I could not understand the timer\'s time. Try, for example: “every day at 8 remind me to drink water”.'),
     'ERR_ARG_PAIRED': (
         'Le due liste devono essere fornite insieme.',
         'Both lists must be provided together.'),

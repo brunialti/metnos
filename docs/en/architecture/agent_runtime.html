@@ -113,6 +113,16 @@ deterministic. Proposing a plan is not the same as having the power to run it.</
 They retain signatures for the relevant capabilities. When the operating world
 changes, reuse is no longer valid and Metnos returns to ordinary planning.</p>
 
+<p>Timer creation follows a deterministic path. The lexicon recognises forms
+such as “every morning at 8 send me a summary” and “in 10 minutes remind me to
+drink”: the first registers a daily recurrence, the second a single run.
+The time clause is separated from the request's body. A relative interval must
+open the sentence, after any connectors or timer framing; “remind me to drink
+in 10 minutes” remains outside this path. A periodic recurrence with a clock
+time may also follow the body. When a request opens with a recurrence signal
+but its time cannot be read, Metnos asks for clarification without registering
+anything. A time reference inside an ordinary request continues to planning.</p>
+
 <p>Models are selected by function through configurable tiers. The runtime asks,
 for example, for a model suited to planning or summarisation; it does not depend
 on a model's commercial name. The effective configuration is visible under
