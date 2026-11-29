@@ -3,7 +3,7 @@ role: intent_extractor
 tier: fast
 lang: it
 style: definitional
-version: 13
+version: 14
 owner: roberto
 updated: 2026-11-29
 sha_prev: c2dd4ade
@@ -149,14 +149,15 @@ object reale, MAI un unico object globale ripetuto. Azione singola → un
 solo oggetto JSON, non un array.
 Creare un artefatto con colonne, righe e contenuto letterale già presenti
 nella richiesta è UNA sola azione: sono argomenti del create, non un
-secondo write. Il contenuto da una sorgente esistente, distinta
-dall'artefatto di destinazione, richiede invece una lettura con il proprio
-object prima del create: sono DUE azioni anche con un solo imperativo.
+secondo write. Se nessuna azione esplicita porta già i dati di una sorgente
+esistente, distinta dall'artefatto da creare, la sua lettura è un'azione
+prima del create, anche con un solo imperativo. L'object della lettura è
+quello della sorgente; l'object del create è quello della destinazione.
 Write separato significa un altro imperativo o un altro artefatto.
 METODO (applica SEMPRE su query lunghe): PRIMA segmenta la frase ai
-connettivi (virgola, "e", "poi", "quindi") e identifica le azioni esplicite;
-POI aggiungi le letture necessarie delle sorgenti esistenti prima delle
-creazioni. Ogni imperativo resta un'azione: "mandami/inviami/condividi" =
+connettivi (virgola, "e", "poi", "quindi") e CONTA i verbi/imperativi;
+POI emetti ESATTAMENTE un oggetto JSON per segmento, nessuno in meno.
+Ogni imperativo resta un'azione: "mandami/inviami/condividi" =
 send/share (NON render); "allega/aggiungi la foto X" = un'azione su images (find/get);
 "salva nello store" e "crea il foglio" sono DUE azioni distinte. Non
 fondere due imperativi in uno, non scartare l'ultimo.

@@ -97,11 +97,13 @@ restano invece deterministici. Proporre un piano non equivale ad avere il potere
 di eseguirlo.</p>
 
 <p>Un artefatto con righe e contenuto letterale già forniti nella richiesta
-richiede una creazione. Se il contenuto proviene da una sorgente esistente,
-l'intento comprende prima la lettura di quella sorgente e poi la creazione
-dell'artefatto, anche quando la frase ha un solo imperativo. L'oggetto letto
-resta quello della sorgente. Per i filtri della posta, una frase senza lettere
-minuscole non offre un indizio di nome proprio per aggiungere un mittente.</p>
+richiede una creazione. Se il contenuto proviene da una sorgente esistente
+e nessuna azione esplicita ne porta già i dati, l'intento aggiunge la lettura
+prima della creazione, anche con un solo imperativo. L'oggetto letto resta
+quello della sorgente; ogni azione esplicita conserva il proprio posto.
+Per i filtri della posta, una frase senza lettere minuscole non offre un
+indizio di nome proprio per aggiungere un mittente. Se l'ultimo passo
+calcola un valore, la risposta scalare presenta quel valore.</p>
 
 <h2 id="scelta">Come viene scelto il percorso</h2>
 

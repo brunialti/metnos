@@ -484,15 +484,17 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
             # `${stepN.time}`/`${stepN.date}` terminal to `@count` rendered
             # the truthful executor result as “Totale: 0”.  Preserve a
             # producer-field terminal, otherwise use the stable time field.
-            # A producer that computes is the same case: the number asked is
-            # the one it computed, not how many items it processed («conta le
-            # linee di codice» answered «Totale: 22», the files, for 7,605
-            # lines).  Its own rendered result is the answer.
+            # A terminal computation answers with its result, including when
+            # it consumes entries from another producer. Counting its output
+            # rows would discard the computed value.
+            terminal_verb = (steps[terminal_pos - 1].tool or "").split("_", 1)[0]
+            scalar_pos = terminal_pos if terminal_verb == "compute" else ppos
             scalar_field = ("time" if r["data_kind"] == "time"
-                            else "summary" if producer_verb == "compute" else "")
+                            else "summary" if "compute" in
+                            (producer_verb, terminal_verb) else "")
             if scalar_field:
                 scalar_ref = (
-                    ppos in _refs_in(base_fm)
+                    scalar_pos in _refs_in(base_fm)
                     and "@count" not in base_fm
                     and "@shown" not in base_fm
                 )

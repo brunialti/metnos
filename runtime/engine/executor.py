@@ -2362,8 +2362,10 @@ def _deterministic_scalar_result(steps) -> str:
             return ""
         op = str(res.get("op") or "").lower()
         val = res.get("value")
-        if op not in ("sum", "avg", "min", "max") or val is None:
+        if op not in ("sum", "avg", "min", "max", "count", "count_distinct") or val is None:
             return ""
+        if op in ("count", "count_distinct"):
+            return _msg("MSG_COUNT_TOTAL", count=val)
         key = str(res.get("key") or "")
         count = res.get("count_used")
         if not isinstance(count, int):

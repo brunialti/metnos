@@ -3,7 +3,7 @@ role: intent_extractor
 tier: fast
 lang: en
 style: definitional
-version: 13
+version: 14
 owner: roberto
 updated: 2026-11-29
 sha_prev: c7951162
@@ -151,13 +151,14 @@ real object, NEVER a single global object repeated. Single action → a
 single JSON object, not an array.
 Creating an artifact with columns, rows, and literal content already
 provided in the request is ONE action: these are create arguments, not a
-second write. Content from an existing source, distinct from the target
-artifact, instead requires reading that source with its own object before
-create: these are TWO actions even with a single imperative.
+second write. If no explicit action already brings the data from an
+existing source distinct from the artifact to create, reading that source
+is an action before create, even with a single imperative. The read object
+is the source's object; the create object is the destination's object.
 A separate write means another imperative or another artifact.
 METHOD (ALWAYS apply on long queries): FIRST segment the sentence at the
-connectives (comma, "and", "then") and identify the explicit actions;
-THEN add the necessary reads from existing sources before the creations.
+connectives (comma, "and", "then") and COUNT the verbs/imperatives;
+THEN emit EXACTLY one JSON object per segment, none missing.
 Every imperative remains an action: "send me/share" = send/share (NOT render);
 "attach/add photo X" = an action on images (find/get); "save to the store" and "create the
 sheet" are TWO distinct actions. Do not merge two imperatives into one,
