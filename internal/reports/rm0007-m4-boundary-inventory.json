@@ -1,6 +1,6 @@
 {
   "schema": "metnos.contract-boundary-inventory/2",
-  "source_census": "sha256:65659bbcb7047dc22b02c12ff2f2f897217415777b577db2181749b132625693",
+  "source_census": "sha256:38345a4c7d7e64c71d34643fccfc28b2bfd3bc6326ae0aab1c83a6b1db17635f",
   "scan_roots": [
     "runtime",
     "install",

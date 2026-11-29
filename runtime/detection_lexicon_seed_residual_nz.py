@@ -102,6 +102,9 @@ TABULAR_CONCEPT_PAYLOAD = {
     "number": ["number", "numbers", "numero", "numeri"],
     "amount": ["amount", "amounts", "importo", "importi"],
     "status": ["status", "stato", "stati"],
+    "sender": ["sender", "from", "mittente"],
+    "subject": ["subject", "oggetto"],
+    "preview": ["preview", "body_preview", "anteprima"],
 }
 
 TABULAR_ORDINAL_PAYLOAD = {
