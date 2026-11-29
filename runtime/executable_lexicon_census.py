@@ -276,7 +276,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'face_embedding.py': ('3efbcb393a072d37d7d15ed880d3904a36eaecaa92f911e199ea13cf136b72f4', (('helper-argument', 2),)),
     'fast_path.py': ('533d9d334b1e17e6260b98cd0019a531a417dd93c8592a694f7bc7b29e292f9e', (('comparison', 8), ('helper-argument', 1))),
     'filter_field_resolver.py': ('fd088eaab8beb364b949127d26454b63e36ea8b54e99fa3efbcfbf010cc7097b', (('comparison', 6), ('iteration', 2), ('membership', 1), ('prefix-suffix', 1))),
-    'from_contains_resolver.py': ('e4f1c77d1fdcd33792a930a2ecd700df55c5a503e647b3ebbc020f1e35f9ede8', (('comparison', 1),)),
+    'from_contains_resolver.py': ('28d30297722b80b24a830c4889b87ee81f0a0bf04388b88402fafee888a0b8fa', (('comparison', 1),)),
     'from_step_projection.py': ('3b3cb1273f6fe1d0409d374d8e6ec719380325a4fd73c9647242777e7d9e34c1', (('comparison', 13), ('regex', 3))),
     'generated_executor_contract.py': ('a0c53dc122b2c4fab23f37429101dfd18486bd746321bdf629a9324424e55a11', (('comparison', 7), ('prefix-suffix', 1))),
     'geo_provider.py': ('3e4628c4bbd9b4387b25574ccfc5df313aca6234f6e5d6b0bfeec806d57eb183', (('comparison', 4), ('helper-argument', 1))),

@@ -3,10 +3,10 @@ role: intent_extractor
 tier: fast
 lang: it
 style: definitional
-version: 12
+version: 13
 owner: roberto
-updated: 2026-10-30
-sha_prev: d5ef0eec
+updated: 2026-11-29
+sha_prev: c2dd4ade
 --- #}
 {# v4 (pilota, gate METNOS_INTENT_BOUNDARIES): i CONFINI DEI VERBI arrivano
    verbatim da vocab.ACTION_MAPPING.boundary (SoT) via {{ boundaries_block }}.
@@ -147,14 +147,17 @@ Se la richiesta contiene PIÙ azioni in sequenza ("fai X e poi Y", "trova
 UNO per azione, NELL'ORDINE di esecuzione. Ogni clausola porta il SUO
 object reale, MAI un unico object globale ripetuto. Azione singola → un
 solo oggetto JSON, non un array.
-Creare un artefatto già popolato è UNA sola azione: colonne, righe e
-contenuto iniziale sono argomenti del create, non un secondo write. Emetti
-write separato solo per un altro imperativo o un altro artefatto.
+Creare un artefatto con colonne, righe e contenuto letterale già presenti
+nella richiesta è UNA sola azione: sono argomenti del create, non un
+secondo write. Il contenuto da una sorgente esistente, distinta
+dall'artefatto di destinazione, richiede invece una lettura con il proprio
+object prima del create: sono DUE azioni anche con un solo imperativo.
+Write separato significa un altro imperativo o un altro artefatto.
 METODO (applica SEMPRE su query lunghe): PRIMA segmenta la frase ai
-connettivi (virgola, "e", "poi", "quindi") e CONTA i verbi/imperativi; POI
-emetti ESATTAMENTE un oggetto JSON per segmento, nessuno in meno. Ogni
-imperativo è un'azione: "mandami/inviami/condividi" = send/share (NON
-render); "allega/aggiungi la foto X" = un'azione su images (find/get);
+connettivi (virgola, "e", "poi", "quindi") e identifica le azioni esplicite;
+POI aggiungi le letture necessarie delle sorgenti esistenti prima delle
+creazioni. Ogni imperativo resta un'azione: "mandami/inviami/condividi" =
+send/share (NON render); "allega/aggiungi la foto X" = un'azione su images (find/get);
 "salva nello store" e "crea il foglio" sono DUE azioni distinte. Non
 fondere due imperativi in uno, non scartare l'ultimo.
 Esempi compound:

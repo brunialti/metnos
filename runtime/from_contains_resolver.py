@@ -78,6 +78,8 @@ def _candidates(query: str, *, require_capital: bool = True) -> list[str]:
     il segnale-maiuscola SOLO quando gia' sappiamo che il valore attuale e'
     provatamente sbagliato (vedi `resolve_from_contains`) — la STOP-list resta
     l'unico guard, come prima."""
+    if not any(char.islower() for char in query):
+        return []
     patterns, stopwords, vendor_full = _patterns_and_stopwords()
     found: list[str] = []
     for pat in patterns:
