@@ -33,6 +33,7 @@ from typing import Any, Callable, Optional
 from .types import Framework, StepSpec, StepRun, RunResult
 from messages import get as _msg  # §11: render user-facing via DB i18n
 from undo import UNDO_OUTCOMES
+from executor_helpers import GROUP_KEY, GROUP_VALUE
 from field_synonyms import (
     LABEL_FIELDS as _LABEL_FIELDS, field_group as _field_group,
     is_identifier_field as _is_identifier_field,
@@ -753,7 +754,7 @@ def _brief_list(items: list, *, max_items: int = _BRIEF_MAX_ITEMS) -> str:
 # Le due categorie alimentano anche la documentazione anti-drift. `filter_lists`
 # richiede due sorgenti e quindi non usa l'auto-wire mono-lista qui sotto.
 ENTRY_PIPELINE_STRUCTURAL = (
-    "filter_entries", "filter_lists", "sort_entries", "group_entries",
+    "filter_entries", "filter_lists", "sort_entries", "group_entries", "merge_entries", "compare_lists",
     "compute_entries",
 )
 ENTRY_PIPELINE_SEMANTIC = (
@@ -1931,6 +1932,11 @@ ARG_TRANSFORM_PIPELINE: tuple = (
                  writes=frozenset({"args.name_regex", "args.where_field",
                                    "args.where_regex"}),
                  rationale="name_regex su record senza name -> unico campo scalare compatibile, altrimenti fail-closed"),
+    ArgTransform("entry_key", "ordering_clause", "resolve_entry_key",
+                 "query-det", needs_schema=True,
+                 reads=frozenset({"args.entries", "args.key", "args.group_key", "args_schema"}),
+                 writes=frozenset({"args.key", "args._arg_transform_error"}),
+                 rationale="chiave dichiarata dei record -> nome reale; ambiguita' esplicita prima dello strumento"),
     # ── execution-only: dipendono da runtime ctx/creds/actor -> NON riapplicabili
     #    al record L0 (resterebbero legati allo stato del turno).
     ArgTransform("backend_arg", "backend_resolver", "resolve_backend_arg",
@@ -1976,6 +1982,9 @@ def _load_arg_transform_module(module_name: str):
     if module_name == "mail_account_resolver":
         import mail_account_resolver
         return mail_account_resolver
+    if module_name == "ordering_clause":
+        import ordering_clause
+        return ordering_clause
     if module_name == "photo_fields_resolver":
         import photo_fields_resolver
         return photo_fields_resolver
@@ -2349,10 +2358,7 @@ def _human_bytes(n) -> str:
 
 
 def _deterministic_scalar_result(steps) -> str:
-    """Presentazione i18n (§7.13, processo server) del risultato di una
-    RIDUZIONE terminale (compute_entries op numerico → scalare). Byte-aware
-    quando la key è una dimensione. "" se l'ultimo step produttivo non è una
-    riduzione scalare valida (lascia decidere ai fallback a valle)."""
+    """Present terminal reductions and group rows from their structured data."""
     for s in reversed(steps or []):
         tool = getattr(s, "tool", "") or ""
         if tool == "final_answer":
@@ -2361,28 +2367,36 @@ def _deterministic_scalar_result(steps) -> str:
         if tool != "compute_entries" or not isinstance(res, dict):
             return ""
         op = str(res.get("op") or "").lower()
-        val = res.get("value")
+        val = res.get("total")
         if op not in ("sum", "avg", "min", "max", "count", "count_distinct") or val is None:
             return ""
-        if op in ("count", "count_distinct"):
-            return _msg("MSG_COUNT_TOTAL", count=val)
         key = str(res.get("key") or "")
         count = res.get("count_used")
         if not isinstance(count, int):
             count = res.get("count_input") or 0
-        if op == "sum" and key.lower() in _SIZE_KEYS_FMT:
-            # Contesto onesto (§2.8): «peso cartella» con molte sottocartelle
-            # (spesso vuote) sorprende se si mostra solo il conteggio file. Il
-            # produttore find_files espone `visited` = sottocartelle esplorate.
+        if op in ("count", "count_distinct"):
+            summary = _msg("MSG_COUNT_TOTAL", count=val)
+        elif op == "sum" and key.lower() in _SIZE_KEYS_FMT:
             dirs = _folder_subdir_count(steps)
-            if dirs:
-                return _msg("MSG_COMPUTE_SIZE_TOTAL_DIRS",
-                            human=_human_bytes(val), bytes=int(val),
-                            count=count, dirs=dirs)
-            return _msg("MSG_COMPUTE_SIZE_TOTAL", human=_human_bytes(val),
-                        bytes=int(val), count=count)
-        return _msg("MSG_COMPUTE_RESULT", op=op, field=key, value=val,
-                    count=count)
+            summary = (_msg("MSG_COMPUTE_SIZE_TOTAL_DIRS",
+                            human=_human_bytes(val), bytes=int(val), count=count, dirs=dirs)
+                       if dirs else _msg("MSG_COMPUTE_SIZE_TOTAL",
+                                         human=_human_bytes(val), bytes=int(val), count=count))
+        else:
+            summary = _msg("MSG_COMPUTE_RESULT", op=op, field=key, value=val, count=count)
+        if res.get(GROUP_KEY):
+            from output_format import format_table
+
+            def cell(value):
+                return str(value).replace("|", "\\|").replace("\n", " ") if value is not None else ""
+
+            summary = format_table(
+                [cell(res[GROUP_KEY]), op],
+                [[cell(row.get(GROUP_VALUE)), row.get("value")] for row in res.get("entries", [])],
+                title=summary)
+        if res.get("truncated_upstream") and (res.get(GROUP_KEY) or op != "count" or key):
+            summary += "\n\n" + _msg("MSG_TRUNCATED_UNKNOWN")
+        return summary
     return ""
 
 
@@ -3081,6 +3095,13 @@ class Executor:
             args = resolve_query_canonical_args(
                 step.tool, args, query,
                 args_schema=self._schema_map.get(step.tool))
+            transform_error = args.pop("_arg_transform_error", None)
+            if transform_error:
+                record(StepRun(step_idx=len(result.steps) + 1, tool=step.tool,
+                               args=args, result=transform_error, ok=False, latency_ms=0))
+                result.aborted_reason = f"step_{i+1}_error"
+                result.final_kind = "error"
+                break
             # Scope-arg UNIFORME (§7.9, gemello dei resolver sopra): l'«oggetto»
             # di una CRUD (repo/calendar/account…) mancante o a placeholder →
             # inline-dalla-query → ricordato (actor+dominio) → config. Cattura

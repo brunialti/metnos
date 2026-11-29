@@ -5580,7 +5580,7 @@ def _normalize_multisource_entity_report_pipeline(
 
         names = catalog_names(catalog)
         required = {
-            "extract_entries", "group_entries", "sort_entries",
+            "extract_entries", "compare_lists", "sort_entries",
             "describe_entries", "create_dirs", "write_files",
             "create_files_spreadsheet", "find_files", "compress_files",
         }
@@ -5783,7 +5783,7 @@ def _normalize_multisource_entity_report_pipeline(
             if domain == "files":
                 file_extract_position = extract_position
 
-        merge_position = append_step("group_entries", {
+        merge_position = append_step("compare_lists", {
             "entries_lists": [
                 f"${{step{position}.entries}}"
                 for position in extracted_positions
@@ -6073,7 +6073,7 @@ def _normalize_message_event_report_pipeline(framework: Framework, intent,
         names = catalog_names(catalog)
         required = {
             "read_messages", "read_events", "extract_entries",
-            "group_entries", "sort_entries", "describe_entries",
+            "compare_lists", "sort_entries", "describe_entries",
             "create_dirs", "write_files", "create_files_spreadsheet",
         }
         if wants_archive:
@@ -6295,7 +6295,7 @@ def _normalize_message_event_report_pipeline(framework: Framework, intent,
             f"${{step{mail_extract_pos}.entries}}",
             f"${{step{event_extract_pos}.entries}}",
         ]
-        merge_pos = append_step("group_entries", merge_args)
+        merge_pos = append_step("compare_lists", merge_args)
         date_sort_pos = append_step("sort_entries", {
             "from_step": merge_pos, "by": date_field, "desc": False,
             "value_type": "date",
@@ -6384,11 +6384,11 @@ def _normalize_filter_operation_values(framework: Framework) -> Framework:
 
     ``filter_entries.kind`` describes an observed entry category; it is not an
     operation selector.  Small planners occasionally emit ``kind='dedup'``
-    and then correctly add ``group_entries`` as the next transform.  Applying
+    and then correctly add ``compare_lists`` as the next transform.  Applying
     that literal predicate erases the entire carrier before the real dedup.
 
     This is a plan-algebra rule, independent of domain/query: when the
-    immediately following data transform is ``group_entries``, remove only
+    immediately following data transform is ``compare_lists``, remove only
     reserved operation markers from the predicate.  Legitimate categories and
     every other filter criterion remain untouched.
     """
@@ -6397,7 +6397,7 @@ def _normalize_filter_operation_values(framework: Framework) -> Framework:
     changed = False
     for index, step in enumerate(steps[:-1]):
         if (step.tool or "") != "filter_entries" \
-                or (steps[index + 1].tool or "") != "group_entries":
+                or (steps[index + 1].tool or "") != "compare_lists":
             continue
         args = dict(step.args or {})
         step_changed = False
@@ -6416,7 +6416,7 @@ def _normalize_filter_operation_values(framework: Framework) -> Framework:
         # The generic predicate form is another common encoding of the same
         # planner error: ``where_field='url', where_value='unique'`` does not
         # select unique URLs; it selects rows whose literal URL is "unique".
-        # Immediately before group_entries, remove that complete predicate
+        # Immediately before compare_lists, remove that complete predicate
         # pair while preserving every unrelated where_* criterion.
         where_value = args.get("where_value")
         if (isinstance(where_value, str)
@@ -6434,7 +6434,7 @@ def _normalize_filter_operation_values(framework: Framework) -> Framework:
         changed = True
     if changed:
         log.info("[filter-operation] removed operation marker from "
-                 "filter_entries before group_entries")
+                 "filter_entries before compare_lists")
     return framework
 
 
@@ -6541,7 +6541,7 @@ def _enforce_create_only_artifact_policy(
 
 
 _ENTRY_CARRIER_TRANSFORMS = frozenset({
-    "filter_entries", "sort_entries", "group_entries", "classify_entries",
+    "filter_entries", "sort_entries", "group_entries", "merge_entries", "compare_lists", "classify_entries",
     "compute_entries", "compare_entries",
 })
 def _key_spelling(key: str) -> str:
@@ -6929,8 +6929,8 @@ def _normalize_grouped_artifact_templates(
         framework: Framework, query: str) -> Framework:
     """Resolve planner-level virtual group placeholders before execution.
 
-    ``group_entries`` is merge/dedup, while the presentation clause
-    ``group by X`` is represented by ordering metadata.  A planner may still
+    ``group_entries`` partitions records, while the presentation clause
+    ``group by X`` also carries ordering metadata.  A planner may still
     emit a report sink with the virtual ``group_key`` and the compact wildcard
     ``${entries.*.field}``.  Resolve the former only when the closed ordering
     parser finds a group clause and an upstream structured schema contains an

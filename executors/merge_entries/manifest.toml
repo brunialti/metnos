@@ -1,0 +1,84 @@
+manifest_format = "1.0"
+executor_standard = "metnos.executor/1.0"
+name = "merge_entries"
+version = "0.1.0"
+author = "Roberto Brunialti"
+affinity = ["unisci", "combina", "concatena", "merge", "combine", "concatenate"]
+
+[description]
+it = "SCOPO: unisce sottoliste in ordine, anche i doppioni. PATTERN: merge_entries(entries_lists=[...]). NON: gruppi -> group_entries; conflitti -> compare_lists; doppioni -> sort_entries(group_by,top=1); calcoli -> compute_entries. OUT: entries, count, available_total, truncated."
+en = "SCOPO: joins sublists in order, keeping duplicates. PATTERN: merge_entries(entries_lists=[...]). NON: groups -> group_entries; conflicts -> compare_lists; duplicates -> sort_entries(group_by,top=1); calculations -> compute_entries. OUT: entries, count, available_total, truncated."
+
+[code]
+files = ["merge_entries.py"]
+digest = "sha256:286afae73a59208f5218ddc4c8a66abfb4044e922522af403017f2a9ee4cd8df"
+[args]
+type = "object"
+requires_one_of = [["entries", "entries_lists", "from_step"]]
+[args.properties.entries]
+type = "array"
+[args.properties.entries.description]
+it = "Liste o gruppi da concatenare, anche da from_step. Ogni sottolista contribuisce tutte le sue righe, incluse quelle uguali."
+en = "Lists or groups to concatenate, including through from_step. Every sublist contributes all its rows, including equal rows."
+[args.properties.entries_lists]
+type = "array"
+[args.properties.entries_lists.description]
+it = "Liste da unire in ordine. Non sono confrontate né deduplicate."
+en = "Lists to concatenate in order. They are neither compared nor deduplicated."
+[args.properties.max_results]
+type = "integer"
+minimum = 0
+default = 10000
+[args.properties.max_results.description]
+it = "Tetto di righe restituite (0 senza limite), con totale disponibile e troncamento dichiarati."
+en = "Returned row cap (0 means no limit), with available total and truncation declared."
+[args.properties.group_key]
+type = "string"
+runtime_resolved = true
+from_result_key = "group_key"
+[args.properties.group_key.description]
+it = "Nome del campo del gruppo, iniettato dal risultato sorgente. Distingue i gruppi dalle righe che hanno un proprio campo entries."
+en = "Group field name, injected from the source result. Distinguishes groups from records with their own entries field."
+[args.properties._from_step_truncated]
+type = "boolean"
+runtime_resolved = true
+from_result_key = "truncated"
+[args.properties._from_step_truncated.description]
+it = "Troncamento dichiarato a monte, iniettato dal runtime."
+en = "Declared upstream truncation, injected by the runtime."
+[args.properties._from_step_truncated_upstream]
+type = "boolean"
+runtime_resolved = true
+from_result_key = "truncated_upstream"
+[args.properties._from_step_truncated_upstream.description]
+it = "Troncamento ereditato dai passi precedenti, iniettato dal runtime."
+en = "Truncation inherited from previous steps, injected by the runtime."
+
+[output]
+schema_inline = "{ok: bool, entries: list, count: int, available_total: int, truncated: bool, truncated_upstream: bool}"
+
+[presentation]
+default_view = "list"
+
+[presentation.list]
+mode = "table"
+columns = [
+  { key = "item", source = "$entry", cell_max = 240 },
+]
+max_rows = 200
+max_chars = 16000
+overflow = "notice"
+
+[[capabilities]]
+name = "compute:pure"
+hint = []
+
+[[tests]]
+name = "concatenate_preserves_equal_rows"
+input = { entries_lists = [[{id = "a"}], [{id = "a"}, {id = "b"}]] }
+expect = { ok = true, field_eq = { count = 3, available_total = 3 }, entries_field_eq = { 0 = { id = "a" }, 1 = { id = "a" }, 2 = { id = "b" } } }
+
+[[tests]]
+name = "empty_lists_are_valid"
+input = { entries_lists = [[], []] }
+expect = { ok = true, field_eq = { count = 0, truncated = false } }

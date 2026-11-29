@@ -17,7 +17,7 @@
 </style></head><body>
 <div class="shell">
 <nav><a href="index.html">← Metnos</a><a href="interface.html">L'interfaccia</a><a href="architecture/index.html">Guida all'architettura</a><a href="architecture/executor_catalog.html">Catalogo tecnico</a><a href="architecture/tutor.html">Come funziona il Tutor</a><a href="/en/domains.html" hreflang="en">EN</a></nav>
-<header class="hero"><div><div class="eyebrow">Guida pratica · funzioni ed esempi</div><h1>Che cosa puoi chiedere a Metnos</h1><p class="lead">Le funzioni sono raccolte per ambito, chiamato dominio nel codice di Metnos. Ogni esempio è una frase che puoi usare in chat: non occorre conoscere i nomi delle operazioni o una sintassi particolare.</p></div><div class="hero-note"><strong>29</strong><span>ambiti</span><strong>121</strong><span>operazioni documentate</span></div></header>
+<header class="hero"><div><div class="eyebrow">Guida pratica · funzioni ed esempi</div><h1>Che cosa puoi chiedere a Metnos</h1><p class="lead">Le funzioni sono raccolte per ambito, chiamato dominio nel codice di Metnos. Ogni esempio è una frase che puoi usare in chat: non occorre conoscere i nomi delle operazioni o una sintassi particolare.</p></div><div class="hero-note"><strong>29</strong><span>ambiti</span><strong>123</strong><span>operazioni documentate</span></div></header>
 <p class="contract">La guida segue i 29 ambiti definiti nel codice. L’elenco delle operazioni viene generato dalle loro schede tecniche, chiamate manifest, e dalle funzioni integrate in Metnos. Una funzione descritta qui può richiedere servizi, credenziali o permessi che la tua installazione non possiede. Prima dell’uso deve inoltre superare le verifiche di Executor Birth. Le skill installate possono aggiungere servizi e operazioni. Chiedi al Tutor che cosa puoi usare nella tua istanza.</p>
 <div class="jump"><a href="#group-content">Contenuti e calcolo</a><a href="#group-composition">Composizione dei risultati</a><a href="#group-communication">Comunicazione e tempo</a><a href="#group-world">Web, luoghi e media</a><a href="#group-collaboration">Collaborazione e fornitori</a><a href="#group-governance">Controllo e amministrazione</a><a href="#group-system">Funzioni trasversali</a></div>
 
@@ -64,18 +64,18 @@
   <div class="section-title"><span>02</span><div><h2>Composizione dei risultati</h2><p>Passi interni che collegano più capacità in una sola richiesta.</p></div></div>
   <div class="domain-grid">
 <article class="domain-card" id="domain-entries">
-  <div class="domain-head"><div><span class="domain-key">entries</span><h3>Risultati in memoria</h3></div><span class="count">11 operazioni documentate</span></div>
+  <div class="domain-head"><div><span class="domain-key">entries</span><h3>Risultati in memoria</h3></div><span class="count">12 operazioni documentate</span></div>
   <p>Ordina, filtra, raggruppa, classifica, confronta, estrae e riassume le righe strutturate prodotte durante lo stesso turno.</p>
   <p class="boundary"><strong>Limiti.</strong> È un dominio di composizione interno: l&#x27;utente descrive il risultato finale, non deve conoscere il nome entries.</p>
   <div class="examples"><p class="example"><span>Puoi scrivere in chat, per esempio:</span>«Trova le fatture di luglio, raggruppale per fornitore e disponile in ordine decrescente di importo.»</p><p class="example"><span>Puoi scrivere in chat, per esempio:</span>«Cerca le issue aperte, classificale per urgenza e mostrami solo le critiche.»</p></div>
-  <details><summary>Operazioni incluse (11)</summary><div class="operations"><code>classify_entries</code><code>compare_entries</code><code>compute_entries</code><code>delete_entries</code><code>describe_entries</code><code>extract_entries</code><code>filter_entries</code><code>find_entries</code><code>group_entries</code><code>sort_entries</code><code>write_entries</code></div></details>
+  <details><summary>Operazioni incluse (12)</summary><div class="operations"><code>classify_entries</code><code>compare_entries</code><code>compute_entries</code><code>delete_entries</code><code>describe_entries</code><code>extract_entries</code><code>filter_entries</code><code>find_entries</code><code>group_entries</code><code>merge_entries</code><code>sort_entries</code><code>write_entries</code></div></details>
 </article>
 <article class="domain-card" id="domain-lists">
-  <div class="domain-head"><div><span class="domain-key">lists</span><h3>Confronto tra liste</h3></div><span class="count">1 operazione documentata</span></div>
+  <div class="domain-head"><div><span class="domain-key">lists</span><h3>Confronto tra liste</h3></div><span class="count">2 operazioni documentate</span></div>
   <p>Confronta due insiemi di risultati per trovare elementi comuni, nuovi o scomparsi, usando chiavi esplicite.</p>
   <p class="boundary"><strong>Limiti.</strong> Le liste devono provenire dallo stesso piano o da una sorgente identificabile; il confronto non inventa corrispondenze.</p>
   <div class="examples"><p class="example"><span>Puoi scrivere in chat, per esempio:</span>«Confronta i file di queste due cartelle e mostrami quelli presenti solo nella seconda.»</p><p class="example"><span>Puoi scrivere in chat, per esempio:</span>«Quali issue sono nuove rispetto all&#x27;elenco salvato ieri?»</p></div>
-  <details><summary>Operazioni incluse (1)</summary><div class="operations"><code>filter_lists</code></div></details>
+  <details><summary>Operazioni incluse (2)</summary><div class="operations"><code>compare_lists</code><code>filter_lists</code></div></details>
 </article></div>
 </section>
 <section class="domain-group" id="group-communication">

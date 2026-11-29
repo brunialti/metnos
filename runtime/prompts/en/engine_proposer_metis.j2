@@ -51,7 +51,7 @@ DIVERSITY STRATEGIES (pick at least 2):
   - direct: single producer + final_answer
   - aggregator: producer + finalizer (describe/compute) + final_answer
   - filter: producer + filter_entries + finalizer + final_answer
-  - composite: 2 producers + aggregator (group_entries/compute_entries) + final_answer
+  - composite: 2 producers + aggregator (merge_entries/compare_lists/compute_entries) + final_answer
 
 YOU MUST: use the same keys in `extract_entries.fields`, `filter_entries.where_field` and `column_specs.source`; declare the temporal filter field and separate display labels with `column_specs`.
 YOU MUST NOT: add header synonyms as new fields, or choose between distinct dates without the role requested by the user.

@@ -13,8 +13,8 @@ affinity    = ["intersect", "intersezione", "union", "unione",
                 "set", "AND tra liste", "filter lists"]
 
 [description]
-it = "SCOPO: opera fra DUE liste (A=from_step, B=with_step) su on_keys; delta = dedup monitor. PATTERN: filter_lists(op=\"delta\", from_step=A, with_step=B, on_keys=[\"number\"]). NON: mono-lista -> filter_entries; scalari -> compute_entries. OUT: {ok, op, entries, metadata{count_a,count_b,count_out}}."
-en = "SCOPO: ops between TWO lists (A=from_step, B=with_step) on on_keys; delta = monitor dedup. PATTERN: filter_lists(op=\"delta\", from_step=A, with_step=B, on_keys=[\"number\"]). NON: single-list -> filter_entries; scalars -> compute_entries. OUT: {ok, op, entries, metadata{count_a,count_b,count_out}}."
+it = "SCOPO: opera fra DUE liste su on_keys; delta = dedup monitor. PATTERN: filter_lists(op=\"delta\", from_step=A, with_step=B, on_keys=[\"number\"]). NON: mono-lista -> filter_entries; scalari -> compute_entries; unire -> merge_entries. OUT: {ok, op, entries, metadata{count_a,count_b,count_out}}."
+en = "SCOPO: ops between TWO lists on on_keys; delta = monitor dedup. PATTERN: filter_lists(op=\"delta\", from_step=A, with_step=B, on_keys=[\"number\"]). NON: single-list -> filter_entries; scalars -> compute_entries; join -> merge_entries. OUT: {ok, op, entries, metadata{count_a,count_b,count_out}}."
 
 [code]
 files  = ["filter_lists.py"]

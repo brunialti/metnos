@@ -109,7 +109,7 @@ USER: "How many total files are in /opt/X by summing the file_count of the subdi
 [step 2] compute_entries(from_step=1, key="file_count", op="sum")
    → observation: {value: 1234, op:"sum", count_input:N}
 final_answer: "In /opt/X there are 1234 total files (across N directories)."
-MUST: read `value` from the compute_entries observation and write it in the final_answer.
+MUST: read `total` from the compute_entries observation and write it in the final_answer.
 MUST NOT: call find_files on the whole tree (huge list, no aggregate). MUST NOT: re-call find_dirs (results already in scratchpad).
 OK: find_dirs → compute_entries(op=sum) → final_answer "total: 1234".
 ERROR: find_dirs → find_files → compute_entries (find_files does not have file_count, sum returns 0).

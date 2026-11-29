@@ -91,6 +91,8 @@ ACTIONS = (
     # decide una disposizione e la materializza. E' distinto sia dal semplice
     # `move` di elementi gia' individuati sia dai trasformatori in-memory.
     "organize",
+    # S-083: append to preserve the identifiers of existing actions.
+    "merge",
 )
 
 # Routing is exact-by-default.  These are the only deliberately compatible
@@ -224,7 +226,7 @@ OBJECTS = (
     "entries",
     # Lists (ADR 0138): meta-oggetto strutturale per operatori fra DUE liste
     # di entries. Distinto da `entries` (una lista in-memory): oggi ammette
-    # soltanto i verbi filter/compute, enforced dalla Naming Authority.
+    # i verbi filter/compute/compare, enforced dalla Naming Authority.
     "lists",
     # Skill installate/abilitate nel catalogo runtime. Oggetto amministrativo
     # distinto dagli executor che le skill forniscono; list/set sono i soli
@@ -507,7 +509,7 @@ ACTION_CATEGORIES = {
     "share": "outbound-consent",
     "open": "web-session", "login": "web-session", "act": "web-session",
     "install": "system", "run": "system",
-    "organize": "I/O fs",
+    "organize": "I/O fs", "merge": "transform",
 }
 
 # ── Classificazione operativa per il runtime ──────────────────────────
@@ -543,7 +545,7 @@ COVERAGE_REQUIRED_VERBS = PRODUCER_VERBS | frozenset({
 #     il dato sorgente e' gia' stato annunciato dal producer upstream.
 # (b) prefilter precursor injection non si applica (input arriva da from_step).
 PROCESSOR_VERBS = frozenset({
-    "describe", "classify", "filter", "sort", "group", "compute", "compare",
+    "describe", "classify", "filter", "sort", "group", "merge", "compute", "compare",
 })
 
 # Verbi che lasciano residuo permanente (modifiche reali). Il vaglio
@@ -620,7 +622,7 @@ OBJECT_DEFAULT_MUTATING_VERB: dict[str, str | None] = {
 SAFE_VERBS = frozenset({
     "read", "find", "get", "list", "filter",
     "describe", "classify", "compute", "compare",
-    "sort", "group",
+    "sort", "group", "merge",
 })
 
 
@@ -745,13 +747,19 @@ ACTION_MAPPING = {
         },
     },
     "group": {
-        "it": ["raggruppa", "unisci", "combina", "deduplica",
-               "aggrega-per", "partiziona-per"],
-        "en": ["group", "merge", "combine", "deduplicate",
-               "aggregate-by", "partition-by"],
+        "it": ["raggruppa", "aggrega-per", "partiziona-per"],
+        "en": ["group", "aggregate-by", "partition-by"],
         "boundary": {
-            "it": "Combina uno o piu' flussi di entries, con deduplica opzionale, oppure raggruppa entries per valore di un campo. Pure compute.",
-            "en": "Combines one or more entry streams, optionally deduplicating them, or groups entries by a field value. Pure computation.",
+            "it": "Divide una lista in sottoliste per valore di una chiave. Pure compute.",
+            "en": "Partitions one list into sublists by a field value. Pure computation.",
+        },
+    },
+    "merge": {
+        "it": ["unisci", "combina", "concatena"],
+        "en": ["merge", "combine", "concatenate"],
+        "boundary": {
+            "it": "Unisce più liste in una, senza chiavi e senza togliere righe uguali. Pure compute.",
+            "en": "Concatenates lists into one, without keys or removing equal rows. Pure computation.",
         },
     },
     "classify": {

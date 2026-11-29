@@ -34,6 +34,9 @@ TRANSLATIONS = {
     'ERR_UNKNOWN_FIELDS': (
         'Nei risultati non c\'è il dato «{unknown}». Ci sono: {supported}.',
         'The results carry no «{unknown}». They carry: {supported}.'),
+    'ERR_FIELD_AMBIGUOUS': (
+        '«{field}» può indicare più dati nei risultati: {candidates}. Indica quale usare.',
+        '«{field}» can name several fields in the results: {candidates}. Specify which one to use.'),
     'ERR_FILTER_WHERE_TEST': (
         'La selezione nomina il dato «{field}» ma non dice che cosa deve valere: manca il criterio.',
         'The selection names «{field}» but does not say what it must hold: the test is missing.'),

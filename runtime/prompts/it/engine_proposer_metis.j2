@@ -51,7 +51,7 @@ STRATEGIE DI DIVERSITÀ (scegli almeno 2 fra):
   - direct: produttore single-step + final_answer (se applicabile)
   - aggregator: produttore + finalizer (describe/compute) + final_answer
   - filter: produttore + filter_entries + finalizer + final_answer
-  - composite: 2 produttore + aggregatore (group_entries/compute_entries) + final_answer
+  - composite: 2 produttore + aggregatore (merge_entries/compare_lists/compute_entries) + final_answer
 
 DEVI: usare le stesse chiavi in `extract_entries.fields`, `filter_entries.where_field` e `column_specs.source`; dichiara il campo del filtro temporale e separa le etichette con `column_specs`.
 NON DEVI: aggiungere sinonimi delle intestazioni come nuovi campi, né scegliere fra date diverse senza il ruolo richiesto dall'utente.

@@ -15,7 +15,7 @@ dominio: la chiave è un parametro, vale per mail/file/eventi/contatti/...):
   2. resolve_field(key, entries) — risoluzione chiave-utente → campo reale
                                 delle entries (match esatto > famiglie di
                                 sinonimi chiuse > substring). Condivisa da
-                                sort_entries (executor) e describe_entries.
+                                dal motore prima degli operatori sui record.
   3. apply_to_framework(...)  — normalizzazione del PIANO (qualunque layer
                                 l'abbia prodotto: fastpath/autopath/engine/
                                 recovery): inietta `sort_entries(by=key)`
@@ -25,8 +25,8 @@ dominio: la chiave è un parametro, vale per mail/file/eventi/contatti/...):
 
 Confine verbi §2.2: la clausola di presentazione è SEMPRE `sort` (riordino
 in memoria del risultato) — MAI `order` (riordino PERSISTENTE del corpus).
-Il «raggruppamento» richiesto è sort per la chiave + sezioni nell'output
-(describe group_by): group_entries resta il merge/dedup di N liste.
+Il raggruppamento per un calcolo passa da group_entries(key) a
+compute_entries(op); quello di sola presentazione resta sort + sezioni.
 
 Lo step iniettato porta il marker arg `_ordering_clause: true`: i piani
 così normalizzati sono query-specific (executor.is_query_specific) →
@@ -105,6 +105,8 @@ def detect(query: str) -> Optional[dict]:
         )
         for match in rx.finditer(query):
             key = _clean_key(match.group("key"), lexicon)
+            if mode == "group" and key:
+                key = key.split()[0]
             if key and (best is None or match.start() < best[0]):
                 best = (match.start(), mode, key)
     prefix_alt = _phrase_alt(lexicon["parser.ordering.sort_prefix"])
@@ -117,6 +119,18 @@ def detect(query: str) -> Optional[dict]:
             key = _clean_key(match.group("key"), lexicon)
             if key and (best is None or match.start() < best[0]):
                 best = (match.start(), "sort", key)
+    count_alt = _phrase_alt(lexicon["parser.ordering.count_word"])
+    has_count = bool(count_alt and re.search(
+        rf"(?<!\w)(?:{count_alt})(?!\w)", query, re.IGNORECASE))
+    if has_count:
+        group_alt = _phrase_alt(lexicon["parser.ordering.group_prefix"])
+        per_alt = _phrase_alt(lexicon["parser.ordering.count_connector"])
+        for match in re.finditer(
+                rf"(?<!\w)(?:{group_alt}|{per_alt})\s+(?P<key>{_KEY_TOKEN})",
+                query, re.IGNORECASE):
+            key = _clean_key(match.group("key"), lexicon)
+            if key and _is_record_field(key, lexicon) and (best is None or match.start() < best[0]):
+                best = (match.start(), "group", key)
     if best is None:
         return None
     desc_alt = _phrase_alt(lexicon["parser.ordering.descending"])
@@ -148,6 +162,17 @@ _FIELD_CANDIDATES: dict[str, tuple[str, ...]] = {
     "author": ("author", "from", "sender", "user"),
     "category": ("category", "class", "label", "importance"),
 }
+
+
+def _is_record_field(key: str, lexicon: dict) -> bool:
+    """An implicit count-by clause needs a positively named record field."""
+    from field_synonyms import FIELD_SYNONYMS
+    from tabular_projection import _concepts
+    names = set(_FIELD_CANDIDATES) | set(FIELD_SYNONYMS)
+    for variants in (*_FIELD_CANDIDATES.values(), *FIELD_SYNONYMS.values(),
+                     *lexicon.get("parser.ordering.field_alias", {}).values()):
+        names.update(str(name).casefold() for name in variants)
+    return key.casefold() in names or bool(_concepts(key))
 
 
 def _entry_keys(entries: list) -> dict[str, str]:
@@ -223,6 +248,42 @@ def resolve_field(key_text: str, entries: list) -> Optional[str]:
             if len(lk) >= 3 and (tok in lk or lk in tok):
                 return real
     return None
+
+
+def resolve_entry_key(tool: str, args: dict, query: str, *,
+                      args_schema: dict | None = None) -> dict:
+    """Resolve a declared record key in the runtime, outside the Birth package."""
+    del tool, query
+    properties = (args_schema or {}).get("properties", {})
+    if (properties.get("key", {}).get("type") != "string"
+            or properties.get("entries", {}).get("type") != "array"):
+        return args
+    key, rows = args.get("key"), args.get("entries")
+    if not isinstance(key, str) or not key.strip() or not isinstance(rows, list):
+        return args
+    from executor_helpers import GROUP_KEY
+    if isinstance(args.get(GROUP_KEY), str):
+        rows = [row for group in rows if isinstance(group, dict)
+                for row in group.get("entries", [])]
+    resolved = resolve_field(key, rows)
+    if resolved is None:
+        return args
+    samples = {}
+    for row in rows:
+        if isinstance(row, dict):
+            for name, value in row.items():
+                if isinstance(name, str) and not name.startswith("_"):
+                    samples.setdefault(name, value)
+    exact = [name for name in samples
+             if name.casefold() in (key.strip().casefold(), key.strip().casefold().replace(" ", "_"))]
+    matches = exact or [name for name, value in samples.items()
+                        if resolve_field(key, [{name: value}]) == name]
+    if len(matches) > 1:
+        from messages import get as message
+        return {**args, "_arg_transform_error": {
+            "ok": False, "error_class": "invalid_input", "error_code": "field_ambiguous",
+            "error": message("ERR_FIELD_AMBIGUOUS", field=key, candidates=", ".join(matches))}}
+    return {**args, "key": resolved}
 
 
 def is_date_term(key_text: str) -> bool:
@@ -357,6 +418,31 @@ def apply_to_framework(framework, query: str, catalog_names=None):
     ]
     final_message = getattr(framework, "final_message", "") or ""
     changed = False
+
+    if clause["mode"] == "group" and "compute_entries" in tools:
+        p = tools.index("compute_entries")
+        if "group_entries" in tools[:p] or (catalog_names is not None
+                                             and "group_entries" not in catalog_names):
+            return framework
+        source = new_steps[p].args.get("from_step", p)
+        if not isinstance(source, int) or not 1 <= source <= p:
+            return framework
+        q = p + 1
+        for step in new_steps[p:]:
+            step.args = _shift_step_refs(step.args, q)
+        calculation = new_steps[p]
+        group_args = {"from_step": source, "key": clause["key_text"], ORDERING_MARKER: True}
+        if isinstance(calculation.args.get("entries"), list):
+            group_args = {"entries": calculation.args.pop("entries"),
+                          "key": clause["key_text"], ORDERING_MARKER: True}
+        calculation.args["from_step"] = q
+        if calculation.args.get("op") == "count":
+            calculation.args.pop("key", None)
+        new_steps.insert(p, _SS(tool="group_entries", args=group_args,
+                               if_prev_entries_nonempty=False))
+        return _FW(steps=new_steps, fillers=framework.fillers,
+                   final_message=_shift_text_refs(final_message, q),
+                   runtime_step_cap=int(getattr(framework, "runtime_step_cap", 0) or 0))
 
     if not has_explicit_order and can_inject:
         if "describe_entries" in tools:

@@ -17,6 +17,9 @@ import detection_lexicon as _dl
 ORDERING_CONCEPTS = (
     "parser.ordering.mode_verb",
     "parser.ordering.group_connector",
+    "parser.ordering.group_prefix",
+    "parser.ordering.count_word",
+    "parser.ordering.count_connector",
     "parser.ordering.sort_connector",
     "parser.ordering.sort_prefix",
     "parser.ordering.article",
@@ -179,6 +182,9 @@ _KINDS = {
     "parser.grounding.folder_word": "phrases",
     "parser.ordering.mode_verb": "mapping",
     "parser.ordering.group_connector": "phrases",
+    "parser.ordering.group_prefix": "phrases",
+    "parser.ordering.count_word": "phrases",
+    "parser.ordering.count_connector": "phrases",
     "parser.ordering.sort_connector": "phrases",
     "parser.ordering.sort_prefix": "phrases",
     "parser.ordering.article": "phrases",
@@ -298,6 +304,14 @@ def register_all() -> None:
       })
     R("parser.ordering.group_connector", "phrases", match_mode="word",
       it=["per"], en=["by"])
+    R("parser.ordering.group_prefix", "phrases", match_mode="word",
+      it=["per ciascun", "per ciascuna", "per ogni"],
+      en=["for each", "for every"])
+    R("parser.ordering.count_word", "phrases", match_mode="word",
+      it=["quante", "quanti", "conta", "contare", "conteggia", "conteggio", "numero"],
+      en=["how many", "count", "number"])
+    R("parser.ordering.count_connector", "phrases", match_mode="word",
+      it=["per"], en=["per", "by"])
     R("parser.ordering.sort_connector", "phrases", match_mode="word",
       it=["per"], en=["by"])
     # The historical English/Italian additive grammar admitted this one

@@ -10,12 +10,12 @@ revertible = false
 lifecycle = "active"
 
 [description]
-it = "SCOPO: Confronta entries in memoria con una metrica semantica bounded. PATTERN: richiesta naturale tipizzata dal planner. NON: ampliare autorita o inventare input. OUT: risultato JSON dichiarato."
-en = "SCOPO: Compares in-memory entries with a bounded semantic metric. PATTERN: natural request typed by the planner. NON: enlarge authority or invent inputs. OUT: declared JSON result."
+it = "SCOPO: Confronta entries in memoria con una metrica semantica bounded. PATTERN: compare_entries(reference=\"testo\", from_step=N, top_n=5). NON: chiavi -> compare_lists; predicati -> filter_entries; calcoli -> compute_entries. OUT: entries con similarity, ordinate per vicinanza."
+en = "SCOPO: Compares in-memory entries with a bounded semantic metric. PATTERN: compare_entries(reference=\"text\", from_step=N, top_n=5). NON: keys -> compare_lists; predicates -> filter_entries; calculations -> compute_entries. OUT: entries with similarity, ordered by proximity."
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:bf1fef5f6f10881e3bb01c0514eac484a46c072ab21e31dcbf2d934846d316b1"
+digest = "sha256:3f5de819b01ba60a4e422ed852a1b42b305100e288f3978ead1c448b1de1cee3"
 
 [args]
 type = "object"

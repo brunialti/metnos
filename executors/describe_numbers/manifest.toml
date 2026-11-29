@@ -22,7 +22,7 @@ digest = "sha256:bf2cd2241c75c216735967d316f1d11bb5945d123d8c81bafe2d10f424b403b
 [args]
 type     = "object"
 # `values` NON required (§2.8): se il planner lo pipa con un placeholder non
-# risolvibile (es. ${stepN.result} verso compute_entries che espone `value`),
+# risolvibile (es. ${stepN.result} verso compute_entries che espone `total`),
 # il guard unresolved-placeholder lo DROPPA invece di rigettare lo step; l'
 # executor risponde n=0 ok (stats vuote) senza spezzare la pipeline. Bug q44 5/6.
 required = []

@@ -929,7 +929,7 @@ rispetto a una lista di riferimento e viene usato nei monitor incrementali.
 </p>
 
 <p>
-Le tre primitive che lavorano sulle liste hanno ruoli complementari e
+Gli operatori che lavorano sulle liste hanno ruoli complementari e
 ben separati: <code>filter_entries</code> riduce una lista applicando
 un predicato a un campo (<code>where_starts_with</code>,
 <code>where_ends_with</code>, <code>where_contains</code>,
@@ -941,11 +941,27 @@ invece di lasciar passare tutta la lista. Se il campo nominato non c'&egrave; ne
 record ma c'&egrave; una sola sua variante documentata (la persona dice
 &laquo;titolo&raquo;, i record portano <code>summary</code>), il filtro usa quella;
 <code>filter_lists</code> combina due liste
-con le operazioni di insieme appena viste; <code>compute_entries</code>
-calcola un singolo numero a partire da una lista (somma, media,
-minimo, massimo, conteggio). Le tre primitive coprono insieme la
-quasi totalit&agrave; delle manipolazioni che servono, senza dover
-introdurre verbi nuovi.
+con le operazioni di insieme appena viste. <code>merge_entries</code> unisce
+tutte le sottoliste senza confrontare chiavi e conserva anche righe uguali;
+<code>compare_lists</code> riconcilia invece pi&ugrave; liste per chiave,
+conservando le origini e dichiarando i conflitti. <code>compare_entries</code>
+misura la somiglianza rispetto a un riferimento.
+</p>
+
+<p>
+<code>group_entries(key="account")</code> divide una lista per il valore
+di un campo: i gruppi pi&ugrave; numerosi vengono prima, le righe senza campo
+restano in un gruppo dichiarato e, se nessuna riga lo contiene, resta un
+gruppo unico. <code>compute_entries</code> calcola somma, media, minimo,
+massimo o conteggio su ciascun gruppo, oppure un solo risultato su una lista
+piatta. Restituisce una lista di risultati e <code>total</code>, calcolato
+sulle righe originali: una media totale non &egrave; la media delle medie.
+La risposta mostra una tabella per gruppo e il totale, con un avviso se i dati
+sono parziali. Il nome reale del campo &egrave; in <code>group_key</code>;
+il valore di ogni gruppo &egrave; in <code>group_value</code>, anche se il
+campo si chiama <code>count</code> o <code>value</code>. Un foglio usa questa
+propriet&agrave; come sorgente della colonna del gruppo e <code>value</code>
+per la colonna del calcolo.
 </p>
 
 <p>

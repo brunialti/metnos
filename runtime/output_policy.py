@@ -35,7 +35,7 @@ COUNT, VISUALIZE, READ, ENUMERATE, TRANSFORM, MUTATE, PACKAGE = (
 # `output.count_request` / `output.visualize_request`); vedi seed.
 _READ_VERBS = frozenset({"read", "describe"})
 _ENUM_VERBS = frozenset({"find", "list", "get"})
-_TRANSFORM_VERBS = frozenset({"filter", "sort", "group", "classify", "compare"})
+_TRANSFORM_VERBS = frozenset({"filter", "sort", "group", "merge", "classify", "compare"})
 _MUTATE_VERBS = frozenset({"move", "delete", "send", "write", "create",
                             "set", "share", "change", "order", "organize"})
 _PACKAGE_VERBS = frozenset({"compress", "extract"})
@@ -186,7 +186,7 @@ _SELF_PRESENTING_PRODUCERS = frozenset({"get_processes"})
 # Helper in-memory su `entries`: NON cambiano il data_kind del producer.
 _ENTRIES_HELPERS = frozenset({
     "describe_entries", "classify_entries", "filter_entries", "sort_entries",
-    "group_entries", "compute_entries", "compare_entries", "extract_entries",
+    "group_entries", "merge_entries", "compare_lists", "compute_entries", "compare_entries", "extract_entries",
 })
 
 # Step che SCARICANO contenuto web (body_text): se già presenti a valle del

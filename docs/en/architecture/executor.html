@@ -872,10 +872,26 @@ refused instead of passing the whole list. When the named field is not in the
 records but exactly one documented variant of it is (the person says
 &ldquo;title&rdquo;, the records carry <code>summary</code>), the filter uses
 that one;
-<code>filter_lists</code> combines two lists with set ops,
-<code>compute_entries</code> computes a scalar (sum, average, min, max,
-count). The three primitives together cover almost every list
-manipulation without inventing new verbs.
+<code>filter_lists</code> combines two lists with set operations.
+<code>merge_entries</code> concatenates all sublists without comparing keys
+and preserves equal rows; <code>compare_lists</code> reconciles multiple
+lists by key, preserving origins and declaring conflicts.
+<code>compare_entries</code> measures similarity against a reference.
+</p>
+
+<p>
+<code>group_entries(key="account")</code> partitions a list by a field value:
+the largest groups come first, rows without the field remain in a declared
+group, and if no row has it, a single group retains the entire list.
+<code>compute_entries</code> computes sum, average, min, max, or count for
+each group, or one result for a flat list. It returns a list of results and
+<code>total</code>, computed from the original rows: the overall average is
+not an average of group averages. The answer shows a table per group and
+the total, with a notice when data is partial. The actual field name is in
+<code>group_key</code>; each group's value is in <code>group_value</code>,
+even when the field is called <code>count</code> or <code>value</code>.
+A spreadsheet uses this property as the source of its group column and
+<code>value</code> for its calculation column.
 </p>
 
 <p>

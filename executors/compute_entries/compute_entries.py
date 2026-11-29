@@ -1,28 +1,5 @@
 #!/usr/bin/env python3
-"""compute_entries — riduzioni numeriche su lista di entries.
-
-Spec:
-- input: entries (lista di flat dict), key (chiave del dict), op (operazione).
-- op in: max, min, avg, sum, count, count_distinct.
-- output: scalare numerico (o entry stessa per max/min se return_entry=true).
-- entries senza la key, con valore None, o valore non numerico (per
-  max/min/avg/sum) sono SKIPPATE; il count viene riportato in
-  ignored_non_numeric.
-
-Differenza con sort_entries:
-- sort_entries ritorna lista ordinata (top-K). compute_entries ritorna
-  scalare ridotto.
-- sort_entries(by=X, desc=true, top=1) e' equivalente a
-  compute_entries(key=X, op="max", return_entry=true) ma compute e' piu'
-  diretto e legge solo il valore.
-
-Pure compute, no I/O esterna.
-
-Contratto:
-    stdin:  JSON {entries: list[dict], key: str, op: str, return_entry?: bool}
-    stdout: JSON {ok, value: <scalare>, op, key, count_input,
-                  ignored_non_numeric, entry?: dict (se return_entry)}
-"""
+"""Reduce each input group, or one flat list, preserving numeric metadata."""
 from __future__ import annotations
 
 import json
@@ -34,7 +11,7 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     str(p / "runtime") for p in Path(__file__).resolve().parents
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
-from executor_helpers import run_stdio  # noqa: E402
+from executor_helpers import GROUP_KEY, GROUP_VALUE, run_stdio  # noqa: E402
 
 
 _OPS_NUMERIC = {"max", "min", "avg", "sum"}
@@ -42,7 +19,7 @@ _OPS_COUNT = {"count", "count_distinct"}
 _OPS = _OPS_NUMERIC | _OPS_COUNT
 
 
-def invoke(args):
+def _reduce(args):
     if not isinstance(args, dict):
         return {
             "ok": False,
@@ -184,6 +161,52 @@ def invoke(args):
     }
     if return_entry and winner_entry is not None:
         out["entry"] = winner_entry
+    return out
+
+
+def invoke(args):
+    if not isinstance(args, dict) or not isinstance(args.get("entries"), list):
+        return _reduce(args)
+    args = {**args, "_from_step_truncated": bool(args.get("_from_step_truncated"))
+            or bool(args.get("_from_step_truncated_upstream"))}
+    group_key = args.get(GROUP_KEY)
+    grouped = isinstance(group_key, str) and bool(group_key)
+    groups = args["entries"] if grouped else [{"entries": args["entries"]}]
+    results = []
+    all_rows = []
+    for group in groups:
+        rows = group.get("entries") if isinstance(group, dict) else None
+        if not isinstance(rows, list):
+            return {"ok": False, "error_class": "invalid_input",
+                    "error_code": "entries_not_list",
+                    "error": _msg("ERR_ARG_NOT_LIST", arg="entries")}
+        reduction_args = {**args, "entries": rows}
+        if grouped:
+            # Upstream hints count groups, not their raw rows.
+            reduction_args.pop("_from_step_total_hint", None)
+        result = _reduce(reduction_args)
+        if not result["ok"]:
+            return result
+        row = {k: v for k, v in result.items() if k != "ok"}
+        row["count"] = len(rows)
+        if grouped:
+            row[GROUP_VALUE] = group.get(GROUP_VALUE)
+        results.append(row)
+        all_rows.extend(rows)
+    total_args = {**args, "entries": all_rows}
+    if grouped:
+        total_args.pop("_from_step_total_hint", None)
+    total = _reduce(total_args)
+    if not total["ok"]:
+        return total
+    out = {"ok": True, "entries": results, "total": total["value"],
+           "op": args.get("op"), "count_input": len(all_rows),
+           **{k: v for k, v in total.items() if k not in {"ok", "value", "op", "count_input"}}}
+    if grouped:
+        out[GROUP_KEY] = group_key
+    if args.get("_from_step_truncated"):
+        out["truncated_upstream"] = True
+        out["materialized_count"] = len(all_rows)
     return out
 
 

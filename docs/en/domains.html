@@ -17,7 +17,7 @@
 </style></head><body>
 <div class="shell">
 <nav><a href="index.html">← Metnos</a><a href="interface.html">The interface</a><a href="architecture/index.html">Architecture guide</a><a href="architecture/executor_catalog.html">Technical catalog</a><a href="architecture/tutor.html">How the Tutor works</a><a href="/it/domains.html" hreflang="it">IT</a></nav>
-<header class="hero"><div><div class="eyebrow">Practical guide · capabilities and examples</div><h1>What you can ask Metnos to do</h1><p class="lead">Capabilities are grouped by area, called a domain in the Metnos code. Each example is a sentence you can use in chat: no operation names or special syntax are required.</p></div><div class="hero-note"><strong>29</strong><span>areas</span><strong>121</strong><span>documented operations</span></div></header>
+<header class="hero"><div><div class="eyebrow">Practical guide · capabilities and examples</div><h1>What you can ask Metnos to do</h1><p class="lead">Capabilities are grouped by area, called a domain in the Metnos code. Each example is a sentence you can use in chat: no operation names or special syntax are required.</p></div><div class="hero-note"><strong>29</strong><span>areas</span><strong>123</strong><span>documented operations</span></div></header>
 <p class="contract">This guide follows the 29 areas defined in the code. Its operation lists are generated from technical descriptions, called manifests, and the functions built into Metnos. A documented capability may require services, credentials, or permissions that your installation does not have. It must also pass Executor Birth checks before use. Installed skills can add services and operations. Ask the Tutor what is available on your instance.</p>
 <div class="jump"><a href="#group-content">Content and computation</a><a href="#group-composition">Result composition</a><a href="#group-communication">Communication and time</a><a href="#group-world">Web, places, and media</a><a href="#group-collaboration">Collaboration and providers</a><a href="#group-governance">Control and administration</a><a href="#group-system">Cross-domain utilities</a></div>
 
@@ -64,18 +64,18 @@
   <div class="section-title"><span>02</span><div><h2>Result composition</h2><p>Internal steps joining several capabilities in one request.</p></div></div>
   <div class="domain-grid">
 <article class="domain-card" id="domain-entries">
-  <div class="domain-head"><div><span class="domain-key">entries</span><h3>In-memory results</h3></div><span class="count">11 documented operations</span></div>
+  <div class="domain-head"><div><span class="domain-key">entries</span><h3>In-memory results</h3></div><span class="count">12 documented operations</span></div>
   <p>Sorts, filters, groups, classifies, compares, extracts, and summarises structured rows produced during the same turn.</p>
   <p class="boundary"><strong>Limits.</strong> This is an internal composition domain: people describe the desired result and do not need to know the name entries.</p>
   <div class="examples"><p class="example"><span>For example, write in chat:</span>“Find July&#x27;s invoices, group them by supplier, and order them from most expensive.”</p><p class="example"><span>For example, write in chat:</span>“Find open issues, classify them by urgency, and show only critical ones.”</p></div>
-  <details><summary>Included operations (11)</summary><div class="operations"><code>classify_entries</code><code>compare_entries</code><code>compute_entries</code><code>delete_entries</code><code>describe_entries</code><code>extract_entries</code><code>filter_entries</code><code>find_entries</code><code>group_entries</code><code>sort_entries</code><code>write_entries</code></div></details>
+  <details><summary>Included operations (12)</summary><div class="operations"><code>classify_entries</code><code>compare_entries</code><code>compute_entries</code><code>delete_entries</code><code>describe_entries</code><code>extract_entries</code><code>filter_entries</code><code>find_entries</code><code>group_entries</code><code>merge_entries</code><code>sort_entries</code><code>write_entries</code></div></details>
 </article>
 <article class="domain-card" id="domain-lists">
-  <div class="domain-head"><div><span class="domain-key">lists</span><h3>List comparison</h3></div><span class="count">1 documented operation</span></div>
+  <div class="domain-head"><div><span class="domain-key">lists</span><h3>List comparison</h3></div><span class="count">2 documented operations</span></div>
   <p>Compares two result sets to find common, new, or missing items using explicit keys.</p>
   <p class="boundary"><strong>Limits.</strong> Lists must come from the same plan or an identifiable source; comparison does not invent matches.</p>
   <div class="examples"><p class="example"><span>For example, write in chat:</span>“Compare the files in these two folders and show those present only in the second.”</p><p class="example"><span>For example, write in chat:</span>“Which issues are new compared with yesterday&#x27;s saved list?”</p></div>
-  <details><summary>Included operations (1)</summary><div class="operations"><code>filter_lists</code></div></details>
+  <details><summary>Included operations (2)</summary><div class="operations"><code>compare_lists</code><code>filter_lists</code></div></details>
 </article></div>
 </section>
 <section class="domain-group" id="group-communication">

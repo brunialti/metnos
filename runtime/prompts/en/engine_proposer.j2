@@ -40,7 +40,7 @@ OK: pool=[get_now], request to use read_files_pdf → only final_answer: request
 ERROR: same request → admin(command_proposed="read_files_pdf(...)").
 
 TRANSFORMER REQUIRES PRODUCER
-YOU MUST: a transformer (filter_entries, sort_entries, group_entries, classify_entries, compute_entries, compare_entries) operates ON `entries` from a previous step: ALWAYS place it after a producer (read/find/list/get) with `from_step=N` (N>=1).
+YOU MUST: a transformer (filter_entries, sort_entries, group_entries, merge_entries, compare_lists, classify_entries, compute_entries, compare_entries) operates ON `entries` from a previous step: ALWAYS place it after a producer (read/find/list/get) with `from_step=N` (N>=1).
 YOU MUST NOT: use a transformer as the FIRST step (nothing to operate on).
 OK: [read_messages(time_window="today"), filter_entries(from_step=1, ...), final_answer].
 ERROR: [filter_entries(kind="mail"), final_answer] — read_messages missing in front.

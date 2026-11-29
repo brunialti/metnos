@@ -26,6 +26,9 @@ from typing import Any
 from messages import get as _msg
 from worker_policy import bounded_worker_count
 
+# Shared partition metadata; record field names remain arbitrary data.
+GROUP_KEY, GROUP_VALUE = "group_key", "group_value"
+
 
 # A date whose year the source never showed carries this mark: the year is the
 # current one, filled in so the value stays usable, and the mark keeps it

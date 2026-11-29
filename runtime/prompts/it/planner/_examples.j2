@@ -110,7 +110,7 @@ UTENTE: "Quanti file totali ci sono in /opt/X sommando i file_count delle subdir
 [step 2] compute_entries(from_step=1, key="file_count", op="sum")
    → observation: {value: 1234, op:"sum", count_input:N}
 final_answer: "In /opt/X ci sono 1234 file totali (su N directory)."
-DEVI: leggere `value` dall'observation di compute_entries e scriverlo nella final_answer.
+DEVI: leggere `total` dall'observation di compute_entries e scriverlo nella final_answer.
 NON DEVI: chiamare find_files su tutto l'albero (lista enorme, no aggregato). NON DEVI: ri-chiamare find_dirs (risultati gia' in scratchpad).
 OK: find_dirs → compute_entries(op=sum) → final_answer "totale: 1234".
 ERRORE: find_dirs → find_files → compute_entries (find_files non ha file_count, sum ritorna 0).

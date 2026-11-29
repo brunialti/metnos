@@ -131,6 +131,7 @@ _ACTION_AFFINITY = {
         "avvia programma", "lancia programma", "run program", "start program",
         "launch program",
     ],
+    "merge": ["unisci", "combina", "concatena", "merge", "combine", "concatenate"],
 }
 
 

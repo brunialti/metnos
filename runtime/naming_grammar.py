@@ -86,7 +86,7 @@ _ENTRIES_FORBIDDEN_VERBS = frozenset({"find", "read", "get"})
 
 # System verbs riservati (§2.2): non possono comparire come prefisso
 _SYSTEM_PSEUDO_VERBS = SYSTEM_VERBS | frozenset({"audit"})
-_LISTS_ALLOWED_VERBS = frozenset({"filter", "compute"})
+_LISTS_ALLOWED_VERBS = frozenset({"filter", "compute", "compare"})
 _RATIFIED_EXACT_NAMES = frozenset({"admin", "find_entries"})
 
 

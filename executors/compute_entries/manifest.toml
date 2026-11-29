@@ -5,19 +5,19 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "compute_entries"
-version     = "0.1.1"
+version     = "0.2.0"
 author      = "Roberto Brunialti"
 affinity        = ["compute", "calcola", "computa", "max", "min", "avg", "media", "average", "sum", "somma", "total", "totale", "count", "conta", "numero", "distinct", "distinti", "unique", "unici", "stats", "statistiche", "reduce"]
 revertible      = false
 lifecycle       = "active"
 
 [description]
-it = "SCOPO: calcola un valore aggregato (max/min/avg/sum/count) su entries. PATTERN: compute_entries(key=\"val\", op=\"max\"). NON: ordinare la lista (-> sort_entries); filtrare per criteri (-> filter_entries). OUT: {value, op, key, count_input, ignored_non_numeric, entry?}."
-en = "SCOPO: compute an aggregated value (max/min/avg/sum/count) on entries. PATTERN: compute_entries(key=\"val\", op=\"max\"). NON: sort the list (-> sort_entries); filter by criteria (-> filter_entries). OUT: {value, op, key, count_input, ignored_non_numeric, entry?}."
+it = "SCOPO: calcola max/min/avg/sum/count/count_distinct per gruppo o lista. PATTERN: compute_entries(key='val', op='max'). NON: gruppi -> group_entries; unire -> merge_entries; ordinare -> sort_entries; filtri -> filter_entries. OUT: entries=[{group_value?, op, value, count, metadati numerici}], total (stessa operazione sull'unione delle righe), group_key?, op, count_input."
+en = "SCOPO: computes max/min/avg/sum/count/count_distinct per group or list. PATTERN: compute_entries(key='val', op='max'). NON: groups -> group_entries; join -> merge_entries; sort -> sort_entries; filters -> filter_entries. OUT: entries=[{group_value?, op, value, count, numeric metadata}], total (same operation on the union of raw rows), group_key?, op, count_input."
 
 [code]
 files  = ["compute_entries.py"]
-digest = "sha256:b6f9603fab1445a4d4faa28de2cf87d4801870ccc8591cddc80d6ba6015dfe87"
+digest = "sha256:b2e104d48623da549b9079549efb8ddba10a65be56a45b2f997fcd49d9b1c8fc"
 
 [args]
 type     = "object"
@@ -53,24 +53,46 @@ default     = false
 it = "Solo per op='max'/'min': se true, l'output include 'entry' = il dict completo della entry vincitrice (utile per scoprire QUALE elemento ha il max/min). Default false (ritorna solo il valore)."
 en = "Only for op='max'/'min': if true, the output includes 'entry' = the complete dict of the winning entry (useful for discovering WHICH element has the max/min). Default false (returns only the value)."
 
+[args.properties.group_key]
+type = "string"
+runtime_resolved = true
+from_result_key = "group_key"
+[args.properties.group_key.description]
+it = "Nome reale del campo del gruppo, iniettato dal risultato sorgente; non passarlo manualmente."
+en = "Actual group field name, injected from the source result; do not pass it manually."
+[args.properties._from_step_truncated]
+type = "boolean"
+runtime_resolved = true
+from_result_key = "truncated"
+[args.properties._from_step_truncated.description]
+it = "Troncamento dichiarato a monte, iniettato dal runtime."
+en = "Declared upstream truncation, injected by the runtime."
+
+[args.properties._from_step_truncated_upstream]
+type = "boolean"
+runtime_resolved = true
+from_result_key = "truncated_upstream"
+[args.properties._from_step_truncated_upstream.description]
+it = "Troncamento ereditato dai passi precedenti, iniettato dal runtime."
+en = "Truncation inherited from previous steps, injected by the runtime."
+
 [output]
-schema_inline = """
-{
-  ok: bool,
-  value?: number | bool | string | null,
-  op?: 'max' | 'min' | 'avg' | 'sum' | 'count' | 'count_distinct',
-  key?: str,
-  count_input?: int,
-  count_used?: int,
-  ignored_non_numeric?: int,
-  entry?: dict,
-  truncated_upstream?: bool,
-  materialized_count?: int,
-  error?: str,
-  error_class?: 'invalid_input',
-  error_code?: str
-}
-"""
+schema_inline = "{ok: bool, entries?: list[dict], total?: number | null, group_key?: str, op?: str, key?: str, count_input?: int, count_used?: int, ignored_non_numeric?: int, entry?: dict, truncated_upstream?: bool, materialized_count?: int, error?: str, error_class?: str, error_code?: str}"
+
+[presentation]
+default_view = "list"
+
+[presentation.list]
+mode = "table"
+columns = [
+  { key = "group_value", source = "group_value", cell_max = 240 },
+  { key = "op", source = "op", cell_max = 240 },
+  { key = "value", source = "value", cell_max = 240 },
+  { key = "count", source = "count", cell_max = 240 },
+]
+max_rows = 200
+max_chars = 16000
+overflow = "notice"
 
 [[capabilities]]
 name = "compute:pure"
@@ -78,32 +100,32 @@ name = "compute:pure"
 [[tests]]
 name   = "max_basic"
 input  = { entries = [{n = 5}, {n = 1}, {n = 9}, {n = 3}], key = "n", op = "max" }
-expect = { ok = true, field_eq = { value = 9 } }
+expect = { ok = true, field_eq = { total = 9 } }
 
 [[tests]]
 name   = "sum_floats"
 input  = { entries = [{x = 1.5}, {x = 2.5}, {x = 1.0}], key = "x", op = "sum" }
-expect = { ok = true, field_eq = { value = 5.0 } }
+expect = { ok = true, field_eq = { total = 5.0 } }
 
 [[tests]]
 name   = "avg"
 input  = { entries = [{x = 10}, {x = 20}, {x = 30}], key = "x", op = "avg" }
-expect = { ok = true, field_eq = { value = 20.0 } }
+expect = { ok = true, field_eq = { total = 20.0 } }
 
 [[tests]]
 name   = "count_with_key"
 input  = { entries = [{a = 1}, {b = 2}, {a = 3}], key = "a", op = "count" }
-expect = { ok = true, field_eq = { value = 2 } }
+expect = { ok = true, field_eq = { total = 2 } }
 
 [[tests]]
 name   = "count_distinct"
 input  = { entries = [{cat = "a"}, {cat = "b"}, {cat = "a"}, {cat = "c"}], key = "cat", op = "count_distinct" }
-expect = { ok = true, field_eq = { value = 3 } }
+expect = { ok = true, field_eq = { total = 3 } }
 
 [[tests]]
 name   = "ignored_non_numeric"
 input  = { entries = [{x = 1}, {x = "string"}, {x = 3}], key = "x", op = "sum" }
-expect = { ok = true, field_eq = { value = 4, ignored_non_numeric = 1 } }
+expect = { ok = true, field_eq = { total = 4, ignored_non_numeric = 1 } }
 
 [[tests]]
 name   = "missing_op"

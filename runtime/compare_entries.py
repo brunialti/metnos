@@ -148,13 +148,11 @@ COMPARE_ENTRIES_TOOL = {
     "function": {
         "name": "compare_entries",
         "description": (
-            "SCOPO: confronta semanticamente un input (`reference`) con una "
-            "lista di candidati e li ordina per vicinanza (cosine). PATTERN: "
+            "SCOPO: confronta entries in memoria per similarità. PATTERN: "
             "compare_entries(reference=\"testo\", from_step=N, top_n=5). NON: "
-            "confronto esatto/predicato -> filter_entries; aggregato numerico "
-            "-> compute_entries; ricerca file/mail -> find_files/read_messages. "
-            "OUT: entries=[{...campi originali, similarity}] ordinate per "
-            "similarity desc; embedder_available."),
+            "chiavi -> compare_lists; predicati -> filter_entries; calcoli "
+            "-> compute_entries. OUT: entries con similarity, ordinate per "
+            "vicinanza; embedder_available."),
         "parameters": {
             "type": "object",
             "required": ["reference"],

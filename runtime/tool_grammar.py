@@ -847,7 +847,7 @@ def _has_word(query_lc: str, words: tuple[str, ...]) -> bool:
 _UNIVERSAL_HELPERS = frozenset({
     "describe_entries", "filter_entries", "sort_entries",
     "classify_entries", "extract_entries", "compute_entries",
-    "undo_last_turn",
+    "group_entries", "merge_entries", "compare_lists", "undo_last_turn",
 })
 
 
