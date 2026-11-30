@@ -9,6 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATIONS = {
+    "MSG_TASK_ONCE_AFTER": (
+        "Timer '{name}' registrato: fra {minutes} minuti, una sola volta.",
+        "Timer '{name}' registered: in {minutes} minutes, once only."),
+    "MSG_TASK_ONCE_AT": (
+        "Timer '{name}' registrato: alle {time}, una sola volta.",
+        "Timer '{name}' registered: at {time}, once only."),
     "MSG_SCHEDULED_RESULT": ("Timer: {name}", "Timer: {name}"),
     "ERR_SCHEDULED_DELIVERY_UNAVAILABLE": (
         "Risultato non consegnato: nessuna conversazione o destinazione Telegram per il canale {channel}.",
@@ -24,18 +30,39 @@ TRANSLATIONS = {
         "Resource {resource} is temporarily unavailable. Try restarting the job when it becomes available again."),
     "UI_DURABLE_MODEL_RESOURCE": ("modello LLM", "LLM model"),
     "UI_DURABLE_SELECT_ALL": (
-        "Seleziona tutti i log mostrati", "Select all shown logs"),
+        "Seleziona tutti i lavori", "Select all jobs"),
     "UI_DURABLE_SELECT_LOG": ("Seleziona log: {name}", "Select log: {name}"),
     "UI_DURABLE_SELECTION_COUNT": ("Selezionati: {count}", "Selected: {count}"),
     "UI_DURABLE_SELECTION_HELP": (
-        "Puoi cancellare solo log di lavori conclusi con i temporanei ripuliti.",
-        "You can only delete logs of finished jobs whose temporary files have been cleaned up."),
-    "UI_DURABLE_DISMISS_SELECTED": ("Cancella selezionati", "Delete selected"),
+        "Rimuovi toglie i lavori conclusi; Annulla ferma quelli ancora aperti. Gli altri restano come sono.",
+        "Remove hides finished jobs; Cancel stops open jobs. The others stay as they are."),
+    "UI_DURABLE_DISMISS_SELECTED": ("Rimuovi selezionati", "Remove selected"),
+    "UI_DURABLE_CANCEL_SELECTED": ("Annulla selezionati", "Cancel selected"),
     "UI_DURABLE_DISMISS_SELECTED_PENDING": (
         "Cancellazione in corso…", "Deleting…"),
     "UI_DURABLE_DISMISS_SELECTED_CONFIRM": (
-        "Cancellare dall'elenco i {count} log selezionati?",
-        "Delete the {count} selected logs from the list?"),
+        "Rimuovere dall'elenco {count} lavori conclusi? Gli altri {skipped} restano come sono.",
+        "Remove {count} finished jobs from the list? The other {skipped} stay as they are."),
+    "UI_DURABLE_CANCEL_SELECTED_CONFIRM": (
+        "Annullare {count} lavori aperti? Gli altri {skipped} restano come sono.",
+        "Cancel {count} open jobs? The other {skipped} stay as they are."),
+    "UI_DURABLE_BULK_DONE": (
+        "Fatti: {count}. Lasciati come sono: {skipped}. Non riusciti: {failed}.",
+        "Done: {count}. Left as they are: {skipped}. Failed: {failed}."),
+    "UI_DURABLE_ACTION_PENDING_PAUSE": ("Sospensione in corso…", "Pausing…"),
+    "UI_DURABLE_ACTION_PENDING_RESUME": ("Ripresa in corso…", "Resuming…"),
+    "UI_DURABLE_ACTION_PENDING_CANCEL": ("Annullamento in corso…", "Cancelling…"),
+    "UI_DURABLE_ACTION_PENDING_RETRY": ("Nuovo tentativo in corso…", "Retrying…"),
+    "UI_DURABLE_ACTION_PENDING_DISMISS": ("Rimozione in corso…", "Removing…"),
+    "UI_DURABLE_ACTION_CONFLICT": (
+        "Il lavoro è cambiato o non consente questa azione. Aggiorna l'elenco e riprova.",
+        "The job changed or does not allow this action. Refresh the list and try again."),
+    "UI_DURABLE_ACTION_MISSING": (
+        "Il lavoro non è più disponibile. Aggiorna l'elenco.",
+        "The job is no longer available. Refresh the list."),
+    "UI_DURABLE_ACTION_UNAVAILABLE": (
+        "Il servizio è momentaneamente non disponibile. Riprova fra poco.",
+        "The service is temporarily unavailable. Try again shortly."),
     "UI_DURABLE_DISMISS_SELECTED_DONE": (
         "Log cancellati: {count}.", "Logs deleted: {count}."),
     # What a tool names as the cause of a stop, or of one item it lost.

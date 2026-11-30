@@ -32,6 +32,7 @@ from vocab import (
     OBJECTS as VOCAB_OBJECTS,
     render_actions_inline as _vocab_verbs_inline,
     render_objects_inline as _vocab_objects_inline,
+    render_object_definitions as _vocab_object_definitions,
     render_boundaries as _vocab_boundaries,
 )
 from logging_setup import get_logger
@@ -263,6 +264,7 @@ def extract_intent(query: str, llm_call, *, device_named: bool = False) -> Optio
         lang,
         verbs_inline=_vocab_verbs_inline(),
         objects_inline=_vocab_objects_inline(),
+        object_definitions_block=_vocab_object_definitions(lang),
         boundaries_block=_vocab_boundaries(lang),
     )
     # The reply's shape is constrained when the caller's provider can honour

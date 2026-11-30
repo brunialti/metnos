@@ -3,9 +3,9 @@ role: intent_extractor
 tier: fast
 lang: en
 style: definitional
-version: 14
+version: 15
 owner: roberto
-updated: 2026-11-29
+updated: 2026-11-30
 sha_prev: c7951162
 --- #}
 {# v4 (pilot, gate METNOS_INTENT_BOUNDARIES): VERB BOUNDARIES come verbatim
@@ -41,6 +41,9 @@ Allowed verbs (choose ONE):
 
 Allowed objects (choose ONE):
 {{ objects_inline }}
+
+OBJECT DEFINITIONS — the requested content determines the object:
+{{ object_definitions_block }}
 
 VERB BOUNDARIES — choose the verb whose definition MATCHES the
 request. This is the sole source: DO NOT invent, DO NOT paraphrase. Each

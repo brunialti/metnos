@@ -15,7 +15,7 @@ en = "SCOPO: Lists scheduled tasks visible to the actor. PATTERN: natural reques
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:ed90d035f764851e77f859f16c92e672379707d64f2e7e6d6652fbbec7cee0c3"
+digest = "sha256:8682e491365bbb564b0aebee1ab5d4f001adcd7e0ff1fd3722368edc94b494e5"
 
 [args]
 type = "object"

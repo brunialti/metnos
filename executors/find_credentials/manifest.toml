@@ -6,7 +6,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "find_credentials"
-version     = "0.3.0"
+version     = "0.3.1"
 revertible  = false
 author      = "Roberto Brunialti"
 affinity    = ["credenziali", "chiavi", "token", "segreti", "configurate",
@@ -16,12 +16,12 @@ affinity    = ["credenziali", "chiavi", "token", "segreti", "configurate",
                 "mailbox", "caselle di posta", "email accounts"]
 
 [description]
-it = "SCOPO: elenca account configurati e caselle di posta, senza segreti. PATTERN: find_credentials(kind=\"mail\") per le caselle; senza filtro, tutti. NON: leggere o contare messaggi (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
-en = "SCOPO: lists configured accounts and mailboxes, without secrets. PATTERN: find_credentials(kind=\"mail\") for mailboxes; no filter lists all. NON: reading or counting messages (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
+it = "SCOPO: elenca tutti gli account configurati, senza segreti. PATTERN: find_credentials(); kind solo per un tipo richiesto (mail: caselle). NON: leggere o contare messaggi (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
+en = "SCOPO: lists all configured accounts, without secrets. PATTERN: find_credentials(); kind only for a requested kind (mail: mailboxes). NON: reading or counting messages (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
 
 [code]
 files  = ["find_credentials.py"]
-digest = "sha256:038b8e3d5ac093e0bb762b4ea63727004ceac23a55037acbbe4efda9e1ddfd67"
+digest = "sha256:3d254065d01db3c9019b4f1a3f6db03d1c12ed0365629cf42f3df12c9f228cae"
 
 [args]
 type     = "object"

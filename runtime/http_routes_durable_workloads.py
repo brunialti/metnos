@@ -12,6 +12,7 @@ from typing import Any
 from aiohttp import web
 
 from durable_workloads.control import DurableControlError, DurableWorkloadControl
+from durable_workloads.models import TERMINAL_WORKLOAD_STATES
 from durable_workloads.storage import DurableWorkloadStore
 from http_render import render_template, wants_html
 from http_app_state import (
@@ -222,17 +223,17 @@ def _recent_events(request: web.Request) -> bool:
     raise DurableControlError("durable_workload.invalid_request", 400)
 
 
-async def _command_body(request: web.Request) -> tuple[int, str]:
+async def _command_json(request: web.Request, max_bytes: int = _MAX_COMMAND_BODY_BYTES) -> Mapping:
     try:
         encoded = bytearray()
-        while len(encoded) <= _MAX_COMMAND_BODY_BYTES:
+        while len(encoded) <= max_bytes:
             chunk = await request.content.read(
-                _MAX_COMMAND_BODY_BYTES + 1 - len(encoded)
+                max_bytes + 1 - len(encoded)
             )
             if not chunk:
                 break
             encoded.extend(chunk)
-        if len(encoded) > _MAX_COMMAND_BODY_BYTES:
+        if len(encoded) > max_bytes:
             raise ValueError("command body exceeds its boundary")
         body = json.loads(bytes(encoded).decode("utf-8"))
     except (UnicodeDecodeError, ValueError, json.JSONDecodeError):
@@ -241,6 +242,11 @@ async def _command_body(request: web.Request) -> tuple[int, str]:
         raise DurableControlError("durable_workload.invalid_request", 400)
     if any(key in body for key in ("owner", "owner_id", "owner_user_id")):
         raise DurableControlError("durable_workload.owner_in_body_rejected", 400)
+    return body
+
+
+async def _command_body(request: web.Request) -> tuple[int, str]:
+    body = await _command_json(request)
     if set(body) != {"expected_version", "idempotency_key"}:
         raise DurableControlError("durable_workload.invalid_request", 400)
     version = body.get("expected_version")
@@ -428,6 +434,13 @@ async def workload_console(request: web.Request) -> web.Response:
         "dismissSelected": message("UI_DURABLE_DISMISS_SELECTED"),
         "dismissSelectedPending": message("UI_DURABLE_DISMISS_SELECTED_PENDING"),
         "dismissSelectedConfirm": message("UI_DURABLE_DISMISS_SELECTED_CONFIRM"),
+        "cancelSelected": message("UI_DURABLE_CANCEL_SELECTED"),
+        "cancelSelectedConfirm": message("UI_DURABLE_CANCEL_SELECTED_CONFIRM"),
+        "bulkDone": message("UI_DURABLE_BULK_DONE"),
+        "actionPending": {
+            command: message("UI_DURABLE_ACTION_PENDING_" + command.upper())
+            for command in ("pause", "resume", "cancel", "retry", "dismiss")
+        },
         "dismissSelectedDone": message("UI_DURABLE_DISMISS_SELECTED_DONE"),
         "dismissSelectedFailed": message("UI_DURABLE_DISMISS_SELECTED_FAILED"),
         "retry": message("UI_DURABLE_RETRY"),
@@ -442,6 +455,9 @@ async def workload_console(request: web.Request) -> web.Response:
             for state in ("clean", "retained", "pending", "shared", "error")
         },
         "actionFailed": message("UI_DURABLE_ACTION_FAILED"),
+        "actionConflict": message("UI_DURABLE_ACTION_CONFLICT"),
+        "actionMissing": message("UI_DURABLE_ACTION_MISSING"),
+        "actionUnavailable": message("UI_DURABLE_ACTION_UNAVAILABLE"),
         "live": message("UI_DURABLE_LIVE"),
         "reconnecting": message("UI_DURABLE_RECONNECTING"),
         "warningsByCode": {
@@ -812,6 +828,60 @@ async def workload_dismiss(request: web.Request) -> web.Response:
     return await _command(request, "dismiss", DurableWorkloadControl.dismiss)
 
 
+async def workloads_bulk(request: web.Request) -> web.Response:
+    """One store opening for the owner's selected, versioned commands."""
+    try:
+        owner = await _owner(request)
+        body = await _command_json(request, 1024 * 1024)
+        if set(body) != {"command", "items", "idempotency_key"}:
+            raise DurableControlError("durable_workload.invalid_request", 400)
+        command, items, key = body["command"], body["items"], body["idempotency_key"]
+        if (command not in ("cancel", "dismiss") or not isinstance(items, list)
+                or not items or not isinstance(key, str) or not key.strip()
+                or key != key.strip() or len(key) > 200):
+            raise DurableControlError("durable_workload.invalid_request", 400)
+        ids = set()
+        for item in items:
+            if (not isinstance(item, dict) or set(item) != {"workload_id", "expected_version"}
+                    or not isinstance(item["workload_id"], str)
+                    or not 1 <= len(item["workload_id"]) <= 256
+                    or item["workload_id"] in ids
+                    or type(item["expected_version"]) is not int or item["expected_version"] < 1):
+                raise DurableControlError("durable_workload.invalid_request", 400)
+            ids.add(item["workload_id"])
+
+        def apply(control):
+            results = []
+            for index, item in enumerate(items):
+                workload_id = item["workload_id"]
+                try:
+                    try:
+                        workload = control.detail(owner, workload_id)["workload"]
+                    except DurableControlError as exc:
+                        # A successful dismiss is hidden from detail. The command
+                        # still authenticates ownership and recognizes its replay.
+                        if command != "dismiss" or exc.status != 404:
+                            raise
+                        workload = None
+                    if workload is not None and ((workload["state"] in TERMINAL_WORKLOAD_STATES) != (command == "dismiss")
+                            or (command == "cancel" and workload["state"] == "cancel_requested")):
+                        results.append({"workload_id": workload_id, "outcome": "skipped"})
+                        continue
+                    result = getattr(control, command)(owner, workload_id,
+                        expected_version=item["expected_version"], idempotency_key=f"{key}:{index}")
+                    results.append({"workload_id": workload_id, "outcome": "done", **result})
+                except DurableControlError as exc:
+                    results.append({"workload_id": workload_id, "outcome": "failed",
+                                    "error": exc.code, "status": exc.status})
+            return {"command": command, "items": results,
+                    **{outcome: sum(item["outcome"] == outcome for item in results)
+                       for outcome in ("done", "skipped", "failed")}}
+
+        return web.json_response(await _invoke(request, apply), headers={"Cache-Control": "no-store"})
+    except DurableControlError as exc:
+        return _error_response(exc)
+
+
 async def workload_attention_retry(request: web.Request) -> web.Response:
     """POST /agent/workloads/{workload_id}/attention/retry — closed decision."""
 
@@ -870,6 +940,7 @@ async def _resolve_attention(request: web.Request, decision: str) -> web.Respons
 
 ROUTES = (
     ("GET", "/agent/workloads", workloads),
+    ("POST", "/agent/workloads/bulk", workloads_bulk),
     ("GET", "/agent/workloads/{workload_id}", workload_detail),
     ("GET", "/agent/workloads/{workload_id}/events", workload_events),
     ("GET", "/agent/workloads/{workload_id}/stream", workload_event_stream),

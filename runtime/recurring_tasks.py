@@ -582,6 +582,8 @@ def register_user_task(
     owner_user_id = str(owner_user_id or "").strip()
     if not owner_user_id:
         raise ValueError("recurring task owner_user_id is required")
+    from active_sessions import _normalize_conversation_id
+    conversation_id = _normalize_conversation_id(conversation_id)
     schedule = _parse_when(when)
     name = _slugify(label or query)
     scheduler_name = _scheduler_entry_name(owner_user_id, name)
@@ -1680,11 +1682,17 @@ def handle_create_tasks(args: dict, *, actor: str, channel: str,
             "task": rec,
             "persisted_suspended": bool(suspended),
         }
-    return {
-        "ok": True,
-        "task": rec,
-        "message": f"Task '{rec['name']}' registrato. Cadenza: {rec['schedule']}.",
-    }
+    message = f"Task '{rec['name']}' registrato. Cadenza: {rec['schedule']}."
+    if rec.get("times") == 1:
+        from messages import get as _msg
+        schedule = rec["schedule"]
+        if schedule.startswith("every_"):
+            message = _msg("MSG_TASK_ONCE_AFTER", name=rec["name"],
+                           minutes=int(schedule[len("every_"):-1]))
+        else:
+            message = _msg("MSG_TASK_ONCE_AT", name=rec["name"],
+                           time=schedule.removeprefix("daily@"))
+    return {"ok": True, "task": rec, "message": message}
 
 
 def _schedule_human(sched: str) -> str:

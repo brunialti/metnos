@@ -22,6 +22,19 @@ def register_detection() -> None:
     """Registra soltanto i lessici di input nel detection store."""
     R = _dl.register
 
+    R("credentials.requested_kind", "mapping", match_mode="word", it={
+        "mail": ["posta", "mail", "email", "mailbox", "mailboxes",
+                 "casella", "caselle"],
+        "site": ["sito", "siti", "site", "sites", "website", "websites"],
+        "api": ["api", "servizi con chiave"],
+        "github": ["github"],
+    }, en={
+        "mail": ["mail", "email", "mailbox", "mailboxes"],
+        "site": ["site", "sites", "website", "websites"],
+        "api": ["api", "services with a key"],
+        "github": ["github"],
+    }, review_policy="manual")
+
     R("fast_path.intent_exact", "mapping", match_mode="substring", it={
         "configured_timezone": [
             "che ora e nel fuso configurato",

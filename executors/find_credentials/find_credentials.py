@@ -45,11 +45,11 @@ def _fingerprint_payload(payload: dict) -> str:
     return hashlib.sha256(canon).hexdigest()[:16]
 
 
-def _compute_age_days(path: Path) -> int:
+def _compute_age_days(path: Path) -> int | None:
     try:
         mtime = path.stat().st_mtime
     except OSError:
-        return -1
+        return None
     now = datetime.now(timezone.utc).timestamp()
     return max(0, int((now - mtime) // 86400))
 
@@ -179,7 +179,7 @@ def invoke(args):
         stored = account["credential_binding"]
         e = _build_entry(stored) if stored else None
         if e is None:
-            e = {"fingerprint": "", "scopes": [], "age_days": -1,
+            e = {"fingerprint": "", "scopes": [], "age_days": None,
                  "status": "incomplete" if stored or not account["readable"] else "configured",
                  "fields_present": []}
         e.update(binding=account["binding"], kind=account["kind"],

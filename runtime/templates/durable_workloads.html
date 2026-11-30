@@ -18,6 +18,7 @@
     <div class="dw-selection-actions" id="dwSelectionActions" hidden>
       <span id="dwSelectionCount" role="status"></span>
       <button type="button" class="btn bad" id="dwDismissSelected" disabled>{{ msg("UI_DURABLE_DISMISS_SELECTED") }}</button>
+      <button type="button" class="btn bad" id="dwCancelSelected" disabled>{{ msg("UI_DURABLE_CANCEL_SELECTED") }}</button>
       <span class="muted" id="dwSelectionHelp" hidden>{{ msg("UI_DURABLE_SELECTION_HELP") }}</span>
     </div>
     <div class="dw-job-header dw-list-columns">
@@ -57,11 +58,15 @@
   const selectionCount = document.getElementById("dwSelectionCount");
   const selectionHelp = document.getElementById("dwSelectionHelp");
   const dismissSelected = document.getElementById("dwDismissSelected");
+  const cancelSelected = document.getElementById("dwCancelSelected");
   const api = root.dataset.api;
   const jobRows = new Map();
   const dismissedIds = new Set();
   const checkedIds = new Set();
+  const pendingActions = new Map();
+  const actionErrors = new Map();
   let dismissing = false;
+  let selectingAll = false;
   let listCursor = null;
   let selected = null;
   let stream = null;
@@ -128,6 +133,12 @@
       return payload;
     } finally { window.clearTimeout(timeout); }
   };
+  function actionFailure(error) {
+    if (error?.status === 409) return copy.actionConflict;
+    if (error?.status === 404) return copy.actionMissing;
+    if (error?.status === 503) return copy.actionUnavailable;
+    return copy.actionFailed;
+  }
   const node = (name, text = "", className = "") => {
     const value = document.createElement(name);
     if (className) value.className = className;
@@ -291,7 +302,7 @@
     const value = node("button", text, `btn${danger ? " bad" : ""}`);
     value.type = "button";
     value.disabled = disabled;
-    value.addEventListener("click", handler);
+    value.addEventListener("click", () => handler(value));
     return value;
   };
   const clear = (element) => element.replaceChildren();
@@ -349,31 +360,43 @@
   }
 
   function updateCheckedSelection() {
+    const busy = dismissing || selectingAll;
     for (const [id, row] of jobRows) {
       row.check.checked = checkedIds.has(id);
-      row.check.disabled = dismissing;
-      row.remove.disabled = dismissing || !canDismiss(row.workload);
+      row.check.disabled = busy;
+      row.remove.disabled = busy || pendingActions.has(id) || !canDismiss(row.workload);
     }
     const count = checkedIds.size;
-    const blocked = [...checkedIds].some(id => !canDismiss(jobRows.get(id)?.workload));
-    selectAll.checked = count > 0 && count === jobRows.size;
-    selectAll.indeterminate = count > 0 && count < jobRows.size;
-    selectAll.disabled = dismissing || !jobRows.size;
+    const workloads = [...checkedIds].map(id => jobRows.get(id)?.workload).filter(Boolean);
+    selectAll.checked = count > 0 && count === jobRows.size && !listCursor;
+    selectAll.indeterminate = count > 0 && (count < jobRows.size || Boolean(listCursor));
+    selectAll.disabled = busy || listLoading || !jobRows.size;
     selectionActions.hidden = !jobRows.size;
     selectionCount.textContent = copy.selectionCount.replace("{count}", countText(count));
-    selectionHelp.hidden = !blocked;
-    dismissSelected.disabled = dismissing || !count || blocked;
+    selectionHelp.hidden = !count;
+    dismissSelected.disabled = busy || !workloads.some(workload => isTerminalState(workload.state));
+    cancelSelected.disabled = busy || !workloads.some(workload => !isTerminalState(workload.state) && workload.state !== "cancel_requested");
     dismissSelected.textContent = dismissing ? copy.dismissSelectedPending : copy.dismissSelected;
-    dismissSelected.title = blocked ? copy.selectionHelp : copy.dismissSelected;
-    selectionActions.setAttribute("aria-busy", String(dismissing));
+    selectionActions.setAttribute("aria-busy", String(busy));
   }
 
-  function selectShownLogs() {
-    if (dismissing) return;
-    for (const id of jobRows.keys()) {
-      if (selectAll.checked) checkedIds.add(id); else checkedIds.delete(id);
-    }
+  async function selectShownLogs() {
+    if (dismissing || selectingAll || listLoading) return;
+    const checked = selectAll.checked;
+    if (!checked) { checkedIds.clear(); updateCheckedSelection(); return; }
+    selectingAll = true;
     updateCheckedSelection();
+    try {
+      while (listCursor) {
+        if (!await loadList(false)) throw new Error("list_unavailable");
+      }
+      for (const id of jobRows.keys()) checkedIds.add(id);
+    } catch (_) {
+      live.textContent = copy.readFailed;
+    } finally {
+      selectingAll = false;
+      updateCheckedSelection();
+    }
   }
   function clearRemovedSelection() {
     if (stream) stream.close();
@@ -413,8 +436,11 @@
       element.title = availableDate(value);
     }
     row.state.replaceChildren(stateBadge(workload.state, workload.progress?.completion_outcome));
+    const pending = pendingActions.get(workload.workload_id);
+    const feedback = pending ? copy.actionPending[pending] : actionErrors.get(workload.workload_id);
+    if (feedback) row.state.append(node("span", feedback, "dw-progress-summary"));
     row.remove.hidden = !isTerminalState(workload.state);
-    row.remove.disabled = dismissing || !canDismiss(workload);
+    row.remove.disabled = dismissing || pendingActions.has(workload.workload_id) || !canDismiss(workload);
     row.remove.title = row.remove.disabled ? temporarySummary(workload) : copy.dismiss;
     row.temporary.textContent = temporaryCell(workload);
     row.temporary.title = temporarySummary(workload);
@@ -550,7 +576,7 @@
       if (!selectedId) placeholder.textContent = copy.readFailed;
       markStale();
       return false;
-    } finally { listLoading = false; }
+    } finally { listLoading = false; updateCheckedSelection(); }
   }
 
   function markStale() {
@@ -569,7 +595,7 @@
   }
 
   async function refresh() {
-    if (polling || !pageActive) return;
+    if (polling || !pageActive || selectingAll || dismissing) return;
     polling = true;
     try {
       // Engine health is not a prerequisite for reading the owner's jobs.
@@ -646,35 +672,84 @@
     stream.onerror = () => { if (selectedId === workloadId) { live.textContent = copy.reconnecting; markStale(); } };
   }
 
-  async function runAction(command, confirmation = null) {
-    if (!selected || selected.workload_id !== selectedId || (confirmation && !window.confirm(confirmation))) return;
+  async function runAction(command, confirmation = null, trigger = null) {
+    if (!selected || selected.workload_id !== selectedId || pendingActions.has(selectedId)
+      || (command === "cancel" && selected.state === "cancel_requested")
+      || (confirmation && !window.confirm(confirmation))) return;
     const workloadId = selected.workload_id;
+    pendingActions.set(workloadId, command);
+    actionErrors.delete(workloadId);
+    if (trigger) trigger.disabled = true;
+    renderActions();
+    live.textContent = copy.actionPending[command];
+    if (jobRows.has(workloadId)) updateJobRow(jobRows.get(workloadId).workload);
     const url = command === "retry"
       ? `${api}/${encodeURIComponent(selected.workload_id)}/attention/retry`
       : `${api}/${encodeURIComponent(selected.workload_id)}/${command}`;
     try {
-      await request(url, {
+      const result = await request(url, {
         method: "POST",
         body: JSON.stringify({expected_version: selected.version, idempotency_key: idempotencyKey()})
       });
+      if (selectedId === workloadId && result.workload) selected = result.workload;
       if (selectedId === workloadId) await loadDetail(workloadId, true);
       await loadList(true);
-    } catch (_) { live.textContent = copy.actionFailed; }
+    } catch (error) {
+      actionErrors.set(workloadId, actionFailure(error));
+      live.textContent = actionFailure(error);
+    } finally {
+      pendingActions.delete(workloadId);
+      if (jobRows.has(workloadId)) updateJobRow(jobRows.get(workloadId).workload);
+      if (selectedId === workloadId) renderActions();
+    }
   }
 
-  async function dismissLog(workload) {
-    await request(`${api}/${encodeURIComponent(workload.workload_id)}/dismiss`, {
-      method: "POST",
-      body: JSON.stringify({expected_version: workload.version, idempotency_key: idempotencyKey()})
-    });
-    if (selectedId === workload.workload_id) clearRemovedSelection();
+  function renderActions() {
+    const actions = document.getElementById("dwActions");
+    if (!actions || !selected) return;
+    clear(actions);
+    const disabled = pendingActions.has(selected.workload_id);
+    if (["queued", "running"].includes(selected.state)) actions.append(button(copy.pause, trigger => runAction("pause", null, trigger), {disabled}));
+    if (selected.state === "paused") actions.append(button(copy.resume, trigger => runAction("resume", null, trigger), {disabled}));
+    if (selected.state === "needs_attention") actions.append(button(copy.retry, trigger => runAction("retry", null, trigger), {disabled}));
+    if (!isTerminalState(selected.state)) actions.append(button(copy.cancel, trigger => runAction("cancel", copy.cancelConfirm, trigger), {danger: true, disabled: disabled || selected.state === "cancel_requested"}));
+    actions.hidden = !actions.childElementCount;
+  }
+
+  function hideLog(workload) {
     // Older list responses must not reinsert a confirmed removal.
     dismissedIds.add(workload.workload_id);
     checkedIds.delete(workload.workload_id);
     jobRows.get(workload.workload_id)?.element.remove();
     jobRows.delete(workload.workload_id);
+    if (selectedId === workload.workload_id) clearRemovedSelection();
     if (!jobRows.size) { list.classList.add("empty"); list.textContent = copy.empty; }
     updateCheckedSelection();
+  }
+
+  function restoreLog(workload) {
+    dismissedIds.delete(workload.workload_id);
+    if (!jobRows.size) clear(list);
+    const row = jobRows.get(workload.workload_id) || createJobRow(workload);
+    list.classList.remove("empty");
+    if (!row.element.parentElement) list.append(row.element);
+    updateJobRow(workload);
+    checkedIds.add(workload.workload_id);
+    updateCheckedSelection();
+  }
+
+  async function dismissLog(workload) {
+    hideLog(workload);
+    try {
+      await request(`${api}/${encodeURIComponent(workload.workload_id)}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({expected_version: workload.version, idempotency_key: idempotencyKey()})
+      });
+    } catch (error) {
+      actionErrors.set(workload.workload_id, actionFailure(error));
+      restoreLog(workload);
+      throw error;
+    }
   }
 
   async function dismissListedWorkload(workload) {
@@ -684,28 +759,59 @@
     try {
       await dismissLog(workload);
       await loadList(true);
-    } catch (_) { live.textContent = copy.actionFailed; }
+    } catch (error) { live.textContent = actionFailure(error); }
     finally { dismissing = false; updateCheckedSelection(); }
   }
 
   async function dismissCheckedLogs() {
-    const ids = [...checkedIds];
-    if (dismissing || !ids.length || ids.some(id => !canDismiss(jobRows.get(id)?.workload))) return;
-    if (!window.confirm(copy.dismissSelectedConfirm.replace("{count}", countText(ids.length)))) return;
+    return runBulkAction("dismiss");
+  }
+
+  async function runBulkAction(command) {
+    const workloads = [...checkedIds].map(id => jobRows.get(id)?.workload).filter(Boolean);
+    if (dismissing || selectingAll || !workloads.length) return;
+    const affected = workloads.filter(workload => command === "dismiss"
+      ? isTerminalState(workload.state) : !isTerminalState(workload.state) && workload.state !== "cancel_requested");
+    const counts = text => text.replace("{count}", countText(affected.length))
+      .replace("{skipped}", countText(workloads.length - affected.length));
+    if (!affected.length || !window.confirm(counts(command === "dismiss" ? copy.dismissSelectedConfirm : copy.cancelSelectedConfirm))) return;
     dismissing = true;
     updateCheckedSelection();
-    let failed = 0;
-    for (const id of ids) {
-      // Polling can update a version or cleanup state while this batch runs.
-      const workload = jobRows.get(id)?.workload;
-      if (!canDismiss(workload)) { failed += 1; continue; }
-      try { await dismissLog(workload); }
-      catch (_) { failed += 1; }
+    for (const workload of affected) {
+      pendingActions.set(workload.workload_id, command);
+      actionErrors.delete(workload.workload_id);
+      if (command === "dismiss") hideLog(workload); else updateJobRow(workload);
     }
-    dismissing = false;
-    updateCheckedSelection();
-    live.textContent = (failed ? copy.dismissSelectedFailed : copy.dismissSelectedDone)
-      .replace("{count}", countText(failed || ids.length));
+    try {
+      const result = await request(`${api}/bulk`, {method: "POST", body: JSON.stringify({command,
+        items: workloads.map(workload => ({workload_id: workload.workload_id, expected_version: workload.version})),
+        idempotency_key: idempotencyKey()})});
+      for (const item of result.items) {
+        const workload = workloads.find(workload => workload.workload_id === item.workload_id);
+        if (item.outcome === "failed" || (command === "dismiss" && item.outcome === "skipped" && dismissedIds.has(item.workload_id))) {
+          actionErrors.set(item.workload_id, item.outcome === "skipped" ? copy.actionConflict : actionFailure(item));
+          if (command === "dismiss") restoreLog(workload);
+        } else if (item.outcome === "done") {
+          checkedIds.delete(item.workload_id);
+          if (command === "cancel" && jobRows.has(item.workload_id)) updateJobRow({...workload, ...item.workload});
+        }
+      }
+      live.textContent = copy.bulkDone.replace("{count}", countText(result.done))
+        .replace("{skipped}", countText(result.skipped)).replace("{failed}", countText(result.failed));
+    } catch (error) {
+      for (const workload of affected) {
+        actionErrors.set(workload.workload_id, actionFailure(error));
+        if (command === "dismiss") restoreLog(workload);
+      }
+      live.textContent = actionFailure(error);
+    } finally {
+      for (const workload of affected) {
+        pendingActions.delete(workload.workload_id);
+        if (jobRows.has(workload.workload_id)) updateJobRow(jobRows.get(workload.workload_id).workload);
+      }
+      dismissing = false;
+      updateCheckedSelection();
+    }
   }
 
   async function loadArtifacts(workloadId, target, generation) {
@@ -834,11 +940,9 @@
         renderProblems(summary, detail, openSections);
       }
       const actions = node("div", "", "dw-actions");
-      if (["queued", "running"].includes(selected.state)) actions.append(button(copy.pause, () => runAction("pause")));
-      if (selected.state === "paused") actions.append(button(copy.resume, () => runAction("resume")));
-      if (selected.state === "needs_attention") actions.append(button(copy.retry, () => runAction("retry")));
-      if (!terminal) actions.append(button(copy.cancel, () => runAction("cancel", copy.cancelConfirm), {danger: true}));
-      if (actions.childElementCount) detail.append(actions);
+      actions.id = "dwActions";
+      detail.append(actions);
+      renderActions();
       const help = disclosure("help", copy.readProgress, openSections);
       help.append(node("p", copy.progressHelp), node("p", copy.phaseScopeHelp), node("p", copy.timingHelp));
       help.append(node("p", copy.parallelismHelp));
@@ -995,6 +1099,7 @@
   document.getElementById("dwRefresh").addEventListener("click", () => { listPages = 1; refresh(); });
   selectAll.addEventListener("change", selectShownLogs);
   dismissSelected.addEventListener("click", dismissCheckedLogs);
+  cancelSelected.addEventListener("click", () => runBulkAction("cancel"));
   // Keep the common headings aligned when a narrow screen scrolls a row.
   root.addEventListener("scroll", event => {
     if (!event.target.classList.contains("dw-job-summary")) return;

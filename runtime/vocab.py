@@ -1355,6 +1355,18 @@ def render_actions_pipe() -> str:
     return "|".join(ACTIONS)
 
 
+def render_object_definitions(lang: str) -> str:
+    """Semantic object boundaries, published through the versioned catalog."""
+    import i18n
+
+    lines = []
+    for obj in OBJECTS:
+        resource = i18n.resource_for_language(f"VOCAB_OBJECT_{obj.upper()}_BOUNDARY", lang)
+        if resource and resource["text"]:
+            lines.append(f"- {obj}: {resource['text']}")
+    return "\n".join(lines)
+
+
 def render_objects_inline() -> str:
     return ", ".join(OBJECTS) + "."
 

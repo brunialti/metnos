@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Sincronizza i confini action nel seed i18n distribuito.
+"""Sincronizza i confini action e object nel seed i18n distribuito.
 
-Il sorgente editoriale resta ``vocab.ACTION_MAPPING``; il runtime legge solo
+I sorgenti editoriali sono ``vocab.ACTION_MAPPING`` e le definizioni qui sotto; il runtime legge solo
 chiavi versionate dal catalogo. Lo storico degli hash permette agli upgrade di
 aggiornare una vecchia baseline senza sovrascrivere revisioni locali.
 """
@@ -23,6 +23,22 @@ from vocab import (  # noqa: E402
     action_boundary_key,
     action_seed_languages,
 )
+
+
+OBJECT_DEFINITIONS = {
+    "credentials": {
+        "it": "Account configurati, comprese caselle di posta e mailbox. Elencare quali account o caselle esistono riguarda credentials; il tipo di account e' un filtro. Nessun messaggio viene letto.",
+        "en": "Configured accounts, including email accounts and mailboxes. Listing which accounts or mailboxes exist concerns credentials; the account kind is a filter. No messages are read.",
+    },
+    "messages": {
+        "it": "Messaggi dentro una casella: leggerli, contarli, cercarli o spostarli. Leggere una casella significa leggerne i messaggi: verbo read, oggetto messages. La casella nominata come luogo e' l'argomento account, non l'oggetto. Elencare le caselle configurate riguarda credentials.",
+        "en": "Messages inside a mailbox: reading, counting, searching or moving them. Reading a mailbox means reading its messages: verb read, object messages. A mailbox named as their location is the account argument, not the object. Listing configured mailboxes concerns credentials.",
+    },
+    "persons": {
+        "it": "Identita' e profilo delle persone, compreso chi sono io. L'elenco degli account configurati riguarda credentials, non il profilo.",
+        "en": "People's identity and profile, including who I am. The list of configured accounts concerns credentials, not the profile.",
+    },
+}
 
 
 def sync(path: Path) -> tuple[int, int]:
@@ -72,6 +88,12 @@ def sync(path: Path) -> tuple[int, int]:
         }
         i18n.set_catalog_translations(
             key, translations, source_lang=languages[0],
+        )
+        written += len(translations)
+    for obj, translations in OBJECT_DEFINITIONS.items():
+        i18n.set_catalog_translations(
+            f"VOCAB_OBJECT_{obj.upper()}_BOUNDARY", translations,
+            source_lang=next(iter(translations)),
         )
         written += len(translations)
     conn.commit()

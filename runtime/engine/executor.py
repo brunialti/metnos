@@ -1889,6 +1889,11 @@ ARG_TRANSFORM_PIPELINE: tuple = (
                  writes=frozenset({"args.account"}),
                  rationale="«tutta la posta»->all, account nominato->quello (bug live 10-11/6/2026)",
                  adr="0163"),
+    ArgTransform("credential_kind", "credential_kind_resolver", "resolve_credential_kind",
+                 "query-det", needs_schema=True,
+                 reads=frozenset({"query", "args_schema", "dl:credentials.requested_kind"}),
+                 writes=frozenset({"args.kind"}),
+                 rationale="tipo di account dalla richiesta corrente, anche sui piani riusati (S-110 R1 bis)"),
     ArgTransform("from_contains", "from_contains_resolver", "resolve_from_contains",
                  "query-det", reads=frozenset({"query"}),
                  writes=frozenset({"args.where_field", "args.where_value", "args.where_in"}),
@@ -1967,6 +1972,9 @@ def _load_arg_transform_module(module_name: str):
     if module_name == "calendar_resolver":
         import calendar_resolver
         return calendar_resolver
+    if module_name == "credential_kind_resolver":
+        import credential_kind_resolver
+        return credential_kind_resolver
     if module_name == "filter_field_resolver":
         import filter_field_resolver
         return filter_field_resolver

@@ -155,7 +155,7 @@
 <h2 id="domain-credentials">Domain: <code>credentials</code> (3)</h2>
 <table><thead><tr><th>Executor</th><th>Purpose</th><th>Contract</th><th>Undo</th><th>Location</th></tr></thead><tbody>
 <tr><td><code>delete_credentials</code></td><td>delete credentials from storage (purge or bindings).</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>not undoable</strong><br/>no restoration procedure declared</span></td><td><code>executors/delete_credentials/</code></td></tr>
-<tr><td><code>find_credentials</code></td><td>lists configured accounts and mailboxes, without secrets.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/find_credentials/</code></td></tr>
+<tr><td><code>find_credentials</code></td><td>lists all configured accounts, without secrets.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/find_credentials/</code></td></tr>
 <tr><td><code>set_credentials</code></td><td>encrypts credentials; defines the mandate.</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>not undoable</strong><br/>no restoration procedure declared</span></td><td><code>executors/set_credentials/</code></td></tr>
 </tbody></table>
 <h2 id="domain-issues">Domain: <code>issues</code> (5)</h2>

@@ -3,9 +3,9 @@ role: intent_extractor
 tier: fast
 lang: it
 style: definitional
-version: 14
+version: 15
 owner: roberto
-updated: 2026-11-29
+updated: 2026-11-30
 sha_prev: c2dd4ade
 --- #}
 {# v4 (pilota, gate METNOS_INTENT_BOUNDARIES): i CONFINI DEI VERBI arrivano
@@ -40,6 +40,9 @@ Verbi ammessi (scegline UNO):
 
 Oggetti ammessi (scegline UNO):
 {{ objects_inline }}
+
+DEFINIZIONI DEGLI OGGETTI — il contenuto richiesto determina l'oggetto:
+{{ object_definitions_block }}
 
 CONFINI DEI VERBI — scegli il verbo la cui definizione COMBACIA con la
 richiesta. Questa è la fonte unica: NON inventare, NON parafrasare. Ogni

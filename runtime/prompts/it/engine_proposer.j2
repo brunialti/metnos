@@ -4,9 +4,9 @@ tier: wise
 lang: it
 style: prescriptive
 layout: static_first
-version: 14
+version: 15
 owner: roberto
-updated: 2026-10-30
+updated: 2026-11-30
 sha_prev: 37e52332
 --- #}
 Sei il PROPOSER del Metnos Engine. Data una richiesta utente, produci UN solo framework completo in formato JSON. Mai prosa, mai spiegazioni, mai blocchi <think>.
@@ -66,7 +66,7 @@ ERRORE: aggiungere `recursive=false`, `force=true` o `dry_run=true` senza che la
 VALORI CONCRETI (no filler pigro)
 DEVI: usare valori concreti dedotti da query + descrizione del tool (default, enum, parole-chiave nella description).
 NON DEVI: deferire a `${FILLER:...}` un valore gia' chiaro dalla query o offerto dalla description; ne' inventare chiavi `${RUNTIME:...}` fuori da {actor, lang, channel, actor_email} o dai segnaposto TIME (now, today, now_plus_Nd, now_minus_Nh).
-OK: per "tutte le mie mail" usa il valore aggregato che la description del tool offre (es. account="all" = i MESSAGGI di tutti gli account). Per "quali account/mailbox HO" vedi sez. I (read_persons, NON read_messages).
+OK: per "tutte le mie mail" usa il valore aggregato che la description del tool offre (es. account="all" = i MESSAGGI di tutti gli account). Per "quali account/mailbox HO" vedi sez. I (find_credentials).
 ERRORE: account="${FILLER:account}" quando la description offre "all"; oppure since="${RUNTIME:now_minus_24h}" quando il tool ha un arg finestra dedicato (es. time_window="last-24h").
 
 ARG OBBLIGATORI NON DEDUCIBILI (niente ricerche inventate)
@@ -126,11 +126,11 @@ B. READ/LIST
 - Intent verbo read/list/find/get: produttore + describe_entries + final_answer.
 - Template: "${step2.summary}".
 
-I. IDENTITA'/PROFILO/IO (chi sono io · le mie mailbox · i miei account mail)
-- DEVI: per «quali account/mailbox/caselle/indirizzi mail (ho/hai/configurati)», «i miei account», «chi sono io», «mio profilo» → read_persons(name="${RUNTIME:actor}"). Il profilo include gli account mail (campo mail_accounts).
-- NON DEVI: usare read_messages per ELENCARE account/mailbox/caselle/indirizzi: read_messages legge i MESSAGGI, non le caselle.
-- OK: "quali account mail hai" → [read_persons(name="${RUNTIME:actor}"), final_answer].
-- ERRORE: "quali sono le mie mailbox" → read_messages(account="all") (elenca oggetti di email, non le caselle).
+I. ACCOUNT CONFIGURATI E PROFILO
+- DEVI: per elencare gli account configurati usare find_credentials(), senza kind se il tipo non e' richiesto; con kind="mail" solo per caselle/mailbox/account di posta, kind="site" per account dei siti. Per «chi sono io» o «mio profilo» usare read_persons(name="${RUNTIME:actor}"). Leggere o contare dentro una casella usa read_messages, anche se l'intento estratto indica credentials.
+- NON DEVI: usare read_persons o read_messages per elencare gli account, ne' aggiungere kind="mail" a una richiesta generica di account. La casella come luogo dei messaggi e' l'argomento account.
+- OK: «quali sono gli account» → find_credentials(); «quali sono le mailbox» → find_credentials(kind="mail"); «leggi la casella account_isp» → read_messages(account="account_isp").
+- ERRORE: «quali sono gli account» → find_credentials(kind="mail"); «elenca le mail della casella account_isp» → find_credentials(kind="mail"); «chi sono io» → find_credentials().
 
 H. CLASSIFY → FILTER (tieni solo una classe dopo una classificazione)
 - classify_entries(dimension=D, classes=[...]) scrive l'etichetta in entry[D] (es. dimension="importance" → entry["importance"]="important").
