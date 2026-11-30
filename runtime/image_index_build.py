@@ -381,7 +381,8 @@ class ImageIndexBuild:
             previous = self._active_bytes()
             context = {"base_path": self.base_path, "generation": generation,
                        "previous_digest": hashlib.sha256(previous).hexdigest(),
-                       "previous_meta": json.loads(previous) if previous else {}}
+                       "previous_meta": json.loads(previous) if previous else {},
+                       "source_root_device": base.stat().st_dev}
             try:
                 _write_bytes(context_path, _json_bytes(context), immutable=True)
             except ImageIndexBuildError:
@@ -575,6 +576,25 @@ class ImageIndexBuild:
             raise ImageIndexBuildError("folder_contexts_invalid")
         return records, contexts
 
+    def skip_missing(self, record):
+        """Seal one absent source only while its archive remains readable."""
+        from image_index_outcomes import SOURCE_MISSING_CODE
+
+        original, source = _source_record(record["original_path"], self.base_path, record["source"])
+        try:
+            original.lstat()
+        except FileNotFoundError:
+            base = _safe_directory(Path(self.base_path))
+            device = base.stat().st_dev
+            if self.context.get("source_root_device", device) != device:
+                raise ImageIndexBuildError("source_root_unavailable")
+            with os.scandir(base) as children:
+                next(children, None)
+            return self._store_part({"kind": "skipped", "count": 1,
+                                     "reason": SOURCE_MISSING_CODE,
+                                     "original_path": str(original), "source": source})
+        return None
+
     def snapshot(self, record):
         """Copy stable original bytes once; later retries revalidate the sealed copy."""
         from durable_workloads.inventory import _stable_file_digest
@@ -621,7 +641,7 @@ class ImageIndexBuild:
             except sqlite3.IntegrityError as exc:
                 raise ImageIndexBuildError("duplicate_part") from exc
             node = self._part(selected)
-            if node.get("kind") == "analysis" and node["count"] == 1:
+            if node.get("kind") in {"analysis", "skipped"} and node["count"] == 1:
                 count += 1
                 if count > MAX_ENTRIES:
                     raise ImageIndexBuildError("entry_limit")
@@ -744,13 +764,20 @@ class ImageIndexBuild:
                 if (stored.get("root_part") != receipt["part"]
                         or stored.get("active_generation") != self.generation
                         or stored.get("base_path") != self.base_path
-                        or stored.get("n_entries") != self._part(receipt)["count"]):
+                        or stored.get("n_entries", -1) + stored.get("n_skipped", 0)
+                        != self._part(receipt)["count"]):
                     raise ImageIndexBuildError("generation_receipt_conflict")
                 # Existence is not proof of a completed generation: a crash or
                 # later corruption may leave every filename but damaged bytes.
                 # Pre-seal generations remain readable by normal consumers;
                 # they cannot certify a publication retry without this proof.
                 if not isinstance(stored.get("generation_files"), dict):
+                    raise ImageIndexBuildError("generation_incomplete")
+                from image_index_outcomes import SOURCE_MISSING_CODE
+                skipped = stored.get("n_skipped", 0)
+                if (type(skipped) is not int or skipped < 0
+                        or stored.get("skipped_source_counts", {}) != (
+                            {SOURCE_MISSING_CODE: skipped} if skipped else {})):
                     raise ImageIndexBuildError("generation_incomplete")
                 failures = stored.get("indexing_error_counts")
                 if (not isinstance(failures, dict) or set(failures) - DECODE_FAILURE_CODES
@@ -814,9 +841,25 @@ class ImageIndexBuild:
             with sqlite3.connect(temporary / "lookup.sqlite") as database:
                 database.execute("CREATE TABLE parts(part TEXT PRIMARY KEY)")
                 database.execute("CREATE TABLE entries(path TEXT PRIMARY KEY, data TEXT NOT NULL, part TEXT UNIQUE)")
+                database.execute("CREATE TABLE sources(path TEXT PRIMARY KEY)")
                 counts, dimensions, models, reused = dict.fromkeys(_AXES, 0), {}, None, 0
-                error_counts = {}
+                error_counts, skipped = {}, 0
                 for part, leaf in self._leaves(receipt, database):
+                    from image_index_outcomes import SOURCE_MISSING_CODE
+                    missing = leaf["kind"] == "skipped"
+                    if missing:
+                        original, _ = _source_record(leaf["original_path"], self.base_path, leaf["source"])
+                        if leaf.get("reason") != SOURCE_MISSING_CODE:
+                            raise ImageIndexBuildError("source_record_invalid")
+                    else:
+                        original = Path(leaf["entry"]["path"])
+                    try:
+                        database.execute("INSERT INTO sources VALUES (?)", (str(original),))
+                    except sqlite3.IntegrityError as exc:
+                        raise ImageIndexBuildError("duplicate_source_path") from exc
+                    if missing:
+                        skipped += 1
+                        continue
                     entry = leaf["entry"]
                     original = Path(entry["path"])
                     if (not original.is_absolute() or ".." in original.parts
@@ -843,7 +886,7 @@ class ImageIndexBuild:
                         raise ImageIndexBuildError("duplicate_source_path") from exc
                     reused += int(leaf.get("reused", False))
                 total = database.execute("SELECT count(*) FROM entries").fetchone()[0]
-                if total != root_part["count"]:
+                if total + skipped != root_part["count"]:
                     raise ImageIndexBuildError("coverage_mismatch")
                 matrices = {}
                 for axis in _AXES:
@@ -878,6 +921,7 @@ class ImageIndexBuild:
                     matrix.flush()
                 matrices.clear()
                 database.execute("DROP TABLE parts")
+                database.execute("DROP TABLE sources")
             metadata = {
                 "schema_version": INDEX_SCHEMA_VERSION, "version": INDEX_SCHEMA_VERSION,
                 "active_generation": self.generation, "root_part": receipt["part"],
@@ -885,11 +929,13 @@ class ImageIndexBuild:
                 "n_indexed": total - sum(error_counts.values()),
                 "n_not_indexed": sum(error_counts.values()),
                 "indexing_error_counts": error_counts,
+                "n_skipped": skipped,
+                "skipped_source_counts": {SOURCE_MISSING_CODE: skipped} if skipped else {},
                 "n_faces": counts["face"], "n_images_with_visual_emb": counts["image"],
                 "last_refresh_at": time.time(), "refreshed_count": total - reused - sum(error_counts.values()),
                 "index_created": not bool(self.context["previous_meta"]),
                 "completion_outcome": (
-                    "no_changes" if reused == total and not error_counts
+                    "no_changes" if reused == total and not error_counts and not skipped
                     and self.context["previous_meta"].get("n_entries") == total
                     else "changes_applied"
                 ),

@@ -28,7 +28,7 @@ from image_index_build import (  # noqa: E402
 )
 from index_schema import INDEX_SCHEMA_VERSION, image_corpus_dir  # noqa: E402
 from image_index_outcomes import (  # noqa: E402
-    DECODE_FAILURE_CODES, DESCRIPTION_FAILURE_CLASSES,
+    DECODE_FAILURE_CODES, DESCRIPTION_FAILURE_CLASSES, SOURCE_MISSING_CODE,
     description_failure_code, failure_description,
 )
 from messages import get as _msg  # noqa: E402
@@ -202,7 +202,21 @@ def _analyze_one(store, record, *, context, identity, force):
     from virt.local_models import local_embedding_spec
     from vlm_client import model_binding_facts
 
-    snapshot, original, source = store.snapshot(record)
+    from durable_workloads.inventory import InventorySealError
+
+    if skipped := store.skip_missing(record):
+        return skipped
+    try:
+        snapshot, original, source = store.snapshot(record)
+    except (FileNotFoundError, ImageIndexBuildError, InventorySealError) as error:
+        if not (isinstance(error, FileNotFoundError)
+                or isinstance(error.__cause__, FileNotFoundError)
+                or isinstance(error, ImageIndexBuildError) and str(error) == "directory_unavailable"):
+            raise
+        skipped = store.skip_missing(record)
+        if skipped is None:
+            raise
+        return skipped
     checkpoint = store.analysis_checkpoint(original, source, identity=identity, folder_context=context)
     if checkpoint is not None:
         return checkpoint
@@ -322,15 +336,22 @@ def invoke(args):
                     store, record, context=contexts[folder_label(Path(record["original_path"]).parent.name)],
                     identity=identity, force=bool(args.get("force", False)),
                 ) for record in records]
-                error_counts = {}
+                error_counts, skipped = {}, 0
                 for item in receipts:
-                    entry = store._part(item)["entry"]
+                    leaf = store._part(item)
+                    if leaf["kind"] == "skipped":
+                        skipped += 1
+                        continue
+                    entry = leaf["entry"]
                     if entry.get("indexing_status") == "not_indexed":
                         code = entry["indexing_error_code"]
                         error_counts[code] = error_counts.get(code, 0) + 1
                 failed = sum(error_counts.values())
+                if skipped:
+                    error_counts[SOURCE_MISSING_CODE] = skipped
                 return {"ok": True, "entries": [store.merge(receipts)],
-                        "ok_count": len(receipts) - failed, "fail_count": failed,
+                        "ok_count": len(receipts) - failed - skipped, "fail_count": failed,
+                        "skipped_count": skipped,
                         # Originating units report each handled outcome once.
                         # Reducers/publication must not recount the same failures.
                         "domain_outcome": {"version": 1, "error_counts": error_counts}}

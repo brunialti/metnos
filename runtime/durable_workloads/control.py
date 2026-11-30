@@ -29,7 +29,7 @@ from .models import (
     WorkloadRecord,
     WorkloadState,
 )
-from .temporary_storage import reports as temporary_storage_reports
+from .temporary_storage import reports as temporary_storage_reports, dismissed_cleanup_failures
 from .storage import (
     DurableStoreError,
     DurableWorkloadStore,
@@ -352,6 +352,7 @@ class DurableWorkloadControl:
                     for record in visible
                 ],
                 "next_cursor": next_cursor,
+                "cleanup_failures": dismissed_cleanup_failures(self._store, owner_user_id),
             }
         return self._read(operation, snapshot=True)
 

@@ -1,4 +1,4 @@
-"""Project four proposal adapters into change_intents.sqlite (ADR 0158).
+"""Project three proposal adapters into change_intents.sqlite (ADR 0158).
 
 Fingerprint upserts deduplicate proposals, count distinct converging sources,
 and preserve decisions and effects already recorded. Gap scores follow the
@@ -14,7 +14,8 @@ from collections import Counter
 from typing import Any
 
 import config as C
-from change_intents import init_db, upsert_intent
+from change_intents import (init_db, upsert_intent, list_intents,
+                            count_by_state, update_body, apply_decision)
 from change_intent_adapters import iter_all
 
 
@@ -29,6 +30,21 @@ def task_change_intent_materialize(payload: dict | None = None) -> dict:
     state_counts: Counter[str] = Counter()
     inserted_ids: set[str] = set()
     errors = 0
+
+    legacy_closed = 0
+    for legacy in list_intents(
+        origin_family="telos", state=("proposed", "staged", "failed"),
+        limit=sum(count_by_state().values()),
+    ):
+        try:
+            update_body(legacy.id, closed_until=None)
+            apply_decision(legacy.id, action="reject", by="metnos",
+                           reason="superata dal nuovo TELOS: decisione di Roberto del 29/11/2026")
+            legacy_closed += 1
+        except Exception as exc:
+            errors += 1
+            _audit({"event": "error", "family": "telos", "module": "legacy_closure",
+                    "exc": str(exc)[:200]})
 
     for ci in iter_all():
         try:
@@ -64,7 +80,6 @@ def task_change_intent_materialize(payload: dict | None = None) -> dict:
 
     elapsed_s = round(time.time() - ts_start, 2)
     # by_state reale (post-dedup) — interroga DB invece di contare yielded
-    from runtime.change_intents import count_by_state
     real_state_counts = count_by_state()
 
     report: dict[str, Any] = {
@@ -73,6 +88,7 @@ def task_change_intent_materialize(payload: dict | None = None) -> dict:
         "n_total_yielded": sum(family_counts.values()),
         "n_unique_intents": len(inserted_ids),
         "n_errors": errors,
+        "legacy_telos_closed": legacy_closed,
         "by_family": dict(family_counts),
         "by_module": dict(module_counts),
         "by_kind": dict(kind_counts),

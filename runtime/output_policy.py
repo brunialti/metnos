@@ -48,7 +48,7 @@ def append_result_status(text: str, results) -> str:
     notices = []
     for result in results:
         count = result.get("discarded_count") if isinstance(result, dict) else None
-        if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
             notices.append(msg("MSG_WEB_PAGES_DISCARDED", count=count))
     return "\n\n".join([*notices, text]) if notices else text
 

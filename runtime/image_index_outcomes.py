@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 FAILURE_MARKER = "IMAGE_NOT_INDEXED"
 DECODE_FAILURE_CODES = frozenset({"image_decode_failed", "image_format_unreadable"})
+SOURCE_MISSING_CODE = "image_source_missing"
 # These are attempt failures, never accepted negative image records. The
 # general runner applies its frozen retry/usage policy to the declared class.
 DESCRIPTION_FAILURE_CLASSES = {

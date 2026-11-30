@@ -27,11 +27,23 @@ def _kinds() -> dict:
 
 
 def _kind_of(binding: str, payload: dict, kinds: dict) -> str | None:
-    """Only a manifest's declared binding prefix establishes the kind."""
+    """Use a declared prefix, else the unique form explaining every field."""
     try:
-        return credentials.kind_for_binding(binding, kinds)
+        kind = credentials.kind_for_binding(binding, kinds)
     except Exception:  # noqa: BLE001
-        return None
+        kind = None
+    if kind or not payload:
+        return kind
+    form = payload.get("form_data") if isinstance(payload.get("form_data"), dict) else {}
+    stored = (set(payload) - {"form_data"}) | set(form)
+    matches = []
+    for slug, spec in kinds.items():
+        fields = [field for field in spec.get("fields") or () if isinstance(field, dict)]
+        declared = {field.get("name") for field in fields}
+        required = {field.get("name") for field in fields if field.get("required")}
+        if required and required <= stored <= declared:
+            matches.append(slug)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _public_fields(payload: dict, spec: dict) -> list[dict]:

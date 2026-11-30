@@ -9,6 +9,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATIONS = {
+    "UI_DURABLE_RETENTION": (
+        "I lavori conclusi e i loro dati temporanei vengono rimossi automaticamente dopo {days} giorni.",
+        "Finished jobs and their temporary data are automatically removed after {days} days."),
+    "UI_DURABLE_CLEANUP_FAILED": (
+        "Pulizia dei dati temporanei non riuscita per {count} lavori rimossi. Sarà ritentata automaticamente.",
+        "Temporary data cleanup failed for {count} removed jobs. It will be retried automatically."),
+    "UI_DURABLE_CAUSE_IMAGE_SOURCE_MISSING": (
+        "Foto saltata: il file o la cartella non esiste più nell'archivio.",
+        "Photo skipped: the file or folder no longer exists in the archive."),
     "MSG_TASK_ONCE_AFTER": (
         "Timer '{name}' registrato: fra {minutes} minuti, una sola volta.",
         "Timer '{name}' registered: in {minutes} minutes, once only."),

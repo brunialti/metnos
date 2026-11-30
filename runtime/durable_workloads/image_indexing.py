@@ -117,13 +117,13 @@ def _schema(name: str, entry: Mapping, *, extra: Mapping | None = None, required
 
 def output_schemas() -> OutputSchemaRegistry:
     from image_index_build import GROUP_SIZE
-    from image_index_outcomes import DECODE_FAILURE_CODES, DESCRIPTION_FAILURE_CLASSES
+    from image_index_outcomes import DECODE_FAILURE_CODES, DESCRIPTION_FAILURE_CLASSES, SOURCE_MISSING_CODE
     from .domain_outcome import COMPLETION_OUTCOME_SCHEMA, DOMAIN_OUTCOME_SCHEMA
 
     error_counts = {
         "type": "object", "additionalProperties": False,
         "properties": {code: {"type": "integer", "minimum": 1, "maximum": 1_000_000}
-                       for code in sorted(DECODE_FAILURE_CODES)},
+                       for code in sorted(DECODE_FAILURE_CODES | {SOURCE_MISSING_CODE})},
     }
     domain_outcome = {
         **DOMAIN_OUTCOME_SCHEMA,
@@ -153,7 +153,7 @@ def output_schemas() -> OutputSchemaRegistry:
         "reduction_fanout_invalid", "requires_lre", "snapshot_path_invalid",
         "source_changed", "source_changed_since_discovery", "source_digest_invalid",
         "source_digest_mismatch", "source_metadata_invalid", "source_path_invalid",
-        "source_record_invalid", "source_size_mismatch", "source_unreadable",
+        "source_record_invalid", "source_root_unavailable", "source_size_mismatch", "source_unreadable",
         "symlink_directory", "symlink_lookup", "symlink_reference", "symlink_vectors",
         "vectors_invalid",
     ]}
@@ -179,7 +179,7 @@ def output_schemas() -> OutputSchemaRegistry:
         }),
         _schema(PART_SCHEMA, part, extra={"error_code": error_code, "domain_outcome": domain_outcome}),
         _schema(PUBLISHED_SCHEMA, part,
-                extra={"n_entries_total": {"type": "integer", "minimum": 1}, "error_code": error_code,
+                extra={"n_entries_total": {"type": "integer", "minimum": 0}, "error_code": error_code,
                        "n_indexed": {"type": "integer", "minimum": 0},
                        "n_not_indexed": {"type": "integer", "minimum": 0},
                        "indexing_error_counts": error_counts,

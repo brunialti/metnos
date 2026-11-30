@@ -14,6 +14,7 @@ from aiohttp import web
 from durable_workloads.control import DurableControlError, DurableWorkloadControl
 from durable_workloads.models import TERMINAL_WORKLOAD_STATES
 from durable_workloads.storage import DurableWorkloadStore
+from durable_workloads.temporary_storage import TERMINAL_RETENTION_DAYS
 from http_render import render_template, wants_html
 from http_app_state import (
     ADMIN_KEY,
@@ -62,6 +63,7 @@ _DURABLE_ERROR_MESSAGE_KEYS = {
     "execution.unhandled_exception": "UI_DURABLE_ERROR_EXECUTOR_UNKNOWN",
     "execution.runner_failed": "UI_DURABLE_ERROR_RUNNER_FAILED",
     "image_description_unavailable": "UI_DURABLE_CAUSE_IMAGE_DESCRIPTION_UNAVAILABLE",
+    "image_source_missing": "UI_DURABLE_CAUSE_IMAGE_SOURCE_MISSING",
     "image_description_truncated": "UI_DURABLE_CAUSE_IMAGE_DESCRIPTION_TRUNCATED",
     "image_description_invalid": "UI_DURABLE_CAUSE_IMAGE_DESCRIPTION_INVALID",
     "image_description_empty": "UI_DURABLE_CAUSE_IMAGE_DESCRIPTION_EMPTY",
@@ -449,6 +451,7 @@ async def workload_console(request: web.Request) -> web.Response:
         "cancelConfirm": message("UI_DURABLE_CANCEL_CONFIRM"),
         "dismissConfirm": message("UI_DURABLE_DISMISS_CONFIRM"),
         "temporaryLabel": message("UI_DURABLE_TEMPORARY_LABEL"),
+        "cleanupFailed": message("UI_DURABLE_CLEANUP_FAILED"),
         "temporaryFiles": message("UI_DURABLE_TEMPORARY_FILES"),
         "temporaryStates": {
             state: message("UI_DURABLE_TEMPORARY_" + state.upper())
@@ -503,7 +506,7 @@ async def workload_console(request: web.Request) -> web.Response:
         },
     }
     return web.Response(
-        text=render_template("durable_workloads.html", copy=copy),
+        text=render_template("durable_workloads.html", copy=copy, retention_days=TERMINAL_RETENTION_DAYS),
         content_type="text/html",
         headers={"Cache-Control": "no-store"},
     )

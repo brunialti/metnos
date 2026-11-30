@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -18,12 +19,14 @@ import shutil
 import stat
 
 from .migrations import utc_now
+from .storage import InvalidTransitionError, VersionConflictError
 
 
 _TERMINAL = frozenset({"completed", "completed_with_errors", "failed", "cancelled"})
 _SETTLED = (*sorted(_TERMINAL), "paused", "needs_attention", "cancel_requested")
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LOG = logging.getLogger(__name__)
+TERMINAL_RETENTION_DAYS = 30
 
 
 @dataclass(frozen=True)
@@ -217,9 +220,20 @@ def reports(store, owner, workload_ids):
             "size_bytes": row["size_bytes"] if current else None,
             "file_count": row["file_count"] if current else None,
             "checked_at": row["checked_at"] if current else None,
-            "can_dismiss": status == "clean" and row["state"] in _TERMINAL,
+            "can_dismiss": row["state"] in _TERMINAL,
         }
     return result
+
+
+def dismissed_cleanup_failures(store, owner):
+    """Report failed deferred cleanup without reopening dismissed history."""
+    return store._connection.execute("""
+        SELECT count(*) FROM workload_dismissals d
+        JOIN workload_temporary_storage t
+          ON t.owner_user_id=d.owner_user_id AND t.workload_id=d.workload_id
+        JOIN workloads w ON w.owner_user_id=d.owner_user_id AND w.id=d.workload_id
+        WHERE d.owner_user_id=? AND t.workload_version=w.version AND t.status='error'
+    """, (owner,)).fetchone()[0]
 
 
 class TemporaryStorage:
@@ -360,16 +374,31 @@ class TemporaryStorage:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("invalid temporary maintenance limit")
         marks = ",".join("?" for _ in _SETTLED)
+        terminal_marks = ",".join("?" for _ in _TERMINAL)
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=TERMINAL_RETENTION_DAYS)).isoformat().replace("+00:00", "Z")
         rows = self.store._connection.execute(f"""
             SELECT w.* FROM workloads w LEFT JOIN workload_temporary_storage t
               ON t.owner_user_id=w.owner_user_id AND t.workload_id=w.id
             WHERE w.state IN ({marks}) AND (
               t.workload_version IS NULL OR t.workload_version<>w.version
-              OR t.status IN ('pending', 'shared', 'error'))
+              OR t.status IN ('pending', 'shared', 'error')
+              OR (w.state IN ({terminal_marks}) AND w.updated_at < ? AND NOT EXISTS (
+                SELECT 1 FROM workload_dismissals d
+                WHERE d.owner_user_id=w.owner_user_id AND d.workload_id=w.id)))
             ORDER BY coalesce(t.checked_at, ''), w.updated_at LIMIT ?
-        """, (*_SETTLED, limit)).fetchall()
+        """, (*_SETTLED, *sorted(_TERMINAL), cutoff, limit)).fetchall()
         for row in rows:
             self.observe(row)
+            if row["state"] in _TERMINAL and row["updated_at"] < cutoff:
+                report = reports(self.store, row["owner_user_id"], (row["id"],))[row["id"]]
+                if report["status"] == "clean":
+                    try:
+                        self.store.dismiss_terminal_workload(
+                            row["owner_user_id"], row["id"], expected_version=row["version"],
+                            idempotency_key=f"retention:{row['id']}:{row['version']}",
+                        )
+                    except (InvalidTransitionError, VersionConflictError):
+                        pass  # Reconsider a concurrent lifecycle change next time.
 
 
 class DetachedWorkspaceCustody:

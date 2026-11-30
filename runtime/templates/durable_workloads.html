@@ -3,6 +3,8 @@
 {% block body %}
 <h1>{{ msg("UI_DURABLE_TITLE") }}</h1>
 <p class="page-sub">{{ msg("UI_DURABLE_SUBTITLE") }}</p>
+<p class="muted">{{ msg("UI_DURABLE_RETENTION", days=retention_days) }}</p>
+<p id="dwCleanupFailure" class="dw-warning" role="status" hidden></p>
 <div class="dw-status-bar" role="status" aria-live="polite">
   <span id="dwEngine">{{ msg("UI_DURABLE_LOADING") }}</span>
   <span id="dwFreshness">{{ msg("UI_DURABLE_LOADING") }}</span>
@@ -538,6 +540,9 @@
     try {
       const query = listCursor ? `?cursor=${encodeURIComponent(listCursor)}` : "";
       const payload = await request(`${api}${query}`);
+      const cleanupFailure = document.getElementById("dwCleanupFailure");
+      cleanupFailure.hidden = !payload.cleanup_failures;
+      cleanupFailure.textContent = copy.cleanupFailed.replace("{count}", countText(payload.cleanup_failures || 0));
       if (reset) listPages = 1; else listPages += 1;
       const items = (payload.items || []).filter(workload => !dismissedIds.has(workload.workload_id));
       if (!jobRows.size) clear(list);

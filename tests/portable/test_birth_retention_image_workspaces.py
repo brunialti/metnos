@@ -15,6 +15,7 @@ def setup(native, tmp_path, monkeypatch):
     from install.birth_retention_workspaces import _WorkspaceOwner
 
     root = tmp_path / 'indexes' / 'image'
+    (tmp_path / 'images').mkdir()
     monkeypatch.setenv('METNOS_INDEX_ROOT', str(root.parent))
     workspace = ImageIndexBuild.workspace(str(tmp_path / 'images'), 'native-build')
     census = _ImageWorkspaceCensus(image_root=root, require_exclusion=native.jobs.require_exclusion,

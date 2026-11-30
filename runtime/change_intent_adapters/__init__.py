@@ -6,7 +6,6 @@ L'orchestrazione (materializer) chiama gli adapter, fa upsert con dedup
 cross-source via fingerprint, e aggiorna convergence.
 
 Adapter ATTIVI (2/7/2026, potatura «se un meccanismo non serve non serve»):
-  - telos         (cluster-head azionabili delle 10 lenti)
   - introvertiva  (dedupe attivo; generalize/specialize solo righe storiche)
   - synt          (request_new_executor + multistage final_state)
   - user_feedback (✗ → reject_pattern)
@@ -18,6 +17,10 @@ RITIRATI 2/7/2026 (store senza writer, superati dalla cache engine):
     dal 30/6, righe ferme al 25/5 — superato dal fastpath L0)
 I moduli vivono in git; le righe storiche in change_intents restano
 (bonificate a rejected il 2/7).
+
+Since 30 November 2026 the historical telos laboratory no longer feeds
+change proposals (S-098). Its archive and adapter remain readable; the
+19 selected ideas are retained as data, not materialized as changes.
 """
 from __future__ import annotations
 
@@ -36,7 +39,6 @@ def iter_all() -> Iterable[ChangeIntent]:
     (avviene per fingerprint), ma per stabilita' generiamo dai piu' stabili
     (synt: file su disco con id stabile) verso i piu' volatili."""
     yield from iter_synt()
-    yield from iter_telos()
     yield from iter_introvertiva()
     yield from iter_user_feedback()
 
