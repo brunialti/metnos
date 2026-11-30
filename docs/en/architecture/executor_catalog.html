@@ -66,7 +66,7 @@
 <h2 id="domain-messages">Domain: <code>messages</code> (4)</h2>
 <table><thead><tr><th>Executor</th><th>Purpose</th><th>Contract</th><th>Undo</th><th>Location</th></tr></thead><tbody>
 <tr><td><code>move_messages</code></td><td>move messages between folders or labels.</td><td>standard; server; linux</td><td><span data-undo-state="undoable"><strong>undoable</strong><br/>restoration procedure: <code>swap_src_dst</code></span></td><td><code>executors/move_messages/</code></td></tr>
-<tr><td><code>read_messages</code></td><td>reads IMAP messages combining time and text filters.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/read_messages/</code></td></tr>
+<tr><td><code>read_messages</code></td><td>reads and counts IMAP messages with filters.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/read_messages/</code></td></tr>
 <tr><td><code>send_messages</code></td><td>send email/Telegram and reply in-thread on Gmail.</td><td>standard; server; linux</td><td><span data-undo-state="not_undoable"><strong>not undoable</strong><br/>no restoration procedure declared</span></td><td><code>executors/send_messages/</code></td></tr>
 <tr><td><code>set_messages</code></td><td>add or remove labels on identified Gmail messages and record the effective deltas for undo.</td><td>standard; server; linux</td><td><span data-undo-state="undoable"><strong>undoable</strong><br/>restoration procedure: <code>module.reverse</code></span></td><td><code>executors/set_messages/</code></td></tr>
 </tbody></table>
@@ -155,7 +155,7 @@
 <h2 id="domain-credentials">Domain: <code>credentials</code> (3)</h2>
 <table><thead><tr><th>Executor</th><th>Purpose</th><th>Contract</th><th>Undo</th><th>Location</th></tr></thead><tbody>
 <tr><td><code>delete_credentials</code></td><td>delete credentials from storage (purge or bindings).</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>not undoable</strong><br/>no restoration procedure declared</span></td><td><code>executors/delete_credentials/</code></td></tr>
-<tr><td><code>find_credentials</code></td><td>lists configured accounts and services (mail, api, cloud): metadata-only credentials.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/find_credentials/</code></td></tr>
+<tr><td><code>find_credentials</code></td><td>lists configured accounts and mailboxes, without secrets.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>not applicable</strong><br/>no user state to restore</span></td><td><code>executors/find_credentials/</code></td></tr>
 <tr><td><code>set_credentials</code></td><td>encrypts credentials; defines the mandate.</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>not undoable</strong><br/>no restoration procedure declared</span></td><td><code>executors/set_credentials/</code></td></tr>
 </tbody></table>
 <h2 id="domain-issues">Domain: <code>issues</code> (5)</h2>

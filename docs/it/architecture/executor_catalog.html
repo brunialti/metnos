@@ -66,7 +66,7 @@
 <h2 id="domain-messages">Dominio: <code>messages</code> (4)</h2>
 <table><thead><tr><th>Executor</th><th>Scopo</th><th>Contratto</th><th>Annullamento</th><th>Percorso</th></tr></thead><tbody>
 <tr><td><code>move_messages</code></td><td>sposta messaggi tra cartelle o etichette.</td><td>standard; server; linux</td><td><span data-undo-state="undoable"><strong>annullabile</strong><br/>procedura di ripristino: <code>swap_src_dst</code></span></td><td><code>executors/move_messages/</code></td></tr>
-<tr><td><code>read_messages</code></td><td>legge messaggi IMAP combinando filtri temporali e testuali.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>non applicabile</strong><br/>nessuno stato utente da ripristinare</span></td><td><code>executors/read_messages/</code></td></tr>
+<tr><td><code>read_messages</code></td><td>legge e conta messaggi IMAP con filtri.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>non applicabile</strong><br/>nessuno stato utente da ripristinare</span></td><td><code>executors/read_messages/</code></td></tr>
 <tr><td><code>send_messages</code></td><td>invia mail/Telegram e risponde in-thread Gmail.</td><td>standard; server; linux</td><td><span data-undo-state="not_undoable"><strong>non annullabile</strong><br/>nessuna procedura di ripristino dichiarata</span></td><td><code>executors/send_messages/</code></td></tr>
 <tr><td><code>set_messages</code></td><td>aggiunge/rimuove etichette da messaggi Gmail e registra il delta effettivo per l&#x27;annullamento.</td><td>standard; server; linux</td><td><span data-undo-state="undoable"><strong>annullabile</strong><br/>procedura di ripristino: <code>module.reverse</code></span></td><td><code>executors/set_messages/</code></td></tr>
 </tbody></table>
@@ -155,7 +155,7 @@
 <h2 id="domain-credentials">Dominio: <code>credentials</code> (3)</h2>
 <table><thead><tr><th>Executor</th><th>Scopo</th><th>Contratto</th><th>Annullamento</th><th>Percorso</th></tr></thead><tbody>
 <tr><td><code>delete_credentials</code></td><td>cancella credenziali dallo storage (purge o binding).</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>non annullabile</strong><br/>nessuna procedura di ripristino dichiarata</span></td><td><code>executors/delete_credentials/</code></td></tr>
-<tr><td><code>find_credentials</code></td><td>elenca account e servizi configurati (mail, api, cloud): credenziali metadata-only.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>non applicabile</strong><br/>nessuno stato utente da ripristinare</span></td><td><code>executors/find_credentials/</code></td></tr>
+<tr><td><code>find_credentials</code></td><td>elenca account configurati e caselle di posta, senza segreti.</td><td>standard; any; -</td><td><span data-undo-state="not_applicable"><strong>non applicabile</strong><br/>nessuno stato utente da ripristinare</span></td><td><code>executors/find_credentials/</code></td></tr>
 <tr><td><code>set_credentials</code></td><td>cifra credenziali; definisce il mandato.</td><td>standard; any; -</td><td><span data-undo-state="not_undoable"><strong>non annullabile</strong><br/>nessuna procedura di ripristino dichiarata</span></td><td><code>executors/set_credentials/</code></td></tr>
 </tbody></table>
 <h2 id="domain-issues">Dominio: <code>issues</code> (5)</h2>

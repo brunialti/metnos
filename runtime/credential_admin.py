@@ -10,9 +10,13 @@ approved and Metnos remembers. Secret fields, declared by the same signed
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 
 import credentials
+import mail_client
 import sites_origin
+
+log = logging.getLogger(__name__)
 
 
 def _kinds() -> dict:
@@ -80,10 +84,22 @@ def _updated(binding: str) -> str:
 
 
 def list_credentials() -> list[dict]:
-    """One row per stored record; unreadable records are listed, not hidden."""
+    """Configured accounts, including mailboxes outside the encrypted vault."""
     kinds = _kinds()
+    bindings = credentials.list_domains()
+    try:
+        accounts = mail_client.list_known_accounts()
+    except Exception as exc:  # noqa: BLE001 -- mail discovery cannot hide stored records
+        log.warning("mail account listing failed: %s", exc)
+        accounts = []
+    mail_bindings = {
+        credentials.canonical_binding("mail", account, kinds): account
+        for account in accounts
+    }
     rows = []
-    for binding in credentials.list_domains():
+    for binding in bindings:
+        if binding in mail_bindings:
+            continue  # the configured mailbox is represented once below
         try:
             payload = credentials.load(binding) or {}
             readable = True
@@ -94,6 +110,7 @@ def list_credentials() -> list[dict]:
         explicit = sites_origin.explicit_origins(payload)
         rows.append({
             "binding": binding,
+            "credential_binding": binding,
             "kind": kind or "",
             "kind_label_key": str(spec.get("label_key") or ""),
             "readable": readable,
@@ -102,7 +119,34 @@ def list_credentials() -> list[dict]:
             "origins": explicit or [],
             "approved_origins": sites_origin.approved_origins(payload),
             "updated": _updated(binding),
+            "can_delete": True,
+            "can_manage_origins": True,
         })
+    for account in accounts:
+        try:
+            payload = mail_client._account_creds(account)
+            readable = True
+        except Exception:  # noqa: BLE001 -- configuration may disappear after discovery
+            payload, readable = {}, False
+        binding = credentials.canonical_binding("mail", account, kinds)
+        stored = binding if binding in bindings else ""
+        spec = kinds.get("mail") or {}
+        rows.append({
+            "binding": account,
+            "credential_binding": stored,
+            "kind": "mail",
+            "kind_label_key": str(spec.get("label_key") or ""),
+            "address": str(payload.get("user") or ""),
+            "readable": readable,
+            "fields": _public_fields(payload, spec),
+            "origin_regime": "",
+            "origins": [],
+            "approved_origins": [],
+            "updated": _updated(stored) if stored else "",
+            "can_delete": False,
+            "can_manage_origins": False,
+        })
+    rows.sort(key=lambda row: row["binding"])
     credentials.assert_no_secrets_in_return(rows)
     return rows
 

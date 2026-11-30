@@ -10,8 +10,8 @@ il return contiene SOLO metadati. Nessun valore cleartext puo' transitare
 verso l'osservazione del PLANNER. La validazione e' enforced via
 `_assert_no_secrets_in_return` chiamata prima del return finale.
 
-Determinismo §7.9: niente LLM. Stato letto via `credentials.list_domains()`
-+ `load()` (lettura interna isolata; i valori non escono dal modulo).
+Determinismo §7.9: il runtime fornisce l'elenco pubblico degli account dalla
+stessa fonte della pagina; impronta e stato del deposito si leggono qui.
 """
 from __future__ import annotations
 
@@ -153,7 +153,13 @@ def _matches_query(entry: dict, query: str) -> bool:
 def invoke(args):
     query = args.get("query")
     top_k = args.get("top_k")
+    kind = args.get("kind")
+    accounts = args.get("credential_accounts")
 
+    if kind is not None:
+        if not isinstance(kind, str):
+            return {"ok": False, "error": _msg("ERR_ARG_NOT_STRING", arg="kind")}
+        kind = kind.strip() or None
     if query is not None:
         if not isinstance(query, str):
             return {"ok": False, "error": _msg("ERR_ARG_NOT_STRING", arg="query")}
@@ -164,12 +170,20 @@ def invoke(args):
         if top_k <= 0:
             return {"ok": False, "error": _msg("ERR_ARG_NOT_POSITIVE_INT", arg="top_k")}
 
-    bindings = _cred.list_domains()
+    if not isinstance(accounts, list):
+        return {"ok": False, "error": _msg("ERR_ARG_MISSING", arg="credential_accounts")}
     entries = []
-    for b in bindings:
-        e = _build_entry(b)
-        if e is None:
+    for account in accounts:
+        if kind is not None and account["kind"] != kind:
             continue
+        stored = account["credential_binding"]
+        e = _build_entry(stored) if stored else None
+        if e is None:
+            e = {"fingerprint": "", "scopes": [], "age_days": -1,
+                 "status": "incomplete" if stored or not account["readable"] else "configured",
+                 "fields_present": []}
+        e.update(binding=account["binding"], kind=account["kind"],
+                 address=account.get("address", ""))
         if query is not None and not _matches_query(e, query):
             continue
         entries.append(e)

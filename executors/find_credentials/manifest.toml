@@ -6,21 +6,22 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "find_credentials"
-version     = "0.2.2"
+version     = "0.3.0"
 revertible  = false
 author      = "Roberto Brunialti"
 affinity    = ["credenziali", "chiavi", "token", "segreti", "configurate",
                 "quali account", "elenca credenziali", "registro credenziali",
                 "credentials", "secrets", "stored keys", "list credentials",
-                "configured services", "api keys", "logins"]
+                "configured services", "api keys", "logins", "account",
+                "mailbox", "caselle di posta", "email accounts"]
 
 [description]
-it = "SCOPO: elenca account e servizi configurati (mail, api, cloud): credenziali metadata-only. PATTERN: find_credentials() per tutti; query filtra per nome. NON: leggere le mail (-> read_messages); valori segreti (-> set_credentials). OUT: {ok, entries:[{binding, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
-en = "SCOPO: lists configured accounts and services (mail, api, cloud): metadata-only credentials. PATTERN: find_credentials() for all; query filters by name. NON: reading account mail (-> read_messages); secret values (-> set_credentials). OUT: {ok, entries:[{binding, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
+it = "SCOPO: elenca account configurati e caselle di posta, senza segreti. PATTERN: find_credentials(kind=\"mail\") per le caselle; senza filtro, tutti. NON: leggere o contare messaggi (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
+en = "SCOPO: lists configured accounts and mailboxes, without secrets. PATTERN: find_credentials(kind=\"mail\") for mailboxes; no filter lists all. NON: reading or counting messages (-> read_messages). OUT: {ok, entries:[{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}], n_entries, truncated, available_total}."
 
 [code]
 files  = ["find_credentials.py"]
-digest = "sha256:db010327ff4464b4047e47267ce8743fd553c1362562621a9fbf31a8d6c9b797"
+digest = "sha256:038b8e3d5ac093e0bb762b4ea63727004ceac23a55037acbbe4efda9e1ddfd67"
 
 [args]
 type     = "object"
@@ -40,11 +41,28 @@ type        = "integer"
 it = "Cap esplicito al numero di entry restituite (opzionale, default = nessun cap). Se raggiunto, `truncated=true` + `available_total` per consentire riformulazione."
 en = "Explicit cap on returned entries count (optional, default = no cap). If reached, `truncated=true` + `available_total` to allow follow-up."
 
+[args.properties.kind]
+type = "string"
+
+[args.properties.kind.description]
+it = "Filtro sul tipo di account dichiarato nel catalogo: mail per le caselle di posta, site per i siti, api per i servizi con chiave. Omesso o vuoto: tutti i tipi."
+en = "Filter by the account kind declared in the catalog: mail for mailboxes, site for websites, api for services with a key. Omitted or blank: all kinds."
+
+[args.properties.credential_accounts]
+type = "array"
+items = { type = "object" }
+runtime_resolved = true
+runtime_source = "credential_accounts"
+
+[args.properties.credential_accounts.description]
+it = "Solo runtime: elenco pubblico degli account dalla stessa fonte della pagina Credenziali, senza segreti; sostituito dal server a ogni invocazione."
+en = "Runtime only: public account listing from the same source as the Credentials page, without secrets; replaced by the server on every invocation."
+
 [output]
 schema_inline = """
 {
   ok: bool,
-  entries: Array<{binding, fingerprint, scopes, age_days, status, fields_present}>,
+  entries: Array<{binding, kind, address, fingerprint, scopes, age_days, status, fields_present}>,
   n_entries: int,
   truncated?: bool,
   truncated_what?: str,
@@ -63,6 +81,8 @@ default_view = "list"
 mode = "table"
 columns = [
   { key = "binding", source = "binding", cell_max = 80 },
+  { key = "kind", source = "kind", cell_max = 32 },
+  { key = "address", source = "address", cell_max = 120 },
   { key = "status", source = "status", cell_max = 32 },
   { key = "age_days", source = "age_days", cell_max = 16 },
   { key = "scopes", source = "scopes", cell_max = 160 },
@@ -80,5 +100,10 @@ hint = []
 
 [[tests]]
 name   = "lists_with_explicit_empty_query"
-input  = { query = "" }
+input  = { query = "", credential_accounts = [] }
 expect = { ok = true }
+
+[[tests]]
+name = "missing_account_snapshot_is_honest_error"
+input = {}
+expect = { ok = false, error_contains = "credential_accounts" }

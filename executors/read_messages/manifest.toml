@@ -4,7 +4,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "read_messages"
-version     = "0.4.0"
+version     = "0.4.1"
 author      = "Roberto Brunialti"
 affinity    = ["read", "leggi", "mail", "email", "inbox", "messages", "messaggi", "posta", "today", "oggi", "ieri", "ultime", "window", "settimana", "find", "trova", "cerca", "search", "from", "subject", "filter"]
 revertible  = false
@@ -21,8 +21,8 @@ concurrency_key  = "none"
 equivalence_gate = "verified"
 
 [description]
-it = "SCOPO: legge messaggi IMAP combinando filtri temporali e testuali. PATTERN: read_messages(account=\"metnos_system\", folder=\"INBOX\", max_results=500). NON: inviare (-> send_messages) o spostare messaggi (-> move_messages). OUT: entries=[{from,subject,date,message_id,size,body_preview,has_attachment,category_hints}]"
-en = "SCOPO: reads IMAP messages combining time and text filters. PATTERN: read_messages(account=\"metnos_system\", folder=\"INBOX\", max_results=500). NON: sending (-> send_messages) or moving messages (-> move_messages). OUT: entries=[{from,subject,date,message_id,size,body_preview,has_attachment,category_hints}]"
+it = "SCOPO: legge e conta messaggi IMAP con filtri. PATTERN: read_messages(account=\"metnos_system\"). NON: elencare caselle (-> find_credentials(kind=\"mail\")); inviare (-> send_messages); spostare (-> move_messages). OUT: entries=[{from,subject,date,message_id,size,body_preview,has_attachment,category_hints}]"
+en = "SCOPO: reads and counts IMAP messages with filters. PATTERN: read_messages(account=\"metnos_system\"). NON: listing mailboxes (-> find_credentials(kind=\"mail\")); sending (-> send_messages); moving (-> move_messages). OUT: entries=[{from,subject,date,message_id,size,body_preview,has_attachment,category_hints}]"
 
 [code]
 files  = ["read_messages.py"]

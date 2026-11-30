@@ -2166,6 +2166,7 @@ _RUNTIME_ARG_SOURCES = {
     # ADR 0199 (rev. 24/7 sera): form credenziale dichiarati dai domini,
     # collezionati server-side e iniettati in `set_credentials`.
     "credential_forms": lambda: _import_credentials().credential_form_kinds(),
+    "credential_accounts": lambda: _import_credential_admin().list_credentials(),
     # The scheduler is co-hosted by the HTTP process.  Only that process can
     # attest whether its asyncio task is alive and, when it is not, why.
     "scheduler_health": lambda: _import_scheduler_health().snapshot(),
@@ -2179,6 +2180,11 @@ _RUNTIME_ARG_SOURCES = {
 def _import_credentials():
     import credentials
     return credentials
+
+
+def _import_credential_admin():
+    import credential_admin
+    return credential_admin
 
 
 def _import_scheduler_health():
