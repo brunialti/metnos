@@ -47,7 +47,7 @@ import http_routes_admin
 import http_routes_agent
 import http_routes_durable_workloads
 import http_routes_stack
-from http_auth import auth_middleware, get_or_create_admin_key
+from http_auth import auth_middleware, get_or_create_admin_key, turn_origin_middleware
 from http_app_state import (
     ADMIN_KEY, CATALOG_PROVIDER, DURABLE_ARTIFACT_DOWNLOADS,
     DURABLE_ARTIFACT_STORE_FACTORY, DURABLE_SSE_COUNTS,
@@ -173,7 +173,7 @@ def make_app(*, admin_key: str | None = None) -> web.Application:
     # copre il caso comune (≤ 5 foto media risoluzione).
     app = web.Application(
         client_max_size=50 * 1024 * 1024,
-        middlewares=[auth_middleware, user_language_middleware, maintenance_middleware],
+        middlewares=[auth_middleware, turn_origin_middleware, user_language_middleware, maintenance_middleware],
     )
     app[STARTED_AT] = time.time()
     app[STARTUP_FAILURE] = startup_failure

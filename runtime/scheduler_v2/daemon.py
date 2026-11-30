@@ -443,6 +443,11 @@ class SchedulerDaemon:
                         result.get("error_class") or result.get("error")
                         or "callback_returned_not_ok"
                     )[:1000]
+                elif isinstance(result, dict) and result.get("skipped") is True:
+                    # Boolean True means the work did not start. A textual
+                    # skip reason is a completed check (e.g. a thermometer).
+                    status = "skipped"
+                    output = str(result)[:4096]
                 elif result is not None:
                     output = str(result)[:4096]
         except asyncio.TimeoutError:
@@ -478,7 +483,8 @@ class SchedulerDaemon:
                         "entry %s: cannot recompute next_fire_at", entry.name
                     )
                 # remaining_runs > 0 means countdown is active
-                if entry.remaining_runs and entry.remaining_runs > 0 and not interrupted:
+                if (entry.remaining_runs and entry.remaining_runs > 0
+                        and not interrupted and status != "skipped"):
                     decrement_remaining = True
                     if entry.remaining_runs - 1 <= 0:
                         disable = True
@@ -550,7 +556,7 @@ class SchedulerDaemon:
                     "job_ref": f"schedule:{entry.id}:{uuid.uuid4().hex}"}
         def observed_result(segment, result):
             if segment is not None and (
-                    isinstance(result, CallbackOutcome) and result.status not in {"success", "partial"}
+                    isinstance(result, CallbackOutcome) and result.status not in {"success", "partial", "skipped"}
                     or isinstance(result, dict) and result.get("ok") is False):
                 segment.outcome = "timeout" if isinstance(result, CallbackOutcome) and result.status == "timeout" else "error"
             return result

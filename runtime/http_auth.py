@@ -491,3 +491,16 @@ async def auth_middleware(request: web.Request, handler):
                 status=401,
             )
     return await handler(request)
+
+
+@web.middleware
+async def turn_origin_middleware(request, handler):
+    """Classify only identities already verified by auth_middleware."""
+    from turn_origins import origin_scope
+    role = request.get("role")
+    if role == "admin":
+        origin = "admin_key" if request.headers.get("Authorization", "").startswith("Bearer ") else "browser"
+    else:
+        origin = "browser" if role == "user" and request.get("device_id") else "unknown"
+    with origin_scope(origin):
+        return await handler(request)

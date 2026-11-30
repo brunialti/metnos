@@ -111,9 +111,6 @@ SEARXNG_URL_DEFAULT = _service_endpoint("searxng", include_env=False)
 # max_request_timeout istanza) lascia completare l'aggregazione. Tuning via env
 # senza re-sign (report searxng 4/6 §5.A.2/§5.A.4; §7.11 config-hierarchy).
 SEARXNG_TIMEOUT_S = float(os.environ.get("METNOS_SEARXNG_TIMEOUT_S", "12.0"))
-# A relevance timeout is an explicit dependency failure, never permission to
-# present unverified candidates.  The gateway receives this actual deadline.
-_RERANK_TIMEOUT_S = float(os.environ.get("METNOS_FINDURLS_RERANK_TIMEOUT_S", "8.0"))
 _RERANK_MIN_SCORE = 0.3
 # The final result cap is independent of the wider relevance candidate pool.
 # Explicit crawl modes may also use these vetted URLs as their starting set.
@@ -417,7 +414,7 @@ def _host_capacity() -> dict:
 
 # Throttle condiviso (ADR 0103) — modulo runtime/host_throttle.py.
 from messages import get as _msg  # noqa: E402
-from executor_helpers import run_stdio  # noqa: E402
+from executor_helpers import granted_seconds, run_stdio  # noqa: E402
 from executor_workers import (  # noqa: E402
     assigned_workers,
     map_ordered,
@@ -1038,7 +1035,8 @@ def _searxng_search_full(query: str, top_n: int = SEARXNG_TOP_N,
 
 
 def _llm_rerank_candidates(user_query: str, candidates: list[dict],
-                           top_k: int = 10) -> tuple[list[str], dict]:
+                           top_k: int = 10, *,
+                           deadline_at: float | None = None) -> tuple[list[str], dict]:
     """Select relevant candidates; a valid empty selection is authoritative.
 
     A failed relevance check has no approved URLs. The caller must report
@@ -1077,18 +1075,23 @@ def _llm_rerank_candidates(user_query: str, candidates: list[dict],
         ],
     }
 
-    try:
-        from llm_workloads import tier_for
-        text, meta = _call_llm(
-            payload, prompt, tier=tier_for("urls.rerank"),
-            max_tokens=900,
-            max_query_chars=65536,
-            timeout_s=_RERANK_TIMEOUT_S,
-        )
-    except Exception as ex:
-        return ([],
-                {"used": False, "reason": "llm_unavailable",
-                 "error": repr(ex)[:120]})
+    if deadline_at is None:
+        deadline_at = time.monotonic() + granted_seconds(599.0) - 5.0
+    from llm_workloads import tier_for
+    # Reserve time for the single retry and for returning an honest failure.
+    for attempt in range(2):
+        try:
+            remaining = deadline_at - time.monotonic()
+            text, meta = _call_llm(
+                payload, prompt, tier=tier_for("urls.rerank"),
+                max_tokens=900, max_query_chars=65536,
+                timeout_s=remaining / (2 - attempt), wait_for_slot=True,
+            )
+            break
+        except Exception as ex:
+            if attempt == 1:
+                return ([], {"used": False, "reason": "llm_unavailable",
+                             "attempts": 2, "error": repr(ex)[:120]})
 
     # Estrai JSON dal text (a volte il LLM mette code-fences ```)
     raw = text.strip()
@@ -1166,6 +1169,9 @@ def _search_failure(query: str, error_class: str, metadata: dict) -> dict:
     }
     if error_class == "search_no_results":
         out["error"] = _msg("MSG_NO_RESULTS")
+    elif error_class == "local_model_unavailable":
+        out["error_code"] = "ERR_LOCAL_MODEL_UNAVAILABLE"
+        out["error"] = _msg("ERR_LOCAL_MODEL_UNAVAILABLE")
     else:
         out["error_code"] = "ERR_EXT_SVC_UNAVAILABLE"
         out["error"] = _msg("ERR_EXT_SVC_UNAVAILABLE")
@@ -1244,6 +1250,7 @@ def _search_results(candidates: list[dict], urls: list[str], metadata: dict,
 def _invoke_default(args: dict) -> dict:
     """Implementazione default httpx (urllib + SearXNG). Il dispatcher
     `invoke()` instrada qui via `backends.urls.httpx_default`."""
+    deadline_at = time.monotonic() + granted_seconds(599.0) - 5.0
     seed_urls = args.get("seed_urls") or []
     if isinstance(seed_urls, str):
         seed_urls = [seed_urls]
@@ -1306,10 +1313,12 @@ def _invoke_default(args: dict) -> dict:
         rerank_started = time.monotonic()
         if err_class is None and candidates_full:
             urls_from_search, rerank_meta = _llm_rerank_candidates(
-                search_query.strip(), candidates_full, top_k=top_n,
+                search_query.strip(), candidates_full, top_k=top_n, deadline_at=deadline_at,
             )
             if not rerank_meta.get("used"):
-                err_class = "search_relevance_unavailable"
+                err_class = ("local_model_unavailable"
+                             if rerank_meta.get("reason") == "llm_unavailable"
+                             else "search_relevance_unavailable")
         else:
             urls_from_search = urls_from_search[:top_n]
         search_meta = {

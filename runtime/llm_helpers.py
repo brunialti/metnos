@@ -47,6 +47,34 @@ from llm_provider import (
 from llm_router import resolved_tier_spec, tier_endpoint as _tier_endpoint
 
 
+def _bounded_llm_timeout(env_name: str, default: float) -> float:
+    try:
+        return max(5.0, min(300.0, float(os.environ.get(env_name, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+# Planner calls used to inherit the provider's 600-second socket timeout.  A
+# suspended llama-server therefore consumed multiple full waits before the
+# user saw an unrelated planner error.  These are per-call bounds;
+# normal local inference is substantially faster.
+FAST_LLM_TIMEOUT_S = _bounded_llm_timeout(
+    "METNOS_ENGINE_FAST_LLM_TIMEOUT_S", 30.0)
+WISE_LLM_TIMEOUT_S = _bounded_llm_timeout(
+    "METNOS_ENGINE_WISE_LLM_TIMEOUT_S", 90.0)
+
+# A local slot already serving another Metnos request queues the call behind
+# it on the server: that wait is not the call's own work (live turn 4c1cf71d,
+# 3/11/2026: a 30 s planner call expired behind another turn's extraction).
+QUEUE_WAIT_S = 600.0
+
+
+def call_timeout(provider, own_s: float) -> tuple[float, bool]:
+    busy = getattr(provider, "own_slot_busy", None)
+    queued = callable(busy) and busy() is True
+    return (own_s + QUEUE_WAIT_S if queued else own_s), queued
+
+
 _OUTPUT_POLICIES = frozenset({"raw", "public"})
 _PUBLIC_FORBIDDEN_MARKERS = (
     "<think", "</think", "<|channel", "<channel|>", "INLINE_FORM:",
@@ -251,6 +279,7 @@ def call_llm(
     max_query_chars: int = 12000,
     output_policy: str = "raw",
     timeout_s: float | None = None,
+    wait_for_slot: bool = False,
 ) -> tuple[str, dict]:
     """Chiama il LLM del tier indicato. Ritorna (text, meta).
 
@@ -269,6 +298,9 @@ def call_llm(
     12000). I chiamanti con budget proprio piu' alto (describe_entries,
     §2.7) DEVONO passarlo. Un payload strutturato eccedente viene
     rifiutato: non viene mai troncato a meta' JSON.
+
+    `wait_for_slot=True` uses the engine's own-call bound plus its busy-slot
+    wait, capped by `timeout_s` including the slot probe.
 
     Solleva eccezione se il provider non e' raggiungibile o l'LLM
     risponde vuoto. L'executor chiamante deve gestirla e tradurla in
@@ -334,7 +366,10 @@ def call_llm(
     }
     if provider_name == "llamacpp" and resolved_think is True:
         call_kwargs["reasoning_budget"] = max(1, reasoning_budget)
-    if deadline_at is not None:
+    if wait_for_slot:
+        timeout, _queued = call_timeout(provider, FAST_LLM_TIMEOUT_S)
+        call_kwargs["request_timeout_s"] = _remaining_budget(deadline_at, timeout)
+    elif deadline_at is not None:
         call_kwargs["request_timeout_s"] = _remaining_budget(deadline_at)
     from llm_telemetry import tier_context
 

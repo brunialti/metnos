@@ -42,6 +42,7 @@ def _prepare(request: TutorRequest, answer: TutorAnswer):
     from .associations import query_hash as normalized_query_hash
     query_hash = normalized_query_hash(request.query_redacted)
     recorded_answer = replace(answer, turn_id=turn_id)
+    from turn_origins import resolve_origin
     payload = {
         "ts_start": now - (max(answer.elapsed_ms, 0) / 1000.0),
         "ts_end": now,
@@ -57,6 +58,7 @@ def _prepare(request: TutorRequest, answer: TutorAnswer):
         "actor": request.principal.actor,
         "owner_user_id": request.principal.user_id,
         "channel": request.principal.channel,
+        "origin": resolve_origin(channel=request.principal.channel),
         "conversation_id": request.principal.conversation_id,
         "redacted": True,
         "n_redacted_fields": 0,

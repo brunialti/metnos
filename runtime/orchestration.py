@@ -601,11 +601,14 @@ def _process_completion_callback(sender_id: str, dialog_id: str,
         from user_lifecycle import owner_session
         from monitor_capture import segment_scope
         from llm_telemetry import count_model_calls
+        from turn_origins import origin_scope, resolve_origin
+        origin_turn = str(state.get("origin_turn_id") or callback.get("turn_id") or "")
+        origin = resolve_origin(parent_turn_id=origin_turn) if origin_turn else "unknown"
         # A callback may inherit the finished HTTP request's context. Its
         # dispatch owns the resumed work, including executor-tail continuations.
         with owner_session(owner_user_id), segment_scope(
                 independent=True, owner_id=owner_user_id,
-                channel=channel), count_model_calls():
+                channel=channel), count_model_calls(), origin_scope(origin):
             out = _dispatch_completion(
                 sender_id, dialog_id, actor=actor, channel=channel,
                 owner_user_id=owner_user_id,
@@ -1537,14 +1540,17 @@ def _entro_il_tetto(lavoro, *, executor: str, channel: str | None,
     except RuntimeError:
         ciclo = None
 
-    # Only the callback's record of the dialogs it produced follows the work
-    # into its thread; no other request context does.
+    # Carry the callback's dialog record and audit origin into the worker;
+    # the remaining request context stays outside this thread.
     emessi = _callback_dialog_ids.get()
+    from turn_origins import origin_scope, resolve_origin
+    origin = resolve_origin(channel=channel)
 
     def nel_filo():
         token = _callback_dialog_ids.set(emessi)
         try:
-            return lavoro()
+            with origin_scope(origin):
+                return lavoro()
         finally:
             _callback_dialog_ids.reset(token)
 

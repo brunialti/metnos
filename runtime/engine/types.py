@@ -216,7 +216,7 @@ OPERATIONAL_ERROR_CLASSES = frozenset({
     # valutatore di pertinenza. ``search_no_results`` resta fuori: quello ammette
     # un solo tentativo alternativo governato dal recovery.
     "search_backend_unavailable", "search_backend_invalid",
-    "search_relevance_unavailable",
+    "search_relevance_unavailable", "local_model_unavailable",
 })
 
 

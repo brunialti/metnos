@@ -9,6 +9,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATIONS = {
+    "ERR_LOCAL_MODEL_UNAVAILABLE": (
+        "Il modello locale è occupato", "The local model is busy"),
+    "MSG_CHAT_FB_RETRY_LATER": (
+        "riprova fra qualche minuto", "try again in a few minutes"),
+    "UI_TURN_ORIGIN": ("Origine", "Origin"),
+    "UI_TURN_ORIGIN_BROWSER": ("Pagina", "Browser"),
+    "UI_TURN_ORIGIN_TELEGRAM": ("Telegram", "Telegram"),
+    "UI_TURN_ORIGIN_ADMIN_KEY": ("Chiave amministrativa", "Administrative key"),
+    "UI_TURN_ORIGIN_SCHEDULER": ("Timer", "Scheduled task"),
+    "UI_TURN_ORIGIN_INTERNAL": ("Lavoro interno", "Internal work"),
+    "UI_TURN_ORIGIN_UNKNOWN": ("Non nota", "Unknown"),
+    "UI_TELOS_DISABLED": ("Spento per impostazione", "Disabled by setting"),
+    "UI_TELOS_DISABLED_REASON": (
+        "Il laboratorio TELOS è disabilitato nelle impostazioni.",
+        "The TELOS laboratory is disabled in settings."),
+    "UI_TELOS_PROPOSALS": ("Proposte TELOS", "TELOS proposals"),
+    "UI_TELOS_REVIEW": ("Esamina le proposte", "Review proposals"),
     "UI_DURABLE_RETENTION": (
         "I lavori conclusi e i loro dati temporanei vengono rimossi automaticamente dopo {days} giorni.",
         "Finished jobs and their temporary data are automatically removed after {days} days."),

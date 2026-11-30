@@ -16,16 +16,16 @@
 </select></label><button type="submit">{{ msg('UI_TURNS_REFRESH') }}</button></form>
 <div class="table-wrap"><table><thead><tr>
 <th>{{ msg('UI_TURNS_ID') }}</th><th>{{ msg('UI_TURNS_START') }}</th>
-<th>{{ msg('UI_TURNS_CHANNEL') }}</th><th>{{ msg('UI_TURNS_ACTOR') }}</th>
+<th>{{ msg('UI_TURNS_CHANNEL') }}</th><th>{{ msg('UI_TURN_ORIGIN') }}</th><th>{{ msg('UI_TURNS_ACTOR') }}</th>
 <th>{{ msg('UI_TURNS_STEPS') }}</th><th>{{ msg('UI_TURNS_OUTCOME') }}</th>
 <th>{{ msg('UI_TURNS_DURATION') }}</th><th>{{ msg('UI_TURNS_QUERY') }}</th>
 </tr></thead><tbody>
 {% for r in rows %}<tr>
 <td class="muted"><code>{{ r.turn_id[:10] }}</code></td>
 <td class="muted turn-time"><time datetime="{{ r.ts_start_iso }}">{{ r.ts_start_iso }}</time></td>
-<td><span class="chip">{{ r.channel or '—' }}</span></td><td>{{ r.actor or '—' }}</td><td>{{ r.n_steps }}</td>
+<td><span class="chip">{{ r.channel or '—' }}</span></td><td>{{ msg('UI_TURN_ORIGIN_' + r.origin.upper()) }}</td><td>{{ r.actor or '—' }}</td><td>{{ r.n_steps }}</td>
 <td>{% if r.outcome in ['completed','failed','partial','awaiting_input'] %}<span class="chip {{ 'ok' if r.outcome == 'completed' else 'bad' if r.outcome == 'failed' else 'warn' }}">{{ msg('UI_TURNS_' + r.outcome.upper()) }}</span>{% else %}<span class="chip warn">{{ r.outcome or r.final_kind }}</span>{% endif %}</td>
 <td data-duration="{{ r.elapsed_s }}">{{ r.elapsed_s }} s</td><td>{{ r.user_query[:80] }}</td>
-</tr>{% else %}<tr><td colspan="8" class="muted">{{ msg('UI_TURNS_EMPTY') }}</td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="9" class="muted">{{ msg('UI_TURNS_EMPTY') }}</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endblock %}

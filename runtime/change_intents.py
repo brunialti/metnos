@@ -610,14 +610,18 @@ def list_intents(
         return [_row_to_intent(r) for r in rows]
 
 
-def count_by_state() -> dict[str, int]:
+def count_by_state(*, origin_family: str | None = None) -> dict[str, int]:
     """Conteggio per badge UI. Include stati a 0."""
     init_db()
     out = {s: 0 for s in ALL_STATES}
+    sql = "SELECT state, COUNT(*) FROM change_intents"
+    params = ()
+    if origin_family:
+        sql += " WHERE origin_family = ?"
+        params = (origin_family,)
+    sql += " GROUP BY state"
     with _conn() as cn:
-        for s, n in cn.execute(
-            "SELECT state, COUNT(*) FROM change_intents GROUP BY state"
-        ).fetchall():
+        for s, n in cn.execute(sql, params).fetchall():
             out[s] = int(n)
     return out
 

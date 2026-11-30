@@ -22,7 +22,6 @@ from http_app_state import (
 
 import executor_aging
 import proposals_state
-import telos_proposals_store
 import users
 import services_registry
 import periodic_services
@@ -552,13 +551,14 @@ async def admin_home(request: web.Request) -> web.Response:
     """GET /admin — dashboard root."""
     started = app_get(request.app, STARTED_AT, time.time())
     def _load_dashboard():
+        import change_intents
         catalog = app_get(request.app, CATALOG_PROVIDER, lambda: [])()
         return {
             "version": "1.1",
             "uptime_s": time.time() - started,
             "turn_summary": _summary_turns(),
             "proposals_summary": _summary_proposals(),
-            "telos_proposals_summary": telos_proposals_store.stats(),
+            "telos_proposals_summary": change_intents.count_by_state(origin_family="telos"),
             "executors_summary": _summary_executors(catalog),
             "runs_summary": _summary_runs(),
             "safety_summary": _summary_safety(),
@@ -622,7 +622,7 @@ async def admin_changes(request: web.Request) -> web.Response:
         min_score=min_score, limit=limit, order_by="score_desc",
     )
     rows = [asdict(r) for r in rows_objs]
-    counts = ci_mod.count_by_state()
+    counts = ci_mod.count_by_state(origin_family=family)
 
     # RM-0010 F5: a proposal that asks for a new vocabulary word carries its
     # case file, computed now against the current vocabulary and catalog.
@@ -1406,6 +1406,7 @@ async def admin_turns(request: web.Request) -> web.Response:
     except ValueError:
         limit = 50
     limit = max(1, min(limit, 200))
+    from turn_origins import normalize_origin
     raw = _load_recent_turns(limit=limit)
     rows = []
     for t in raw:
@@ -1417,6 +1418,7 @@ async def admin_turns(request: web.Request) -> web.Response:
             "turn_id": t.get("turn_id") or "",
             "ts_start_iso": datetime.fromtimestamp(ts0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts0 else "",
             "channel": t.get("channel") or "",
+            "origin": normalize_origin(t.get("origin")),
             "actor": t.get("actor") or "",
             "n_steps": len(steps),
             "final_kind": t.get("final_kind") or "",
@@ -2051,6 +2053,9 @@ async def admin_timers(request: web.Request) -> web.Response:
         return f"{base} · tra {int(d // 86400)}g"
 
     from scheduler_v2.builtin_callbacks import _BUILTIN_JOBS as _BJ
+    from runtime_settings import telos_nightly_enabled
+    from messages import get as _msg
+    laboratory_enabled = telos_nightly_enabled()
     # Classifica per appartenenza a _BUILTIN_JOBS (autoritativo): la colonna
     # `origin` nel DB puo' essere errata (es. multi_tool_maintenance, builtin,
     # marcato 'user' da una vecchia migrate).
@@ -2060,10 +2065,16 @@ async def admin_timers(request: web.Request) -> web.Response:
     _user_facing_builtin: set = set()
     _sys_names = {j.get("name") for j in _BJ} - _user_facing_builtin
     sys_rows, user_rows = [], []
+    n_on = 0
     for e in entries:
         en = bool(e.enabled)
+        setting_off = e.callback_key == "telos_introspect_nightly" and not laboratory_enabled
+        n_on += int(en and not setting_off)
         badge = ("<span style='color:#16a34a'>● attivo</span>" if en
                  else "<span style='color:#9ca3af'>○ disattivo</span>")
+        if setting_off:
+            badge = (f"<span style='color:#9ca3af'>{_html.escape(_msg('UI_TELOS_DISABLED'))}</span>"
+                     f"<br><small>{_html.escape(_msg('UI_TELOS_DISABLED_REASON'))}</small>")
         stt = e.last_status or "—"
         col = "#16a34a" if stt == "success" else ("#dc2626" if stt not in ("—", None) else "#9ca3af")
         toggle = "disable" if en else "enable"
@@ -2088,7 +2099,6 @@ async def admin_timers(request: web.Request) -> web.Response:
         f"<div style='background:#eef2ff;border:1px solid #c7d2fe;padding:8px 12px;"
         f"border-radius:6px;margin:10px 0'>{_html.escape(flash)}</div>"
     ) if flash else ""
-    n_on = sum(1 for e in entries if e.enabled)
     body = (
         "<!doctype html><html lang='it'><head><meta charset='utf-8'>"
         "<title>Timer di sistema · Metnos</title><style>"

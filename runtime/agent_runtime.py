@@ -3407,6 +3407,7 @@ class TurnLog:
     # browser senza perdere isolamento o cronologia.
     owner_user_id: str = ""
     channel: str = ""
+    origin: str = ""
     # Destinazione risolta del turno (ADR 0034, chat-driven placement): nome del
     # device su cui è stato instradato, o None = server. Campo STRUTTURATO per
     # l'UI (chip «destinazione») oltre al marcatore 📍 già nel final_message.
@@ -3454,6 +3455,11 @@ class TurnLog:
     # Counter di successo per verbo mutating (§2.6). Primo presente vince.
     # SoT in pipeline_effects.MUTATE_COUNT_KEYS (condiviso, 12/6/2026).
     from pipeline_effects import MUTATE_COUNT_KEYS as _MUTATE_SUCCESS_KEYS
+
+    def __post_init__(self):
+        from turn_origins import resolve_origin
+        self.origin = resolve_origin(channel=self.channel,
+            parent_turn_id=self.parent_turn_id, origin=self.origin)
 
     def _enforce_mutating_honesty(self):
         """§2.8 (mai negoziabile): un final che CLAIMA un esito mutating deve
@@ -5548,32 +5554,12 @@ def _bind_managed_dependency_resume(
 
 # --- L3 Engine v2 dispatcher (ADR 0164) ----------------------------------
 
-def _bounded_engine_llm_timeout(env_name: str, default: float) -> float:
-    try:
-        return max(5.0, min(300.0, float(os.environ.get(env_name, default))))
-    except (TypeError, ValueError):
-        return default
-
-
-# Planner calls used to inherit the provider's 600-second socket timeout.  A
-# suspended llama-server therefore consumed multiple full waits before the
-# user saw an unrelated planner error.  These are per-call bounds;
-# normal local inference is substantially faster.
-ENGINE_FAST_LLM_TIMEOUT_S = _bounded_engine_llm_timeout(
-    "METNOS_ENGINE_FAST_LLM_TIMEOUT_S", 30.0)
-ENGINE_WISE_LLM_TIMEOUT_S = _bounded_engine_llm_timeout(
-    "METNOS_ENGINE_WISE_LLM_TIMEOUT_S", 90.0)
-
-# A local slot already serving another Metnos request queues the call behind
-# it on the server: that wait is not the call's own work (live turn 4c1cf71d,
-# 3/11/2026: a 30 s planner call expired behind another turn's extraction).
-ENGINE_QUEUE_WAIT_S = 600.0
-
-
-def _engine_call_timeout(provider, own_s: float) -> tuple[float, bool]:
-    busy = getattr(provider, "own_slot_busy", None)
-    queued = callable(busy) and busy() is True
-    return (own_s + ENGINE_QUEUE_WAIT_S if queued else own_s), queued
+from llm_helpers import (
+    FAST_LLM_TIMEOUT_S as ENGINE_FAST_LLM_TIMEOUT_S,
+    WISE_LLM_TIMEOUT_S as ENGINE_WISE_LLM_TIMEOUT_S,
+    QUEUE_WAIT_S as ENGINE_QUEUE_WAIT_S,
+    call_timeout as _engine_call_timeout,
+)
 
 
 def _llm_dependency_failure_kind(exc: Exception) -> str | None:
@@ -6969,7 +6955,9 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
     # propagano la stessa autorità firmata; conservarne qui un solo snapshot
     # evita che prompt, fast-path e motore divergano durante l'esecuzione.
     _turn_lang = _detlex.current_lang()
+    from turn_origins import resolve_origin
     log = TurnLog(ts_start=time.time(), user_query=user_query,
+                   origin=resolve_origin(channel=channel or "", parent_turn_id=request_turn_id),
                    actor=actor or "host", channel=channel or "",
                    owner_user_id=owner_user_id or actor or "host",
                    conversation_id=conversation_id or "")

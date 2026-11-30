@@ -245,6 +245,7 @@ _ERROR_ACTION_KEYS = {
 # utile. La decisione resta strutturata e indipendente dal testo localizzato.
 _ERROR_CLASS_ACTION_KEYS = {
     "search_no_results": "MSG_LOOP_BREAK_HINT_URLS",
+    "local_model_unavailable": "MSG_CHAT_FB_RETRY_LATER",
 }
 
 
