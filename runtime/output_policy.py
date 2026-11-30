@@ -41,6 +41,18 @@ _MUTATE_VERBS = frozenset({"move", "delete", "send", "write", "create",
 _PACKAGE_VERBS = frozenset({"compress", "extract"})
 
 
+def append_result_status(text: str, results) -> str:
+    """Render the optional observed page-discard count, independently of tools."""
+    from messages import get as msg
+
+    notices = []
+    for result in results:
+        count = result.get("discarded_count") if isinstance(result, dict) else None
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+            notices.append(msg("MSG_WEB_PAGES_DISCARDED", count=count))
+    return "\n\n".join([*notices, text]) if notices else text
+
+
 def intent_class(intent_verb: str, query: str = "") -> str:
     """Classe di intent deterministica. COUNT/VISUALIZE marker > verbo."""
     q = query or ""
@@ -324,7 +336,7 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
                 tool=step.tool, args=args,
                 if_prev_entries_nonempty=step.if_prev_entries_nonempty)
             page_count = _msg("MSG_WEB_PAGES_READ", count=f"${{step{pos}.ok_count}}",
-                              limit=limit) + "\n\n"
+                              limit=limit, failed=f"${{step{pos}.fail_count}}") + "\n\n"
     final = framework.final_message or ""
     if page_count and not final.startswith(page_count):
         final = page_count + final

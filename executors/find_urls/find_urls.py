@@ -65,6 +65,7 @@ _RUNTIME = os.environ.get("METNOS_RUNTIME") or next(
 if _RUNTIME not in sys.path:
     sys.path.insert(0, _RUNTIME)
 from services_registry import endpoint as _service_endpoint  # noqa: E402
+import detection_lexicon as _dl  # noqa: E402
 
 
 USER_AGENT = "metnos-crawler/1.2 (+metnos@metnos.com)"
@@ -667,6 +668,14 @@ def _tokenize(s: str) -> list[str]:
     return re.findall(r"[^\W\d_]{2,}", (s or "").casefold())
 
 
+def _news_topic(query: str) -> list[str] | None:
+    if not (_dl.match("urls.news", query) and _dl.match("urls.recent", query)):
+        return None
+    noise = {word for concept in ("urls.news", "urls.recent", "prefilter.stopword")
+             for form in _dl.forms(concept) for word in _tokenize(form)}
+    return [word for word in _tokenize(query) if word not in noise]
+
+
 def _bm25_scores(query_terms: list[str], docs: list[str],
                  k1: float = 1.5, b: float = 0.75) -> list[float]:
     """Score a collection with one tokenization and one document-frequency pass."""
@@ -951,6 +960,7 @@ def _searxng_search_full(query: str, top_n: int = SEARXNG_TOP_N,
                           timeout_s: float = SEARXNG_TIMEOUT_S,
                           time_range: str | None = None,
                           metadata: dict | None = None,
+                          category: str = "general",
                           ) -> tuple[list[dict], str | None]:
     """Interroga SearXNG e ritorna ([{url, title, snippet}], error_class).
 
@@ -968,7 +978,7 @@ def _searxng_search_full(query: str, top_n: int = SEARXNG_TOP_N,
     # è un OUTCOME della rilevanza (rerank topico + relevance-gate), non un input
     # da indovinare. Override esplicito a 'all' = neutro multi-lingua.
     params = {"q": query, "format": "json", "language": "all",
-              "categories": "general"}
+              "categories": category}
     if time_range:
         params["time_range"] = time_range
     qs = urllib.parse.urlencode(params)
@@ -1210,6 +1220,7 @@ def _search_results(candidates: list[dict], urls: list[str], metadata: dict,
     visible = entries[:limit]
     out = {
         "ok": True, "ok_count": len(visible), "fail_count": 0,
+        "discarded_count": metadata.get("discarded_count", 0),
         "entries": visible, "discovery_strategy": "search",
         "discovered_documents": [
             {"url": e["url"], "ext": e["doc_ext"], "anchor_text": e["title"],
@@ -1246,6 +1257,7 @@ def _invoke_default(args: dict) -> dict:
     # malformata") su "cerca chi è X". Dominio aperto: accetta entrambi.
     search_query = args.get("search_query") or args.get("query")
     search_query = _inject_current_date(search_query)
+    news_topic = _news_topic(search_query) if isinstance(search_query, str) else None
     search_top_n = args.get("search_top_n")
     try:
         top_n = int(search_top_n) if search_top_n is not None else SEARXNG_TOP_N
@@ -1272,10 +1284,22 @@ def _invoke_default(args: dict) -> dict:
         )
         backend_meta: dict = {}
         search_started = time.monotonic()
+        backend_query = " ".join(news_topic) if news_topic else search_query.strip()
         candidates_full, err_class = _searxng_search_full(
-            search_query.strip(), top_n=wide_n, time_range=_sx_tr,
-            metadata=backend_meta,
+            backend_query, top_n=wide_n, time_range=_sx_tr,
+            metadata=backend_meta, category="news" if news_topic is not None else "general",
         )
+        discarded_count = 0
+        if news_topic is not None:
+            relevant = []
+            for candidate in candidates_full:
+                parsed = urllib.parse.urlsplit(candidate["url"])
+                words = set(_tokenize(candidate.get("title", "") + " " + urllib.parse.unquote(parsed.path)))
+                if parsed.path.strip("/") and words.intersection(news_topic):
+                    relevant.append(candidate)
+                else:
+                    discarded_count += 1
+            candidates_full = relevant
         search_ms = round((time.monotonic() - search_started) * 1000)
         urls_from_search: list[str] = [c["url"] for c in candidates_full]
         rerank_meta: dict = {"used": False, "reason": "disabled"}
@@ -1290,6 +1314,7 @@ def _invoke_default(args: dict) -> dict:
             urls_from_search = urls_from_search[:top_n]
         search_meta = {
             **backend_meta, "search_query": search_query.strip(),
+            "discarded_count": discarded_count,
             "search_results_used": len(urls_from_search),
             "search_top_n": top_n, "search_wide_n": wide_n,
             "rerank": rerank_meta, "caller_seeds_dropped": list(seed_urls),

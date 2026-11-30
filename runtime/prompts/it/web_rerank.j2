@@ -3,10 +3,10 @@ role: web_rerank
 tier: fast
 lang: it
 style: definitional
-version: 2
+version: 3
 owner: roberto
-updated: 2026-09-15
-sha_prev: fe14b5d3
+updated: 2026-11-30
+sha_prev: 2fc03036
 --- #}
 DEVI: ordinare la lista `candidates` per rilevanza alla `user_query`.
 NON DEVI: inventare URL non in lista, restituire prosa, restituire markdown.
@@ -27,7 +27,7 @@ Considera implicitamente:
 - Per query con jargon istituzionale (decreti, normative, direttive), boost domini ufficiali del paese (.gov, gov.<cc>, .edu, ente_ufficiale.<tld>).
 - Per query "documento/scarica/file", boost URL che terminano in .pdf / .xlsx / .csv / .doc.
 - Per query con anno o data esplicita, boost candidati che la nominano nel titolo/snippet.
-- Per query news, boost domini di stampa rispetto a wiki/forum.
+- Per query di notizie, serve un articolo dedicato all'argomento: le pagine iniziali dei giornali e le sezioni generiche non rispondono alla richiesta, anche se il dominio è autorevole.
 
 Numero massimo elementi in `top`: {{ top_k }}. Includi SOLO candidati con score >= {{ min_score }}. Se nessun candidato raggiunge {{ min_score }}, ritorna `{"top": []}`.
 

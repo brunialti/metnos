@@ -2322,7 +2322,8 @@ def _finalize_answer_text(framework, steps: list, query: str,
             query, steps, llm_fast, presentation=presentation)
         if synth:
             return synth
-    return rendered
+    from output_policy import append_result_status
+    return append_result_status(rendered, (step.result for step in steps if step.ok))
 
 
 def _last_self_presentation(steps: list, *,
@@ -3464,7 +3465,12 @@ class Executor:
                     log.warning("remediate_args_cb raised %r", ex)
 
             from list_outcomes import normalize as _normalize_list_outcome
-            r = _normalize_list_outcome(r)
+            _read_only_tail = _execution_effect == "read_only" and all(
+                tail.tool == "final_answer" or resolve_execution_effect(
+                    self._catalog_map.get(tail.tool), tail.args or {}) == "read_only"
+                for tail in framework.steps[i + 1:])
+            if not _read_only_tail:
+                r = _normalize_list_outcome(r)
             # Cattura scope-arg: ultimo valore usato → default per il giro dopo
             # (§7.9, no LLM). Vedi args_resolver.remember_scope_args.
             if isinstance(r, dict) and r.get("ok"):
@@ -3556,7 +3562,8 @@ class Executor:
                     log.warning("vaglio raised %r — fail-open", ex)
 
             # Stop on hard error (no recovery attempted)
-            if not sr.ok or (r.get("partial") is True and r.get("fail_count", 0) > 0):
+            if not sr.ok or (r.get("partial") is True and r.get("fail_count", 0) > 0
+                             and not _read_only_tail):
                 result.aborted_reason = f"step_{i+1}_error"
                 result.final_kind = "error"
                 if r.get("_list_partial_notice"):

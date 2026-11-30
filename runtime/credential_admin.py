@@ -26,38 +26,12 @@ def _kinds() -> dict:
         return {}
 
 
-def _stored_names(payload: dict) -> set[str]:
-    form = payload.get("form_data") if isinstance(payload.get("form_data"), dict) else {}
-    return {str(name) for name in (*payload, *form)}
-
-
 def _kind_of(binding: str, payload: dict, kinds: dict) -> str | None:
-    """Kind by the declared name prefix, else by the stored field names.
-
-    A record saved under a plain site name carries no prefix: the kind whose
-    required fields are all present and that explains most stored fields
-    wins, the more specific one (more required fields) on equal coverage; a
-    remaining tie stays unknown rather than guessed.
-    """
+    """Only a manifest's declared binding prefix establishes the kind."""
     try:
-        kind = credentials.kind_for_binding(binding, kinds)
+        return credentials.kind_for_binding(binding, kinds)
     except Exception:  # noqa: BLE001
-        kind = None
-    if kind or not payload:
-        return kind
-    stored = _stored_names(payload)
-    scored = []
-    for slug, spec in kinds.items():
-        fields = [f for f in spec.get("fields") or () if isinstance(f, dict)]
-        required = {str(f.get("name")) for f in fields if f.get("required")}
-        if not required or not required <= stored:
-            continue
-        coverage = len({str(f.get("name")) for f in fields} & stored)
-        scored.append(((coverage, len(required)), slug))
-    scored.sort(reverse=True)
-    if not scored or (len(scored) > 1 and scored[0][0] == scored[1][0]):
         return None
-    return scored[0][1]
 
 
 def _public_fields(payload: dict, spec: dict) -> list[dict]:

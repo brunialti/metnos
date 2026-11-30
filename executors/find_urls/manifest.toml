@@ -5,7 +5,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "find_urls"
-version     = "0.3.0"
+version     = "0.3.1"
 intelligence = "llm"
 # Interactive discovery remains below the automatic LRE threshold (600 s).
 # Deep/archive work is represented by explicit durable plans; classifying this
@@ -36,7 +36,7 @@ en = "SCOPO: find and discover URLs and documents on the web. PATTERN: find_urls
 
 [code]
 files  = ["find_urls.py"]
-digest = "sha256:b5996827564cf1b3aff92c227d9990864296eda70331ba2849593c8d2dbb45d3"
+digest = "sha256:0d806077cad9aee85319aa191b8e626fd7252291103c4ff4163e0412bd79aae0"
 
 [args]
 type     = "object"
@@ -196,7 +196,7 @@ it = "Backend di implementazione (default 'httpx' = urllib stdlib + SearXNG + Ho
 en = "Backend implementation (default 'httpx' = urllib stdlib + SearXNG + HostThrottle). 'playwright' = stub (not yet active). Future external plugins may add other clients."
 
 [output]
-schema_inline = "{ ok: bool, entries: array, discovered_documents?: integer, discovery_strategy?: string, metadata?: object, error?: string }"
+schema_inline = "{ ok: bool, entries: array, discarded_count?: integer, discovered_documents?: integer, discovery_strategy?: string, metadata?: object, error?: string }"
 
 [presentation]
 default_view = "list"

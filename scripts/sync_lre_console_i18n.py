@@ -20,8 +20,11 @@ TRANSLATIONS = {
         "Risultato non consegnato: nessuna conversazione o destinazione Telegram per il canale {channel}.",
         "Result not delivered: no conversation or Telegram destination for channel {channel}."),
     "MSG_WEB_PAGES_READ": (
-        "Pagine lette: {count} (limite {limit}).",
-        "Pages read: {count} (limit {limit})."),
+        "Pagine lette: {count} (limite {limit}). Pagine non lette: {failed}.",
+        "Pages read: {count} (limit {limit}). Pages not read: {failed}."),
+    "MSG_WEB_PAGES_DISCARDED": (
+        "Pagine scartate prima della lettura: {count}.",
+        "Pages discarded before reading: {count}."),
     "ERR_DURABLE_MODEL_RESOURCE_UNAVAILABLE": (
         "La risorsa del modello è momentaneamente non disponibile. Riprova a far ripartire il job appena sarà nuovamente disponibile.",
         "The model resource is temporarily unavailable. Try restarting the job when it becomes available again."),

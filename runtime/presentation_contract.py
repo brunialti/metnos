@@ -101,7 +101,7 @@ def normalize_presentation(manifest: dict | None = None) -> dict:
             or not 1 <= max_chars <= _MAX_CHARS
             or overflow not in _OVERFLOW):
         return {}
-    return {
+    result = {
         "default_view": default_view,
         "list": {
             "mode": mode,
@@ -111,3 +111,4 @@ def normalize_presentation(manifest: dict | None = None) -> dict:
             "overflow": overflow,
         }
     }
+    return result

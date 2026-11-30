@@ -7,6 +7,16 @@ import detection_lexicon as _dl
 def register_all() -> None:
     register = _dl.register
     register(
+        "urls.news", "phrases", match_mode="word",
+        it=["notizie", "notizia", "news", "articoli", "aggiornamenti"],
+        en=["news", "articles", "updates"],
+    )
+    register(
+        "urls.recent", "phrases", match_mode="word",
+        it=["ultime", "ultimi", "ultima", "ultimo", "recenti", "recente", "attuali", "oggi"],
+        en=["latest", "recent", "current", "breaking", "today"],
+    )
+    register(
         "args.date_offset", "mapping", match_mode="word",
         it={
             "0": ["oggi"], "-1": ["ieri"], "1": ["domani"],
