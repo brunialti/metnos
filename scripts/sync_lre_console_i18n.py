@@ -9,6 +9,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATIONS = {
+    "MSG_SCHEDULED_RESULT": ("Timer: {name}", "Timer: {name}"),
+    "ERR_SCHEDULED_DELIVERY_UNAVAILABLE": (
+        "Risultato non consegnato: nessuna conversazione o destinazione Telegram per il canale {channel}.",
+        "Result not delivered: no conversation or Telegram destination for channel {channel}."),
+    "MSG_WEB_PAGES_READ": (
+        "Pagine lette: {count} (limite {limit}).",
+        "Pages read: {count} (limit {limit})."),
     "ERR_DURABLE_MODEL_RESOURCE_UNAVAILABLE": (
         "La risorsa del modello è momentaneamente non disponibile. Riprova a far ripartire il job appena sarà nuovamente disponibile.",
         "The model resource is temporarily unavailable. Try restarting the job when it becomes available again."),

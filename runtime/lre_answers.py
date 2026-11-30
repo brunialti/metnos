@@ -13,8 +13,8 @@ conversation» and no conversation of his showed it).
 
 The durable store keeps no request text on purpose. What is remembered here
 lives beside the turn log, belongs to the same owner and has the same life.
-A job nobody asked for in a conversation (a scheduled one) has no entry here
-and therefore no answer to deliver: its outcome is told by the LRE notice.
+A scheduled job has no origin entry here. Page timers persist their answer
+through run_turn and reuse the push below, always including paired Telegram.
 
 A request may ask for more than its long step («find the duplicates and put
 them in a sheet»). The plan of the turn is then kept with the origin and,
@@ -622,6 +622,7 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
         value = agent_runtime.invoke_tool_by_name(
             tool, args, catalog=catalog, actor=context["actor"], channel=channel,
             owner_user_id=owner, target_device=entry["target_device"] or None,
+            conversation_id=entry["conversation_id"],
             turn_id=turn_id, source_request_id=context["source_request_id"],
             request_text=entry["query"])
         observed.append((tool, value))
@@ -991,7 +992,7 @@ def _question_for_telegram(entry: dict, turn, text: str):
     return text, buttons
 
 
-def _push(entry: dict, turn, *, title: str = "") -> str:
+def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) -> str:
     """Put what was written in front of the person, where they are now.
 
     A request made in the web chat is shown in the person's open pages. It
@@ -999,7 +1000,8 @@ def _push(entry: dict, turn, *, title: str = "") -> str:
     them to come back and look is what fails (the same reason a question
     that waits for the person is pushed). A request made on Telegram is
     answered there. ``title`` heads the Telegram text when the text does not
-    name the job by itself: it may arrive long after the request, or in a
+    name the job by itself. Page timers set ``also_telegram`` even when the
+    person is at the page. It may arrive long after the request, or in a
     chat where the request was never written.
     """
     from orchestration import _completion_from_turnlog
@@ -1013,7 +1015,7 @@ def _push(entry: dict, turn, *, title: str = "") -> str:
         except Exception:  # noqa: BLE001 - then it goes the other way
             log.exception("lre_answers: open pages of %s not reached",
                           entry["workload_id"][:16])
-    if in_page and _at_the_page(entry["owner_user_id"]):
+    if in_page and not also_telegram and _at_the_page(entry["owner_user_id"]):
         return "page"
     if not asked_on_the_web and entry["channel"] != "telegram":
         return "recorded"

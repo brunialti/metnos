@@ -238,6 +238,12 @@ messages, or ordinary records.</p>
  handle.</li>
 </ul>
 
+<p>A timer created from the page delivers its result to the conversation
+where it was created and also to Telegram, when paired, even while the page
+is open. Older timers without a conversation reuse the latest page conversation
+at their next run. A briefing reads the web search results, up to five pages by default,
+and states how many it read.</p>
+
 <p>A very long answer is not written whole in the conversation, whatever the
  request and the channel. It arrives as a file to download: a spreadsheet when
  it is a table, a text file otherwise. The spreadsheet holds every result

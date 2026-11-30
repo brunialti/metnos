@@ -192,6 +192,7 @@ _ENTRIES_HELPERS = frozenset({
 # Step che SCARICANO contenuto web (body_text): se già presenti a valle del
 # producer, l'inserzione read_urls_html (matrice §5.4) è ridondante.
 _WEB_CONTENT_READERS = frozenset({"read_urls_html", "read_urls_pdf", "get_urls"})
+_DEFAULT_WEB_PAGE_LIMIT = 5
 
 # Riferimenti fra step: ${stepN.x} e ${steps.N.x} (entrambe le forme
 # supportate da engine/executor._STEPREF_RE) + from_step:int (gestito a parte).
@@ -291,6 +292,47 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
     steps = list(getattr(framework, "steps", None) or [])
     if not steps:
         return framework, info
+    from engine.types import StepSpec, Framework
+    from messages import get as _msg
+
+    # Discovery followed by content reading is one data pipeline. A literal
+    # URL (or just entries.0.url) would silently discard the other results.
+    # Bound the discovery output, not the text of its eventual summary.
+    page_count = ""
+    search_pos = 0
+    rebound = list(steps)
+    for pos, step in enumerate(steps, start=1):
+        if step.tool == "find_urls":
+            search_pos = pos
+        elif step.tool in _WEB_CONTENT_READERS and search_pos:
+            args = dict(step.args or {})
+            source = args.get("from_step", search_pos)
+            if source != search_pos or args.get("method") == "HEAD":
+                continue
+            search = rebound[search_pos - 1]
+            search_args = dict(search.args or {})
+            limit = search_args.get("max_pages")
+            if not isinstance(limit, int) or limit <= 0:
+                limit = _DEFAULT_WEB_PAGE_LIMIT
+            search_args["max_pages"] = limit
+            rebound[search_pos - 1] = StepSpec(
+                tool=search.tool, args=search_args,
+                if_prev_entries_nonempty=search.if_prev_entries_nonempty)
+            args.pop("urls", None)
+            args["from_step"] = search_pos
+            rebound[pos - 1] = StepSpec(
+                tool=step.tool, args=args,
+                if_prev_entries_nonempty=step.if_prev_entries_nonempty)
+            page_count = _msg("MSG_WEB_PAGES_READ", count=f"${{step{pos}.ok_count}}",
+                              limit=limit) + "\n\n"
+    final = framework.final_message or ""
+    if page_count and not final.startswith(page_count):
+        final = page_count + final
+    if rebound != steps or final != framework.final_message:
+        framework = Framework(
+            steps=rebound, fillers=framework.fillers, final_message=final,
+            runtime_step_cap=int(getattr(framework, "runtime_step_cap", 0) or 0))
+        steps = rebound
     ppos = _producer_pos(steps)
     if not ppos:
         return framework, info
@@ -538,7 +580,7 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
                 describe_args["style"] = "by_relevance"
                 describe_args["context"] = query or describe_args.get("context", "")
                 describe_args["data_kind"] = r["data_kind"]
-            final = f"${{step{describe_pos}.summary}}"
+            final = page_count + f"${{step{describe_pos}.summary}}"
             if (framework.final_message == final
                     and describe_args == steps[describe_pos - 1].args):
                 return framework, info
@@ -571,7 +613,7 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
         return (Framework(
             steps=new_steps,
             fillers=framework.fillers,
-            final_message=f"${{step{describe_pos}.summary}}",
+            final_message=page_count + f"${{step{describe_pos}.summary}}",
             runtime_step_cap=int(
                 getattr(framework, "runtime_step_cap", 0) or 0),
         ), info)
@@ -598,13 +640,14 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
         new_steps.insert(ppos, StepSpec(tool="read_urls_html",
                                         args={"from_step": ppos}))
         info["action"] = "insert_read_urls_html"
-        return (Framework(
+        normalized, _ = normalize_terminal(Framework(
             steps=new_steps,
             fillers=framework.fillers,
             final_message=_remap_value(
                 framework.final_message or "", mapping),
             runtime_step_cap=int(
                 getattr(framework, "runtime_step_cap", 0) or 0),
-        ), info)
+        ), intent, query, catalog)
+        return normalized, info
 
     return framework, info

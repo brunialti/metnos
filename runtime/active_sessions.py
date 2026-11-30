@@ -207,6 +207,24 @@ def _ensure_conversation(conn: sqlite3.Connection, *, user_id: str,
     return conv_id
 
 
+def ensure_conversation(*, user_id: str, channel: str,
+                        conversation_id: str) -> str:
+    """Validate/create a delivery destination without opening a device session."""
+    conn = _open_db()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        result = _ensure_conversation(
+            conn, user_id=user_id, channel=channel,
+            conversation_id=conversation_id)
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def get_conversation(conversation_id: str) -> dict | None:
     """Ritorna il record della conversazione, oppure None."""
     try:

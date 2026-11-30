@@ -15,7 +15,7 @@ en = "SCOPO: Deletes scheduled tasks identified by id or name. PATTERN: natural 
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:a79b30ee3bee439ae64a9b8a84be4dc4bcfd190463a8f12259c495fb10125226"
+digest = "sha256:ed90d035f764851e77f859f16c92e672379707d64f2e7e6d6652fbbec7cee0c3"
 
 [args]
 type = "object"

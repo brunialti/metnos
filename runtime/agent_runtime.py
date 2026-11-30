@@ -5214,6 +5214,7 @@ def _invoke_builtin_handler(tool_name: str, args: dict, *,
                               channel: str | None = None,
                               turn_id: str | None = None,
                               owner_user_id: str | None = None,
+                              conversation_id: str | None = None,
                               source_request_id: str | None = None) -> dict:
     """Universal §7.9 wrapper: invoca handler builtin passando solo i kwargs
     che la signature accetta (introspection). Risolve crash su
@@ -5246,6 +5247,8 @@ def _invoke_builtin_handler(tool_name: str, args: dict, *,
         kwargs["turn_id"] = turn_id or ""
     if "owner_user_id" in accepts:
         kwargs["owner_user_id"] = owner_user_id or ""
+    if "conversation_id" in accepts:
+        kwargs["conversation_id"] = conversation_id or ""
     if "source_request_id" in accepts:
         kwargs["source_request_id"] = source_request_id or ""
     # Se signature ha **_ catch-all, possiamo passare safe.
@@ -5287,6 +5290,7 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
                         actor: str | None = None,
                         channel: str | None = None,
                         owner_user_id: str | None = None,
+                        conversation_id: str | None = None,
                         target_device: str | None = None,
                         turn_id: str | None = None,
                         source_request_id: str | None = None,
@@ -5349,6 +5353,7 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
         return _invoke_builtin_handler(
             tool_name, args, actor=actor, channel=channel,
             owner_user_id=owner_user_id, turn_id=turn_id,
+            conversation_id=conversation_id,
             source_request_id=source_request_id)
     if exec_obj is None:
         return {"ok": False, "error": f"tool '{tool_name}' non in catalog",
@@ -6081,6 +6086,7 @@ def _run_engine(
             return _invoke_builtin_handler(
                 tool_name, args, actor=actor or "host", channel=channel or "",
                 owner_user_id=owner_user_id, turn_id=turn_id,
+                conversation_id=conversation_id,
                 source_request_id=source_request_id)
         # Il percorso principale non deve scavalcare il dispatcher condiviso
         # dei builtin a verbo unico. Senza questo ramo il catalogo riconosceva
@@ -6097,6 +6103,7 @@ def _run_engine(
                     catalog=list(_catalog_by_name.values()),
                     actor=actor, channel=channel,
                     owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
                     target_device=_target_name,
                     turn_id=turn_id,
                     source_request_id=source_request_id,
@@ -6321,6 +6328,7 @@ def _run_engine(
             return invoke_tool_by_name(
                 tool, arguments, catalog=catalog_v2, actor=actor,
                 channel=channel, owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
                 target_device=_target_name, turn_id=turn_id,
                 source_request_id=source_request_id,
                 request_text=user_query_raw or query)
@@ -7342,7 +7350,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
             _rt_obs = _invoke_builtin_handler(
                 "create_tasks", dict(_rec_parsed),
                 actor=actor, channel=channel, turn_id=turn_id,
-                owner_user_id=owner_user_id or actor or "host")
+                owner_user_id=owner_user_id or actor or "host",
+                conversation_id=conversation_id)
             if verbose:
                 print(f"[scheduling] recurrence parse when={_rec_parsed['when']!r} "
                       f"query={_rec_parsed['query']!r} → create_tasks "

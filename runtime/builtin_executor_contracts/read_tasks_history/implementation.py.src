@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS recurring_tasks (
     actor         TEXT NOT NULL,
     channel       TEXT NOT NULL,
     chat_id       TEXT,
+    conversation_id TEXT NOT NULL DEFAULT '',
     label         TEXT,
     callback_key  TEXT NOT NULL DEFAULT 'run_user_query',
     times                INTEGER,            -- NULL/0 = forever; N = max fire
@@ -82,6 +83,12 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     """Create schema without ``executescript``'s implicit transaction commit."""
 
     connection.execute(_TASK_TABLE_SQL)
+    columns = {row[1] for row in connection.execute(
+        "PRAGMA table_info(recurring_tasks)")}
+    if "conversation_id" not in columns:
+        connection.execute(
+            "ALTER TABLE recurring_tasks ADD COLUMN "
+            "conversation_id TEXT NOT NULL DEFAULT ''")
     for statement in _INDEX_STATEMENTS:
         connection.execute(statement)
 
@@ -209,14 +216,15 @@ def _open_and_migrate() -> sqlite3.Connection:
                 c.execute(
                     "INSERT INTO recurring_tasks "
                     "(id,name,owner_user_id,scheduler_name,schedule,query,"
-                    "actor,channel,chat_id,label,callback_key,times,"
+                    "actor,channel,chat_id,conversation_id,label,callback_key,times,"
                     "fired_count,grace_window_minutes,mandates,created_at,"
-                    "enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "enabled) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         row.get("id"), logical_name, owner, scheduler_name,
                         row.get("schedule") or "", row.get("query") or "",
                         row.get("actor") or "", row.get("channel") or "",
-                        row.get("chat_id"), row.get("label"),
+                        row.get("chat_id"), row.get("conversation_id") or "",
+                        row.get("label"),
                         row.get("callback_key") or "run_user_query",
                         row.get("times"), int(row.get("fired_count") or 0),
                         row.get("grace_window_minutes"),
@@ -281,6 +289,7 @@ def _open_and_migrate() -> sqlite3.Connection:
             "actor": row.get("actor") or "",
             "channel": row.get("channel") or "",
             "chat_id": row.get("chat_id"),
+            "conversation_id": row.get("conversation_id") or "",
             "label": row.get("label"),
             "times": row.get("times"),
             }
@@ -562,6 +571,7 @@ def register_user_task(
     owner_user_id: str,
     channel: str,
     chat_id: str | None = None,
+    conversation_id: str = "",
     times: int | None = None,
     grace_window_minutes: int | None = None,
     mandates: dict | None = None,
@@ -607,19 +617,20 @@ def register_user_task(
         conn.execute(
             "INSERT INTO recurring_tasks "
             "(name, owner_user_id, scheduler_name, schedule, query, actor, "
-            " channel, chat_id, label, "
+            " channel, chat_id, conversation_id, label, "
             " times, fired_count, grace_window_minutes, mandates, enabled) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 1) "
             "ON CONFLICT(owner_user_id,name) DO UPDATE SET "
             "scheduler_name=excluded.scheduler_name, "
             "schedule=excluded.schedule, query=excluded.query, "
             "actor=excluded.actor, channel=excluded.channel, "
-            "chat_id=excluded.chat_id, label=excluded.label, "
+            "chat_id=excluded.chat_id, conversation_id=excluded.conversation_id, "
+            "label=excluded.label, "
             "times=excluded.times, fired_count=0, "
             "grace_window_minutes=excluded.grace_window_minutes, "
             "mandates=excluded.mandates, enabled=1",
             (name, owner_user_id, scheduler_name, schedule, query, actor,
-             channel, chat_id, label, times_val, gw, mandates_json),
+             channel, chat_id, conversation_id, label, times_val, gw, mandates_json),
         )
         conn.commit()
         return dict(conn.execute(
@@ -1076,6 +1087,25 @@ def _run_user_query_callback_scoped(record: dict):
     log_msg = []
     try:
         from agent_runtime import run_turn
+        conversation = {}
+        if record["channel"] == "http":
+            from active_sessions import ensure_conversation, list_sessions_for_user
+            # Old page timers have no origin. Reuse the person's latest
+            # page conversation so reopening that page finds the result.
+            # A closed or revoked device still identifies its conversation;
+            # this does not reactivate the device or grant it write access.
+            destination = record.get("conversation_id") or next((
+                session["conversation_id"]
+                for session in list_sessions_for_user(record["owner_user_id"])
+                if session["channel"] == record["channel"]
+                and session.get("conversation_id")
+            ), "")
+            conversation["conversation_id"] = ensure_conversation(
+                user_id=record["owner_user_id"], channel="http",
+                conversation_id=destination or (
+                    "c_timer_" + hashlib.sha256(
+                        record["scheduler_name"].encode()).hexdigest()),
+            )
         # Scope turno SCHEDULATO (12/6/2026): attiva il guard deterministico
         # `treated_issues_guard` — i work-item già trattati (issue in
         # `issue_qa`) non ri-entrano negli step LLM-costosi (classify/
@@ -1089,6 +1119,7 @@ def _run_user_query_callback_scoped(record: dict):
                 actor=record["actor"],
                 channel=record["channel"],
                 owner_user_id=record["owner_user_id"],
+                **conversation,
             )
         msg = (log.final_message or "").strip()
         if not msg:
@@ -1209,8 +1240,24 @@ def _run_user_query_callback_scoped(record: dict):
                     return _finish(" | ".join(log_msg),
                                    delivery_error=detail)
                 time.sleep(2)
-    out = " | ".join(log_msg) + f" | no push channel: msg[:80]={msg[:80]}"
-    return _finish(out)
+    if record["channel"] == "http":
+        from lre_answers import _push
+        from messages import get as message
+        entry = {**record, **conversation,
+                 "workload_id": record["scheduler_name"], "tool": ""}
+        try:
+            delivered = _push(entry, log, also_telegram=True, title=message(
+                "MSG_SCHEDULED_RESULT", name=record.get("label") or record["name"]))
+            log_msg.append(f"conversation={conversation['conversation_id']} push={delivered}")
+        except Exception:
+            # run_turn already persisted the answer. A notification failure
+            # must not hide that durable delivery or repeat the task.
+            get_logger(__name__).exception("scheduled result notification failed")
+            log_msg.append(f"conversation={conversation['conversation_id']} push failed")
+        return _finish(" | ".join(log_msg))
+    from messages import get as message
+    return _finish(" | ".join(log_msg), delivery_error=message(
+        "ERR_SCHEDULED_DELIVERY_UNAVAILABLE", channel=record["channel"]))
 
 
 def _notify_circuit_break(entry, error) -> None:
@@ -1568,6 +1615,7 @@ BUILTIN_INPROC_SPECS = [
 
 def handle_create_tasks(args: dict, *, actor: str, channel: str,
                         owner_user_id: str = "",
+                        conversation_id: str = "",
                         chat_id: str | None = None) -> dict:
     label = args.get("label")
     when = args.get("when")
@@ -1581,6 +1629,7 @@ def handle_create_tasks(args: dict, *, actor: str, channel: str,
             label=label, when=when, query=query,
             actor=actor, owner_user_id=owner_user_id,
             channel=channel, chat_id=chat_id,
+            conversation_id=conversation_id,
             times=times, grace_window_minutes=grace,
         )
     except ValueError as e:
@@ -1604,6 +1653,7 @@ def handle_create_tasks(args: dict, *, actor: str, channel: str,
                 "actor": rec["actor"],
                 "channel": rec["channel"],
                 "chat_id": rec.get("chat_id"),
+                "conversation_id": rec.get("conversation_id") or "",
                 "label": rec.get("label"),
                 "times": rec.get("times"),
             },

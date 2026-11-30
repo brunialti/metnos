@@ -1195,6 +1195,7 @@ def _process_frozen_plan_resume(on_complete: dict, values: dict, *,
         result = _esegui_ramo(
             executor, dict(args), actor=state_actor,
             channel=state_channel, owner_user_id=owner_user_id,
+            conversation_id=str(state.get("conversation_id") or ""),
             turn_id=turn_id, contesto="frozen_plan",
             expected_executor_binding=binding, frozen_record=record)
     except Exception as exc:  # the durable executor journal owns recovery
@@ -1374,6 +1375,7 @@ def _process_expand_cap_and_resume(on_complete: dict, values: dict,
     res = _esegui_ramo(
         executor, args, actor=actor, channel=channel,
         owner_user_id=str(on_complete.get("owner_user_id") or ""),
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
         contesto="expand_cap")
@@ -1570,6 +1572,7 @@ def _entro_il_tetto(lavoro, *, executor: str, channel: str | None,
 
 def _esegui_ramo(executor: str, args: dict, *, actor: str,
                  channel: str | None, owner_user_id: str = "",
+                 conversation_id: str = "",
                  target_device: str | None = None,
                  turn_id: str = "", source_request_id: str = "",
                  contesto: str = "gate",
@@ -1628,6 +1631,7 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                 actor=actor, channel=channel,
                 target_device=target_device,
                 owner_user_id=owner_user_id,
+                conversation_id=conversation_id,
                 turn_id=turn_id,
                 source_request_id=source_request_id)
 
@@ -1735,6 +1739,7 @@ def _process_gate_dispatch(on_complete: dict, values: dict,
         actor=actor, channel=channel,
         target_device=str(on_complete.get("target_device") or "") or None,
         owner_user_id=str(on_complete.get("owner_user_id") or ""),
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
         contesto="gate_dispatch")
@@ -1765,6 +1770,7 @@ def _process_managed_dependency_resume(
         channel=channel,
         owner_user_id=owner,
         target_device=target,
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
         contesto="managed dependency start",
@@ -1783,6 +1789,7 @@ def _process_managed_dependency_resume(
         channel=channel,
         owner_user_id=owner,
         target_device=target,
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
         contesto="managed dependency retry",
@@ -1796,6 +1803,7 @@ def _process_managed_dependency_resume(
 def _invoke_gate_branch_result(branch: dict | None, *, actor: str,
                                channel: str | None,
                                owner_user_id: str,
+                               conversation_id: str = "",
                                turn_id: str = "",
                                source_request_id: str = "",
                                target_device: str | None = None,
@@ -1808,6 +1816,7 @@ def _invoke_gate_branch_result(branch: dict | None, *, actor: str,
         branch.get("tool") or branch.get("executor") or "",
         dict(branch.get("args") or {}),
         actor=actor, channel=channel, owner_user_id=owner_user_id,
+        conversation_id=conversation_id,
         turn_id=turn_id, source_request_id=source_request_id,
         target_device=target_device, contesto="executor gate branch", wait=wait)
 
@@ -1917,6 +1926,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
         rejected = _invoke_gate_branch_result(
             on_complete.get("gate_on_reject"), actor=actor, channel=channel,
             owner_user_id=str(on_complete.get("owner_user_id") or ""),
+            conversation_id=str(on_complete.get("conversation_id") or ""),
             turn_id=str(on_complete.get("turn_id") or ""),
             source_request_id=str(on_complete.get("source_request_id") or ""),
             target_device=device)
@@ -1934,6 +1944,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
     branch_result = _invoke_gate_branch_result(
         on_complete.get("gate_on_approve"), actor=actor, channel=channel,
         owner_user_id=str(on_complete.get("owner_user_id") or ""),
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=continuation_id,
         source_request_id=str(on_complete.get("source_request_id") or ""),
         target_device=device, wait=wait)
@@ -2086,6 +2097,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
             return agent_runtime.invoke_tool_by_name(
                 tool_name, args, catalog=catalog, actor=actor, channel=channel,
                 owner_user_id=str(on_complete.get("owner_user_id") or ""),
+                conversation_id=str(on_complete.get("conversation_id") or ""),
                 turn_id=continuation_id,
                 source_request_id=str(
                     on_complete.get("source_request_id") or ""),
@@ -2264,6 +2276,7 @@ def _process_resume_executor_with_values(on_complete: dict, values: dict,
         executor, args_base, actor=actor, channel=channel,
         target_device=str(on_complete.get("target_device") or "") or None,
         owner_user_id=str(on_complete.get("owner_user_id") or ""),
+        conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
         contesto="resume_executor_with_values")
