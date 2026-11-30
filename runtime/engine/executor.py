@@ -2364,10 +2364,13 @@ def _deterministic_scalar_result(steps) -> str:
         if tool == "final_answer":
             continue
         res = getattr(s, "result", None)
-        if tool != "compute_entries" or not isinstance(res, dict):
+        if not isinstance(res, dict):
             return ""
-        op = str(res.get("op") or "").lower()
-        val = res.get("total")
+        partition = bool(res.get(GROUP_KEY) and isinstance(res.get("total_input"), int))
+        if not partition and tool != "compute_entries":
+            return ""
+        op = "count" if partition else str(res.get("op") or "").lower()
+        val = res.get("total_input") if partition else res.get("total")
         if op not in ("sum", "avg", "min", "max", "count", "count_distinct") or val is None:
             return ""
         key = str(res.get("key") or "")
@@ -2392,9 +2395,11 @@ def _deterministic_scalar_result(steps) -> str:
 
             summary = format_table(
                 [cell(res[GROUP_KEY]), op],
-                [[cell(row.get(GROUP_VALUE)), row.get("value")] for row in res.get("entries", [])],
+                [[cell(row.get(GROUP_VALUE)), row.get("count" if partition else "value")]
+                 for row in res.get("entries", [])],
                 title=summary)
-        if res.get("truncated_upstream") and (res.get(GROUP_KEY) or op != "count" or key):
+        if (res.get("truncated_upstream") or (partition and res.get("truncated"))) \
+                and (res.get(GROUP_KEY) or op != "count" or key):
             summary += "\n\n" + _msg("MSG_TRUNCATED_UNKNOWN")
         return summary
     return ""

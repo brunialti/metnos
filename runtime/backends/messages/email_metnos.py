@@ -610,6 +610,7 @@ def read(args: dict) -> dict:
     available_total = 0
     deadline_hit = False
     accounts_read = 0
+    read_accounts = []
 
     def _read_isolated(account):
         # Ogni worker possiede connessione e accumulatori propri: nessuna lista
@@ -648,6 +649,8 @@ def read(args: dict) -> dict:
         failed.extend(account_failed)
         available_total += available
         accounts_read += 1
+        if not account_failed:
+            read_accounts.append(accounts[_index])
     deadline_hit = bool(skipped_indexes)
 
     # This also covers relative since/before, not just time_window. Unknown
@@ -688,6 +691,7 @@ def read(args: dict) -> dict:
         "entries": entries,
         "failed": failed,
         "accounts": accounts,
+        "group_values": {"account": read_accounts},
     }
     if deadline_hit:
         # §2.7 truncation visibility: parziale onesto, non silenzioso.

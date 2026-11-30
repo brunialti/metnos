@@ -26,7 +26,8 @@ dominio: la chiave è un parametro, vale per mail/file/eventi/contatti/...):
 Confine verbi §2.2: la clausola di presentazione è SEMPRE `sort` (riordino
 in memoria del risultato) — MAI `order` (riordino PERSISTENTE del corpus).
 Il raggruppamento per un calcolo passa da group_entries(key) a
-compute_entries(op); quello di sola presentazione resta sort + sezioni.
+compute_entries(op); il conteggio richiesto viene inserito anche se manca
+nel piano. Una partizione già presente non richiede un ordinamento aggiunto.
 
 Lo step iniettato porta il marker arg `_ordering_clause: true`: i piani
 così normalizzati sono query-specific (executor.is_query_specific) →
@@ -81,7 +82,8 @@ def _clean_key(raw: str, lexicon: dict[str, object]) -> str:
 def detect(query: str) -> Optional[dict]:
     """Clausola di ordinamento/raggruppamento nella query, o None.
 
-    Ritorna {"mode": "sort"|"group", "key_text": str, "desc": bool}.
+    Ritorna {"mode": "sort"|"group", "key_text": str, "desc": bool},
+    con count=True quando la query chiede un conteggio.
     Deterministico §7.9: regex chiuse, nessun LLM. Se più clausole, vince
     la prima per posizione nella query.
     """
@@ -138,7 +140,8 @@ def detect(query: str) -> Optional[dict]:
         rf"(?<!\w)(?:{desc_alt})(?!\w)", query,
         re.IGNORECASE | re.UNICODE,
     ))
-    return {"mode": best[1], "key_text": best[2], "desc": descending}
+    return {"mode": best[1], "key_text": best[2], "desc": descending,
+            **({"count": True} if has_count else {})}
 
 
 # ── 2. Risoluzione chiave-utente → campo reale delle entries ─────────────
@@ -418,6 +421,37 @@ def apply_to_framework(framework, query: str, catalog_names=None):
     ]
     final_message = getattr(framework, "final_message", "") or ""
     changed = False
+
+    if clause["mode"] == "group" and "compute_entries" not in tools:
+        if clause.get("count"):
+            if catalog_names is not None and not {
+                    "group_entries", "compute_entries"} <= set(catalog_names):
+                return framework
+            p = (tools.index("group_entries") + 1 if "group_entries" in tools else
+                 next((i for i, tool in enumerate(tools)
+                       if tool in _PRESENTER_TOOLS | _OUTPUT_BOUNDARY_TOOLS
+                       or tool == "final_answer"), len(tools)))
+            source = (p if "group_entries" in tools or p == len(new_steps) else
+                      new_steps[p].args.get("from_step", p))
+            if not isinstance(source, int) or not 1 <= source <= p:
+                return framework
+            q = p + 1
+            for step in new_steps[p:]:
+                step.args = _shift_step_refs(step.args, q)
+                if (step.tool in _ENTRIES_CONSUMER_TOOLS
+                        and step.args.get("from_step") == source):
+                    step.args["from_step"] = q
+            new_steps.insert(p, _SS(tool="compute_entries", args={
+                "from_step": source, "op": "count", ORDERING_MARKER: True},
+                if_prev_entries_nonempty=False))
+            counted = _FW(steps=new_steps, fillers=framework.fillers,
+                          final_message=_shift_text_refs(final_message, q),
+                          runtime_step_cap=int(getattr(framework, "runtime_step_cap", 0) or 0))
+            return apply_to_framework(counted, query, catalog_names)
+        if "group_entries" in tools:
+            # A partition already supplies its rows in group order. Sorting
+            # those rows by a field of the original records loses that field.
+            return framework
 
     if clause["mode"] == "group" and "compute_entries" in tools:
         p = tools.index("compute_entries")

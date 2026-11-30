@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Metnos — Telos: radars and proposals</title>
+ <meta name="description" content="What Telos is, which need it answers and how: the radars the person asks for and the proposals from Metnos; what is seen in the interface and in the channels; an animated example.">
+ <meta name="keywords" content="Metnos, telos, TELOS.md, radar, proposal, approval, approval mode, waiver">
+ <meta name="author" content="the owner">
+ <meta name="robots" content="noindex, follow">
+ <link rel="canonical" href="https://metnos.com/en/architecture/telos_flow">
+ <link rel="alternate" hreflang="it" href="https://metnos.com/it/architecture/telos_flow">
+ <link rel="alternate" hreflang="en" href="https://metnos.com/en/architecture/telos_flow">
+ <link rel="alternate" hreflang="x-default" href="https://metnos.com/en/architecture/telos_flow">
+ <link rel="stylesheet" href="/assets/metnos.css?v=20260822-2">
+ <link rel="stylesheet" href="/assets/telos-flow.css?v=20261129-1">
+<script defer src="/assets/wiki-shell.js?v=20260822-2"></script>
+<script defer src="/assets/telos-flow.js?v=20261129-1"></script>
+</head>
+<body>
+
+<nav class="lang-switch" aria-label="Language">
+<a href="/it/architecture/telos_flow.html" hreflang="it" lang="it">IT</a>
+<span class="sep">&middot;</span>
+<a href="/en/architecture/telos_flow.html" class="active" hreflang="en" lang="en">EN</a>
+</nav>
+
+<div style="background:#fff;border-bottom:1px solid #d0d7de;padding:10px 0;font-size:14px;position:sticky;top:0;z-index:10;margin-bottom:20px;">
+ <div style="max-width:960px;margin:0 auto;padding:0 20px;display:flex;justify-content:space-between;">
+ <a href="../index.html" style="color:#1a477a;text-decoration:none;font-weight:500;">&larr; Documentation index</a>
+ <span style="color:#8e8e93;">Architecture guide &rsaquo; <strong style="color:#1a1a1a;">telos: radars and proposals</strong></span>
+ </div>
+</div>
+
+<div class="title-page">
+ <h1>Metnos</h1>
+ <div class="subtitle">Telos: radars and proposals</div>
+ <div class="meta">The initiative of Metnos for the person's ends: what it is, what it is for, how it works, what is seen.</div>
+</div>
+
+<div class="status-banner"><span class="status-chip">PLANNED</span> This page describes a <strong>planned</strong> behaviour: it is not in service yet and details may change. What Telos does today is described in <a href="telos.html">Telos and improvement proposals</a>. Examples and screens use invented data.</div>
+
+<p class="lead">This page explains Telos in order: what it is, which need it answers, how it answers (with radars and with proposals), what is seen in the interface and in the channels, and finally an animated example.</p>
+
+<div class="toc">
+<h2>Contents</h2>
+<ol>
+ <li><a href="#cap1">What it is</a></li>
+ <li><a href="#cap2">Which need it answers</a></li>
+ <li><a href="#cap3">How it answers: radars and proposals</a></li>
+ <li><a href="#cap4">The two approaches</a></li>
+ <li><a href="#cap5">How it is used: what is seen</a></li>
+ <li><a href="#cap6">An animated example</a></li>
+ <li><a href="#cap7">The words</a></li>
+ <li><a href="#cap8">Related pages</a></li>
+</ol>
+</div>
+
+<h1 id="cap1">1. What it is</h1>
+
+<p>Telos is the initiative of Metnos for the person's ends. Usually Metnos answers: it waits for a request and carries it out. With Telos it also moves when nobody has asked for anything at that moment, but only in the direction of the ends written in <code>TELOS.md</code>, and without doing anything the person has not approved.</p>
+
+<p>The ends are a few broad directions, written by the person in their own words: save time, never miss a deadline, keep things in order, not be disturbed. Telos uses them to decide what is worth bringing to the person's attention, and in which order.</p>
+
+<h1 id="cap2">2. Which need it answers</h1>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Need</th><th>How Telos answers</th><th>Example end</th></tr></thead>
+<tbody>
+<tr><td><strong>Not missing what matters, even when not thinking about it</strong></td><td>It looks, on a schedule, at what the person pointed out, and brings only what is new.</td><td>Punctuality</td></tr>
+<tr><td><strong>Not rewriting the same requests again and again</strong></td><td>It notices repeated requests and proposes to run them itself, on a schedule.</td><td>Time</td></tr>
+<tr><td><strong>Keeping things in order without having to think about it</strong></td><td>It reports what piles up and proposes to tidy it.</td><td>Order</td></tr>
+<tr><td><strong>Not being interrupted</strong></td><td>Few cards, gathered in a summary and ordered by the ends; what has already been seen does not come back.</td><td>Discretion</td></tr>
+<tr><td><strong>Staying in command</strong></td><td>Nothing starts without a yes; every action can be undone; everything is written down.</td><td>Protection</td></tr>
+<tr><td><strong>Not spending and not letting data out</strong></td><td>The local model only; no external model while it looks.</td><td>Thrift</td></tr>
+</tbody>
+</table>
+</div>
+
+<h1 id="cap3">3. How it answers: radars and proposals</h1>
+
+<p>Telos answers in two ways. The difference is who starts.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th></th><th>Radars</th><th>Proposals</th></tr></thead>
+<tbody>
+<tr><td><strong>Who starts</strong></td><td>The person</td><td>Metnos</td></tr>
+<tr><td><strong>What it is</strong></td><td>Something the person asks Metnos to keep an eye on, on a schedule.</td><td>Something Metnos notices on its own, looking at how it is used and at the ends.</td></tr>
+<tr><td><strong>Example</strong></td><td>“read today's mail and extract the deadlines”, every day at 18:30</td><td>“you often ask how much mail you received: shall I send it every morning?”</td></tr>
+<tr><td><strong>What arrives</strong></td><td>A card with what is new and, if the radar includes one, a ready action</td><td>A card with what Metnos noticed and what it would do</td></tr>
+<tr><td><strong>The yes</strong></td><td>Two: “Switch on”, once, after the trial; then, for the action, according to the approval mode chosen for that radar.</td><td>One, always asked: accepting the proposal activates it. Until then what Metnos has prepared stays off. No waiver.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>The two ways meet: <strong>among the proposals from Metnos there is also that of a new radar</strong> (“shall I keep an eye on this too?”). Metnos prepares it and tries it, but creates it switched off: if the person accepts it is activated, and from then on it is theirs.</p>
+
+<p>In both cases the person receives the same thing, a <strong>card</strong> with its buttons, and in both cases the person decides.</p>
+
+<p><em>Radar</em> is the same word in every language. Like a radar, it looks at intervals, reports what appears, and does not act.</p>
+
+<h1 id="cap4">4. The two approaches</h1>
+
+<h2>4.1 Radars: on request</h2>
+
+<ol>
+ <li>The person writes what to keep an eye on, as they would write a request in chat, and chooses the schedule.</li>
+ <li>Metnos composes the plan once only and tries it without changing anything: it shows the plan in words and what it would have found at that moment.</li>
+ <li>“Switch on” is the first yes: it authorises looking, not acting.</li>
+ <li>At every sweep Metnos runs that plan. Only what reads gets past the threshold: the first step that would change something is not run, and is set aside as a prepared action.</li>
+ <li>What is new compared with earlier sweeps becomes a card.</li>
+ <li>The person answers; only then does the prepared action start, on the items shown.</li>
+</ol>
+
+<figure class="tf-map">
+ <div class="tf-scroll">
+<svg viewBox="0 0 1206 470" width="1206" height="470" role="img" aria-label="Map of the flow of yes: what the person does and what Metnos does, with the two yeses" font-size="12.5" fill="#18211e" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" xmlns="http://www.w3.org/2000/svg"><defs><marker id="tfar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#65736c"/></marker></defs><rect x="0" y="0" width="1206" height="470" fill="#ffffff"/><rect x="0" y="20" width="1206" height="120" rx="10" fill="#f5f7f6"/><rect x="0.5" y="154" width="1205" height="120" rx="10" fill="#ffffff" stroke="#e2e7e5"/><text x="34" y="84" text-anchor="middle" font-weight="700" font-size="13" fill="#65736c">YOU</text><text x="34" y="218" text-anchor="middle" font-weight="700" font-size="11" fill="#65736c">METNOS</text><rect x="70" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="145" y="67.5" text-anchor="middle" font-weight="700">Write the radar:</text><text x="145" y="84.5" text-anchor="middle">what to look at,</text><text x="145" y="101.5" text-anchor="middle">what to propose</text><rect x="70" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="145" y="210.0" text-anchor="middle" font-weight="700">Composes the plan</text><text x="145" y="227.0" text-anchor="middle">once only</text><rect x="232" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="307" y="201.5" text-anchor="middle" font-weight="700">Trial sweep</text><text x="307" y="218.5" text-anchor="middle">reads only,</text><text x="307" y="235.5" text-anchor="middle">changes nothing</text><rect x="232" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="307" y="59.0" text-anchor="middle" font-weight="700">See the trial:</text><text x="307" y="76.0" text-anchor="middle">the plan in words,</text><text x="307" y="93.0" text-anchor="middle">what it would find,</text><text x="307" y="110.0" text-anchor="middle">what it would propose</text><rect x="394" y="34" width="150" height="92" rx="9" fill="#faf0d9" stroke="#d9b95e"/><text x="469" y="67.5" text-anchor="middle" font-weight="700">FIRST YES</text><text x="469" y="84.5" text-anchor="middle" font-weight="700">“Switch on”</text><text x="469" y="101.5" text-anchor="middle">once only</text><rect x="556" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="631" y="193.0" text-anchor="middle" font-weight="700">Sweep, on schedule</text><text x="631" y="210.0" text-anchor="middle">reads, finds the new,</text><text x="631" y="227.0" text-anchor="middle">prepares the action</text><text x="631" y="244.0" text-anchor="middle" font-weight="700">and does not run it</text><rect x="718" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="793" y="193.0" text-anchor="middle" font-weight="700">Summary</text><text x="793" y="210.0" text-anchor="middle">card in the panel,</text><text x="793" y="227.0" text-anchor="middle">pushed to chat or</text><text x="793" y="244.0" text-anchor="middle">Telegram if you like</text><rect x="718" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="793" y="67.5" text-anchor="middle" font-weight="700">See the card:</text><text x="793" y="84.5" text-anchor="middle">how many items, which,</text><text x="793" y="101.5" text-anchor="middle">what a yes will do</text><rect x="880" y="34" width="150" height="92" rx="9" fill="#faf0d9" stroke="#d9b95e"/><text x="955" y="67.5" text-anchor="middle" font-weight="700">SECOND YES</text><text x="955" y="84.5" text-anchor="middle" font-weight="700">“Do it”</text><text x="955" y="101.5" text-anchor="middle">or Not now, No</text><rect x="1042" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="1117" y="193.0" text-anchor="middle" font-weight="700">Runs the action</text><text x="1117" y="210.0" text-anchor="middle">on the ticked items;</text><text x="1117" y="227.0" text-anchor="middle">writes the ledger;</text><text x="1117" y="244.0" text-anchor="middle">learns from the answer</text><rect x="1042" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="1117" y="67.5" text-anchor="middle" font-weight="700">“Undo”</text><text x="1117" y="84.5" text-anchor="middle">right after,</text><text x="1117" y="101.5" text-anchor="middle">if you think again</text><path d="M145 126V166" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M220 214H230" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M307 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M382 80H392" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M544 80H526V214H554" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M706 214H716" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M793 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M868 80H878" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M1030 80H1012V214H1040" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M1117 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><text x="70" y="304" font-weight="700" font-size="13.5">The approval mode changes only the second yes. You choose it for each radar and change it whenever you like.</text><rect x="70" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="206" y="347.5" text-anchor="middle" font-weight="700">Inform only</text><text x="206" y="364.5" text-anchor="middle">there is no action: you answer</text><text x="206" y="381.5" text-anchor="middle">“Seen” or “Not useful”</text><rect x="354" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="490" y="347.5" text-anchor="middle" font-weight="700">Ask every time (default)</text><text x="490" y="364.5" text-anchor="middle">every proposal waits for your tap</text><text x="490" y="381.5" text-anchor="middle">in the panel, in chat or on Telegram</text><rect x="638" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="774" y="347.5" text-anchor="middle" font-weight="700">Lasting yes (timed waiver)</text><text x="774" y="364.5" text-anchor="middle">one tap lasts N days: then the</text><text x="774" y="381.5" text-anchor="middle">actions start and you get a notice</text><rect x="922" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="1058" y="347.5" text-anchor="middle" font-weight="700">Do and tell me (full waiver)</text><text x="1058" y="364.5" text-anchor="middle">the action starts after the sweep;</text><text x="1058" y="381.5" text-anchor="middle">you get a notice and can undo</text><text x="70" y="430" fill="#44524c">In any mode: the sweep only reads · there is one action, undoable, never a send or a share · it acts on the items shown ·</text><text x="70" y="448" fill="#44524c">everything is written in the ledger · you give and withdraw waivers; if you undo two actions done under a waiver, Metnos goes back to asking.</text></svg>
+ </div>
+ <figcaption><span class="tf-kind guide">Explanation · guide only</span> The path of a radar. Above, what the person does; below, what Metnos does. The two amber boxes are the two yeses; the four at the bottom are the modes to choose from.</figcaption>
+</figure>
+
+<h2>4.2 Proposals: on initiative</h2>
+
+<p>Proposals come from three things Metnos looks at on its own, always read-only and only in its own logs.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>What Metnos looks at</th><th>What it proposes</th></tr></thead>
+<tbody>
+<tr><td>How it is used: the requests the person repeats, and that succeeded</td><td>“Shall I send it on a schedule?”: a scheduled task</td></tr>
+<tr><td>The radars: those whose cards are never looked at</td><td>“Shall I switch it off?”</td></tr>
+<tr><td>The ends: radars that might be useful, tried read-only first</td><td>“Do you want this radar?”: one a week at most; the card already shows the trial, and “Switch on” turns it on</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>When it proposes, Metnos always asks: there are no waivers for proposals. If it has already prepared what it proposes, a radar or a scheduled task, it creates it switched off: it is activated only when the person accepts, on the card itself. A no drops it. Proposals are few.</p>
+
+<h2>4.3 What they have in common</h2>
+
+<ul>
+ <li>the same card, in the same places: the “Ends” panel, chat, Telegram;</li>
+ <li>the same ledger, where what was looked at, proposed, answered and done stays written;</li>
+ <li>the same usefulness, which goes up with a yes and down with a no, and decides how high the cards will sit the next day;</li>
+ <li>the same guarantees, listed further down.</li>
+</ul>
+
+<h1 id="cap5">5. How it is used: what is seen</h1>
+
+<p>Everything that appears in the interfaces of Metnos fits in five screens: three in the interface, two in the channels. Every figure carries one of two labels. <span class="tf-kind real">Metnos screen</span> is what the person really sees in the interfaces: here they are sketches, with invented data, shown in an Italian-language instance. <span class="tf-kind guide">Explanation</span> is a drawing that exists only in the guide: it helps to understand what happens behind the scenes, and it does not appear in Metnos.</p>
+
+<h2>5.1 In the interface</h2>
+
+<h3>The “Ends” page</h3>
+
+<p>It shows the ends and, kept apart, the person's radars and the proposals from Metnos: for each one the schedule, the approval mode, how it went over the last thirty days. Below, the latest things done.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-ends-it.png" width="1350" height="2555" loading="lazy" decoding="async" alt="Sketch, in Italian: the “Ends” page with the six ends, the “Your radars” list, the “Proposals from Metnos” list with what is waiting for a decision, and the latest things done.">
+ </div>
+ <figcaption><span class="tf-kind real">Metnos screen · sketch</span> The “Ends” page with the six ends, the “Your radars” list, the “Proposals from Metnos” list with what is waiting for a decision, and the latest things done.</figcaption>
+</figure>
+
+<h3>“New radar”</h3>
+
+<p>The person writes what to keep an eye on and when. “Try” shows the plan in words and what the radar would have found at that moment, without changing anything. “Switch on” is the first yes.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-trial-it.png" width="1350" height="985" loading="lazy" decoding="async" alt="Sketch, in Italian: the “New radar” page, with the plan in words, what the radar would have found and the buttons to switch it on, to say it is not this, or to leave it.">
+ </div>
+ <figcaption><span class="tf-kind real">Metnos screen · sketch</span> The “New radar” page, with the plan in words, what the radar would have found and the buttons to switch it on, to say it is not this, or to leave it.</figcaption>
+</figure>
+
+<h3>“Approval mode”</h3>
+
+<p>It opens from the “Ends” page. It asks three questions: how much to ask, where to let the person know, and when. An “In practice” sentence says in plain words what will happen with the choice made; below it is what stays the same in any mode.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-rule-it.png" width="1350" height="1059" loading="lazy" decoding="async" alt="Sketch, in Italian: the “Approval mode” page of a radar, with three tile questions, the “In practice” sentence and the list of what always stays the same.">
+ </div>
+ <figcaption><span class="tf-kind real">Metnos screen · sketch</span> The “Approval mode” page of a radar, with three tile questions, the “In practice” sentence and the list of what always stays the same.</figcaption>
+</figure>
+
+<h2>5.2 In the channels</h2>
+
+<h3>When Metnos asks for approval</h3>
+
+<p>When a sweep finds something new, the person receives a card: what was found, what happens on a yes, and the buttons “Do it”, “Not now”, “No”. The same card is in the “Ends” panel and, if the person chose so, it is written to them in chat and on Telegram. The answer is given from one place only: the others close and say where the answer came from. After “Do it” Metnos says what it did and how to undo it. Under a waiver no question arrives: a notice of what was done arrives, with “Undo”.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-approval-it.png" width="1350" height="1261" loading="lazy" decoding="async" alt="Sketch, in Italian: the same approval request in chat, on Telegram and in the “Ends” panel; below, what is seen after “Do it” and the notice of an action done under a waiver.">
+ </div>
+ <figcaption><span class="tf-kind real">Metnos screen · sketch</span> The same approval request in chat, on Telegram and in the “Ends” panel; below, what is seen after “Do it” and the notice of an action done under a waiver.</figcaption>
+</figure>
+
+<h3>The summary of the day</h3>
+
+<p>The day's cards arrive together, in a single message, ordered by the ends. Each one says where it comes from, a radar of the person or a proposal from Metnos, and has its own buttons.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-summary-it.png" width="1350" height="1215" loading="lazy" decoding="async" alt="Sketch, in Italian: the summary in chat with three cards, two from radars and one proposal from Metnos, each with its buttons, and the reply from Metnos after a “Do it”.">
+ </div>
+ <figcaption><span class="tf-kind real">Metnos screen · sketch</span> The summary in chat with three cards, two from radars and one proposal from Metnos, each with its buttons, and the reply from Metnos after a “Do it”.</figcaption>
+</figure>
+
+<h2>5.3 The rules of use</h2>
+
+<h3>The two yeses</h3>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th></th><th>When</th><th>What the yes covers</th><th>What it does not authorise</th></tr></thead>
+<tbody>
+<tr><td><strong>First yes</strong>: “Switch on”</td><td>Once, after the trial of the radar.</td><td>What Metnos may look at and what it may propose.</td><td>No action.</td></tr>
+<tr><td><strong>Second yes</strong>: “Do it”</td><td>According to the approval mode of the radar: by default, every time.</td><td>That action, on those items.</td><td>Nothing else: neither the next sweep nor other items.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>The other answers start nothing. “Not now” brings the proposal back in the next summary, three times at most. “No” closes those items for good. A proposal left unanswered expires and closes by itself: <strong>silence never counts as a yes</strong>. For a radar that only informs, the answers are “Seen” and “Not useful”.</p>
+
+<h3>The approval mode</h3>
+
+<p>The way the yes is asked is not written in the program: it is an approval mode, recorded next to each radar, which the person changes from a single page (5.1). The mode has four levers.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Lever</th><th>What can be chosen</th><th>Default</th></tr></thead>
+<tbody>
+<tr><td><strong>How much to ask</strong></td><td><em>Inform only</em> · <em>Ask every time</em> · <em>Lasting yes</em> · <em>Do and tell me</em></td><td>Ask every time</td></tr>
+<tr><td><strong>Where it arrives</strong></td><td><em>Ends panel</em>, always: the person opens it · <em>Chat</em>: Metnos writes first · <em>Telegram</em>: it reaches the phone. In chat and on Telegram the card has the same buttons.</td><td>Panel and chat</td></tr>
+<tr><td><strong>When it arrives</strong></td><td><em>In the summary</em> of the day · <em>At once</em></td><td>In the summary; at once only what is urgent</td></tr>
+<tr><td><strong>Ceiling</strong></td><td>Above a certain number of items Metnos asks anyway, even under a waiver. On Telegram a card that is too long points to the panel.</td><td>To be set with use</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>How much to ask</th><th>What happens after the sweep</th><th>What the person does</th></tr></thead>
+<tbody>
+<tr><td><strong>Inform only</strong></td><td>The card arrives. There is no action.</td><td>Answers “Seen” or “Not useful”, if they wish.</td></tr>
+<tr><td><strong>Ask every time</strong></td><td>The card arrives with the prepared action, held.</td><td>Taps “Do it”, “Not now” or “No”.</td></tr>
+<tr><td><strong>Lasting yes</strong></td><td>As above; after a “Do it, and for N days go ahead” the actions of that radar start on their own until the term ends.</td><td>Gets a notice of each action, with “Undo”.</td></tr>
+<tr><td><strong>Do and tell me</strong></td><td>The action starts after every sweep.</td><td>Gets a notice of each action, with “Undo”.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>The decision lives in one place: a function that, given the mode of the radar, the state of the proposal and what has just happened (a sweep, a tap, an expiry), says what to do: ask, act, notify or wait. Panel, chat and Telegram show the same card and report the same answer. Changing the mode does not require rewriting the radar or trying it again.</p>
+
+<h3>Waivers</h3>
+
+<p>“Lasting yes” and “Do and tell me” are waivers: they remove a confirmation. These rules apply.</p>
+
+<div class="callout warning">
+<ul>
+ <li><strong>The person gives and withdraws them</strong>, at any time. Metnos may only suggest one, after several yeses in a row, and never switches one on by itself.</li>
+ <li><strong>Metnos may only tighten, never loosen.</strong> If the person undoes two actions done under a waiver, the waiver of that radar is suspended and Metnos goes back to asking.</li>
+ <li><strong>Nothing happens silently.</strong> Every action done under a waiver arrives as a notice on the chosen channels, with “Undo”, and the ledger marks it as done under a waiver.</li>
+ <li><strong>A waiver covers one radar.</strong> A “Modes in force” list says, for each radar, which mode applies, since when and until when.</li>
+</ul>
+</div>
+
+<h3>What no mode changes</h3>
+
+<p>Waivers remove questions, not limits. In any mode:</p>
+
+<ul>
+ <li>the sweep <strong>only reads</strong>: a tool goes through the door only if it declares that it reads, and when in doubt it does not pass;</li>
+ <li>there is <strong>one action</strong> per proposal, <strong>undoable</strong>, and it is never a send or a share towards the outside;</li>
+ <li>the action acts <strong>on the items shown</strong> on the card, without reading again and without planning again;</li>
+ <li>Vaglio, permissions and policy stay in force: an end authorises nothing;</li>
+ <li>everything is written in the ends ledger, and “Undo”, right after, reverts the action.</li>
+</ul>
+
+<h1 id="cap6">6. An animated example</h1>
+
+<p>The animation is an explanation: Metnos has no screen like this. It shows one sweep from left to right, along the timeline: the origin (a radar or a proposal), the read-only sweep, the threshold with the prepared action, the card that arrives, the effect. At the top you choose the approval mode, as on the real page, and the flow changes accordingly. At the bottom are the simulation controls: the example, the answer to simulate, “One step”, the speed.</p>
+
+<div class="tf" data-telos-flow data-lang="en"></div>
+<noscript><p class="callout note">The animation needs JavaScript. The video below shows the same flow.</p></noscript>
+
+<p><strong>The scenes, in order</strong></p>
+<ol>
+ <li><strong>The origin.</strong> A radar that is on, requested by the person; or the proposals from Metnos, switched on once.</li>
+ <li><strong>The sweep.</strong> On the schedule Metnos runs the tools of the plan, read-only. What has already been seen is discarded.</li>
+ <li><strong>The threshold.</strong> The first tool that would change something is not run: it becomes the prepared action.</li>
+ <li><strong>The card.</strong> What was found, for which end, and what happens on a yes.</li>
+ <li><strong>The delivery.</strong> The card is always in the panel; if the person chose so, it is pushed to chat and Telegram.</li>
+ <li><strong>The answer.</strong> The first one counts: the other copies close. On a yes the prepared action starts. Under a waiver this scene is missing: the action starts and a notice arrives, with “Undo”.</li>
+ <li><strong>The ledger.</strong> Everything is written down, with its time, and usefulness goes up or down with the answer.</li>
+</ol>
+
+<figure class="tf-video">
+ <video controls preload="none" playsinline width="1180" height="1104" poster="/assets/telos-flow-en.png">
+  <source src="/assets/telos-flow-en.mp4" type="video/mp4">
+  <a href="/assets/telos-flow-en.mp4">Download the video (MP4)</a>
+ </video>
+ <figcaption><span class="tf-kind guide">Explanation · guide only</span> The same flow as a video, in three cases: a radar with “ask every time” answered from Telegram; a radar under a waiver, “do and tell me”; a proposal from Metnos. <a href="/assets/telos-flow-en.mp4" download>Download the video (MP4)</a>.</figcaption>
+</figure>
+
+<h1 id="cap7">7. The words</h1>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Word</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><strong>End</strong></td><td>A direction written by the person in <code>TELOS.md</code>, with a weight and a threshold.</td></tr>
+<tr><td><strong>Radar</strong></td><td>Something the person asks Metnos to keep an eye on, on a schedule. The word is the same in every language.</td></tr>
+<tr><td><strong>Proposal</strong></td><td>Something Metnos notices on its own and brings to the person: a scheduled task, a radar to switch off, a new radar. It always asks; what it prepares is born off and is activated only if the person accepts.</td></tr>
+<tr><td><strong>Card</strong></td><td>What reaches the person, from a radar or from a proposal: what was found, what happens on a yes, the buttons.</td></tr>
+<tr><td><strong>Sweep</strong></td><td>One run of a radar, or one reading by Metnos of its own logs. It only reads.</td></tr>
+<tr><td><strong>Threshold</strong></td><td>The check that, during a sweep, lets through only what declares that it only reads. Any doubt counts as a no.</td></tr>
+<tr><td><strong>Prepared action</strong></td><td>The first step that would change something. It is not run: it is set aside, already bound to what the sweep found.</td></tr>
+<tr><td><strong>Summary</strong></td><td>The message that gathers the day's cards, ordered by the ends.</td></tr>
+<tr><td><strong>Approval mode</strong></td><td>How much to ask, where and when, for each radar. The person chooses it and changes it.</td></tr>
+<tr><td><strong>Waiver</strong></td><td>A mode by which the person gives up, for one radar, confirming every time. Proposals have none.</td></tr>
+<tr><td><strong>Ends ledger</strong></td><td>The list of what was looked at, proposed, answered and done.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h1 id="cap8">8. Related pages</h1>
+
+<ul>
+ <li><a href="telos.html">Telos and improvement proposals</a>: what Telos does today.</li>
+ <li><a href="approval_ux.html">Approval flow</a>: how Metnos asks for a decision on one step of a request.</li>
+ <li><a href="channel.html">Conversation channels</a>: web chat and Telegram.</li>
+ <li><a href="vaglio.html">Vaglio</a>: the checks that come before every execution.</li>
+</ul>
+
+</body>
+</html>

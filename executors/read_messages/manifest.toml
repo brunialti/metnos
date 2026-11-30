@@ -166,6 +166,7 @@ schema_inline = """
   }>,
   failed: Array<{ account: str, uid?: str, error: str }>,
   accounts: Array<str>,
+  group_values?: { account: Array<str> },
   window?: str,
   truncated?: bool,
   available_total?: int,

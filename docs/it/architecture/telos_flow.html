@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Metnos — Telos: radar e proposte</title>
+ <meta name="description" content="Che cos&#x27;è Telos, a quale esigenza risponde e come: i radar chiesti dalla persona e le proposte di Metnos; che cosa si vede nell&#x27;interfaccia e nei canali; un esempio animato.">
+ <meta name="keywords" content="Metnos, telos, TELOS.md, radar, proposta, approvazione, modalità di approvazione, deroga">
+ <meta name="author" content="the owner">
+ <meta name="robots" content="noindex, follow">
+ <link rel="canonical" href="https://metnos.com/it/architecture/telos_flow">
+ <link rel="alternate" hreflang="it" href="https://metnos.com/it/architecture/telos_flow">
+ <link rel="alternate" hreflang="en" href="https://metnos.com/en/architecture/telos_flow">
+ <link rel="alternate" hreflang="x-default" href="https://metnos.com/en/architecture/telos_flow">
+ <link rel="stylesheet" href="/assets/metnos.css?v=20260822-2">
+ <link rel="stylesheet" href="/assets/telos-flow.css?v=20261129-1">
+<script defer src="/assets/wiki-shell.js?v=20260822-2"></script>
+<script defer src="/assets/telos-flow.js?v=20261129-1"></script>
+</head>
+<body>
+
+<nav class="lang-switch" aria-label="Lingua">
+<a href="/it/architecture/telos_flow.html" class="active" hreflang="it" lang="it">IT</a>
+<span class="sep">&middot;</span>
+<a href="/en/architecture/telos_flow.html" hreflang="en" lang="en">EN</a>
+</nav>
+
+<div style="background:#fff;border-bottom:1px solid #d0d7de;padding:10px 0;font-size:14px;position:sticky;top:0;z-index:10;margin-bottom:20px;">
+ <div style="max-width:960px;margin:0 auto;padding:0 20px;display:flex;justify-content:space-between;">
+ <a href="../index.html" style="color:#1a477a;text-decoration:none;font-weight:500;">&larr; Indice documentazione</a>
+ <span style="color:#8e8e93;">Guida all'architettura &rsaquo; <strong style="color:#1a1a1a;">telos: radar e proposte</strong></span>
+ </div>
+</div>
+
+<div class="title-page">
+ <h1>Metnos</h1>
+ <div class="subtitle">Telos: radar e proposte</div>
+ <div class="meta">L'iniziativa di Metnos per i fini della persona: che cos'è, a che cosa serve, come funziona, che cosa si vede.</div>
+</div>
+
+<div class="status-banner"><span class="status-chip">PREVISTO</span> Questa pagina descrive un comportamento <strong>previsto</strong>: non è ancora in esercizio e i particolari possono cambiare. Ciò che Telos fa oggi è descritto in <a href="telos.html">Telos e proposte di miglioramento</a>. Esempi e schermate usano dati inventati.</div>
+
+<p class="lead">Questa pagina spiega Telos con ordine: che cos'è, a quale esigenza risponde, come risponde (coi radar e con le proposte), che cosa si vede nell'interfaccia e nei canali, e infine un esempio animato.</p>
+
+<div class="toc">
+<h2>Indice</h2>
+<ol>
+ <li><a href="#cap1">Che cos'è</a></li>
+ <li><a href="#cap2">A quale esigenza risponde</a></li>
+ <li><a href="#cap3">Come risponde: radar e proposte</a></li>
+ <li><a href="#cap4">I due approcci</a></li>
+ <li><a href="#cap5">Come si usa: che cosa si vede</a></li>
+ <li><a href="#cap6">Un esempio animato</a></li>
+ <li><a href="#cap7">Le parole</a></li>
+ <li><a href="#cap8">Pagine collegate</a></li>
+</ol>
+</div>
+
+<h1 id="cap1">1. Che cos'è</h1>
+
+<p>Telos è l'iniziativa di Metnos per i fini della persona. Di solito Metnos risponde: aspetta una richiesta e la esegue. Con Telos si muove anche quando in quel momento nessuno gli ha chiesto niente, ma solo nella direzione dei fini scritti in <code>TELOS.md</code>, e senza fare nulla che la persona non abbia approvato.</p>
+
+<p>I fini sono poche direzioni generali, scritte dalla persona con parole sue: liberare tempo, non perdere una scadenza, tenere in ordine, non essere disturbata. Telos li usa per decidere che cosa vale la pena portare alla sua attenzione, e in quale ordine.</p>
+
+<h1 id="cap2">2. A quale esigenza risponde</h1>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Esigenza</th><th>Come risponde Telos</th><th>Fine d'esempio</th></tr></thead>
+<tbody>
+<tr><td><strong>Non perdere ciò che conta, anche quando non ci si pensa</strong></td><td>Guarda a orario ciò che la persona gli ha indicato e porta solo ciò che è nuovo.</td><td>Puntualità</td></tr>
+<tr><td><strong>Non riscrivere sempre le stesse richieste</strong></td><td>Si accorge delle richieste ripetute e propone di farle lui, a orario.</td><td>Tempo</td></tr>
+<tr><td><strong>Tenere in ordine senza doverci pensare</strong></td><td>Segnala ciò che si accumula e propone di sistemarlo.</td><td>Ordine</td></tr>
+<tr><td><strong>Non essere interrotti</strong></td><td>Poche schede, raccolte in un riassunto e ordinate secondo i fini; ciò che è già stato visto non torna.</td><td>Discrezione</td></tr>
+<tr><td><strong>Restare al comando</strong></td><td>Nulla parte senza un sì; ogni azione si può annullare; tutto resta scritto.</td><td>Protezione</td></tr>
+<tr><td><strong>Non spendere e non far uscire dati</strong></td><td>Solo il modello locale; nessun modello esterno mentre guarda.</td><td>Parsimonia</td></tr>
+</tbody>
+</table>
+</div>
+
+<h1 id="cap3">3. Come risponde: radar e proposte</h1>
+
+<p>Telos risponde in due modi. La differenza è chi comincia.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th></th><th>Radar</th><th>Proposte</th></tr></thead>
+<tbody>
+<tr><td><strong>Chi comincia</strong></td><td>La persona</td><td>Metnos</td></tr>
+<tr><td><strong>Che cos'è</strong></td><td>Una cosa che la persona chiede a Metnos di tenere d'occhio, a orario.</td><td>Una cosa di cui Metnos si accorge da solo, guardando come viene usato e i fini.</td></tr>
+<tr><td><strong>Esempio</strong></td><td>«leggi le mail di oggi ed estrai le scadenze», ogni giorno alle 18:30</td><td>«mi chiedi spesso quante mail hai ricevuto: te lo mando ogni mattina?»</td></tr>
+<tr><td><strong>Che cosa arriva</strong></td><td>Una scheda con ciò che è nuovo e, se il radar la prevede, un'azione pronta</td><td>Una scheda con ciò che Metnos ha notato e ciò che farebbe</td></tr>
+<tr><td><strong>Il sì</strong></td><td>Due: «Attiva», una volta, dopo la prova; poi, per l'azione, secondo la modalità di approvazione scelta per quel radar.</td><td>Uno, sempre chiesto: accettare la proposta la attiva. Fino ad allora ciò che Metnos ha preparato resta spento. Nessuna deroga.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>I due modi si incontrano: <strong>fra le proposte di Metnos c'è anche quella di un radar nuovo</strong> («vuoi che tenga d'occhio anche questo?»). Metnos lo prepara e lo prova, ma lo crea spento: se la persona accetta si attiva, e da quel momento è suo.</p>
+
+<p>In entrambi i casi alla persona arriva la stessa cosa, una <strong>scheda</strong> coi suoi pulsanti, e in entrambi i casi decide lei.</p>
+
+<p><em>Radar</em> è la stessa parola in ogni lingua. Come un radar, guarda a intervalli, segnala ciò che compare, e non agisce.</p>
+
+<h1 id="cap4">4. I due approcci</h1>
+
+<h2>4.1 Radar: su richiesta</h2>
+
+<ol>
+ <li>La persona scrive che cosa tenere d'occhio, come scriverebbe una richiesta in chat, e sceglie l'orario.</li>
+ <li>Metnos compone il piano una volta sola e lo prova senza cambiare nulla: mostra il piano in parole e ciò che avrebbe trovato in quel momento.</li>
+ <li>«Attiva» è il primo sì: autorizza a guardare, non ad agire.</li>
+ <li>A ogni giro Metnos esegue quel piano. Oltre la soglia passa solo ciò che legge: il primo passo che cambierebbe qualcosa non viene eseguito, e resta da parte come azione preparata.</li>
+ <li>Ciò che è nuovo rispetto ai giri precedenti diventa una scheda.</li>
+ <li>La persona risponde; solo allora l'azione preparata parte, sugli elementi mostrati.</li>
+</ol>
+
+<figure class="tf-map">
+ <div class="tf-scroll">
+<svg viewBox="0 0 1206 470" width="1206" height="470" role="img" aria-label="Mappa del flusso del sì: che cosa fa la persona e che cosa fa Metnos, coi due sì" font-size="12.5" fill="#18211e" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" xmlns="http://www.w3.org/2000/svg"><defs><marker id="tfar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#65736c"/></marker></defs><rect x="0" y="0" width="1206" height="470" fill="#ffffff"/><rect x="0" y="20" width="1206" height="120" rx="10" fill="#f5f7f6"/><rect x="0.5" y="154" width="1205" height="120" rx="10" fill="#ffffff" stroke="#e2e7e5"/><text x="34" y="84" text-anchor="middle" font-weight="700" font-size="13" fill="#65736c">TU</text><text x="34" y="218" text-anchor="middle" font-weight="700" font-size="11" fill="#65736c">METNOS</text><rect x="70" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="145" y="67.5" text-anchor="middle" font-weight="700">Scrivi il radar:</text><text x="145" y="84.5" text-anchor="middle">che cosa guardare,</text><text x="145" y="101.5" text-anchor="middle">che cosa proporre</text><rect x="70" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="145" y="210.0" text-anchor="middle" font-weight="700">Compone il piano</text><text x="145" y="227.0" text-anchor="middle">una volta sola</text><rect x="232" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="307" y="201.5" text-anchor="middle" font-weight="700">Giro di prova</text><text x="307" y="218.5" text-anchor="middle">legge soltanto,</text><text x="307" y="235.5" text-anchor="middle">non cambia nulla</text><rect x="232" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="307" y="59.0" text-anchor="middle" font-weight="700">Vedi la prova:</text><text x="307" y="76.0" text-anchor="middle">il piano in parole,</text><text x="307" y="93.0" text-anchor="middle">che cosa troverebbe,</text><text x="307" y="110.0" text-anchor="middle">che cosa proporrebbe</text><rect x="394" y="34" width="150" height="92" rx="9" fill="#faf0d9" stroke="#d9b95e"/><text x="469" y="67.5" text-anchor="middle" font-weight="700">PRIMO SÌ</text><text x="469" y="84.5" text-anchor="middle" font-weight="700">«Attiva»</text><text x="469" y="101.5" text-anchor="middle">una volta sola</text><rect x="556" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="631" y="193.0" text-anchor="middle" font-weight="700">Giro, a orario</text><text x="631" y="210.0" text-anchor="middle">legge, trova il nuovo,</text><text x="631" y="227.0" text-anchor="middle">prepara l&#x27;azione</text><text x="631" y="244.0" text-anchor="middle" font-weight="700">e non la esegue</text><rect x="718" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="793" y="193.0" text-anchor="middle" font-weight="700">Riassunto</text><text x="793" y="210.0" text-anchor="middle">scheda nel pannello,</text><text x="793" y="227.0" text-anchor="middle">e spinta in chat o su</text><text x="793" y="244.0" text-anchor="middle">Telegram se vuoi</text><rect x="718" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="793" y="67.5" text-anchor="middle" font-weight="700">Vedi la scheda:</text><text x="793" y="84.5" text-anchor="middle">quanti elementi, quali,</text><text x="793" y="101.5" text-anchor="middle">che cosa succede col sì</text><rect x="880" y="34" width="150" height="92" rx="9" fill="#faf0d9" stroke="#d9b95e"/><text x="955" y="67.5" text-anchor="middle" font-weight="700">SECONDO SÌ</text><text x="955" y="84.5" text-anchor="middle" font-weight="700">«Fallo»</text><text x="955" y="101.5" text-anchor="middle">oppure Non ora, No</text><rect x="1042" y="168" width="150" height="92" rx="9" fill="#e1efeb" stroke="#b6dbd2"/><text x="1117" y="193.0" text-anchor="middle" font-weight="700">Esegue l&#x27;azione</text><text x="1117" y="210.0" text-anchor="middle">sugli elementi spuntati;</text><text x="1117" y="227.0" text-anchor="middle">scrive nel registro;</text><text x="1117" y="244.0" text-anchor="middle">impara dalla risposta</text><rect x="1042" y="34" width="150" height="92" rx="9" fill="#ffffff" stroke="#c7cfcb"/><text x="1117" y="67.5" text-anchor="middle" font-weight="700">«Annulla»</text><text x="1117" y="84.5" text-anchor="middle">subito dopo,</text><text x="1117" y="101.5" text-anchor="middle">se hai cambiato idea</text><path d="M145 126V166" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M220 214H230" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M307 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M382 80H392" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M544 80H526V214H554" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M706 214H716" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M793 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M868 80H878" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M1030 80H1012V214H1040" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><path d="M1117 168V128" fill="none" stroke="#65736c" stroke-width="1.5" marker-end="url(#tfar)"/><text x="70" y="304" font-weight="700" font-size="13.5">La modalità di approvazione cambia solo il secondo sì. La scegli tu per ogni radar e la cambi quando vuoi.</text><rect x="70" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="206" y="347.5" text-anchor="middle" font-weight="700">Solo informa</text><text x="206" y="364.5" text-anchor="middle">non c&#x27;è azione: rispondi</text><text x="206" y="381.5" text-anchor="middle">«Visto» o «Non mi serve»</text><rect x="354" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="490" y="347.5" text-anchor="middle" font-weight="700">Chiedi ogni volta (di partenza)</text><text x="490" y="364.5" text-anchor="middle">ogni proposta aspetta il tuo tocco</text><text x="490" y="381.5" text-anchor="middle">su pannello, chat o Telegram</text><rect x="638" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="774" y="347.5" text-anchor="middle" font-weight="700">Sì che dura (deroga a tempo)</text><text x="774" y="364.5" text-anchor="middle">un tocco vale per N giorni: poi le</text><text x="774" y="381.5" text-anchor="middle">azioni partono e ti arriva la notizia</text><rect x="922" y="318" width="272" height="84" rx="9" fill="#f5f7f6" stroke="#c7cfcb"/><text x="1058" y="347.5" text-anchor="middle" font-weight="700">Fai e dimmelo (deroga piena)</text><text x="1058" y="364.5" text-anchor="middle">l&#x27;azione parte dopo il giro;</text><text x="1058" y="381.5" text-anchor="middle">ti arriva la notizia, puoi annullare</text><text x="70" y="430" fill="#44524c">Con qualsiasi modalità: il giro legge soltanto · l&#x27;azione è una sola, annullabile, mai un invio o una condivisione · agisce sugli elementi mostrati ·</text><text x="70" y="448" fill="#44524c">tutto resta scritto nel registro · le deroghe le dai e le ritiri tu; se annulli due azioni fatte in deroga, Metnos torna a chiedere.</text></svg>
+ </div>
+ <figcaption><span class="tf-kind guide">Spiegazione · solo nella guida</span> Il percorso di un radar. In alto ciò che fa la persona, in basso ciò che fa Metnos. I due riquadri color ambra sono i due sì; i quattro in basso sono le modalità fra cui scegliere.</figcaption>
+</figure>
+
+<h2>4.2 Proposte: di iniziativa</h2>
+
+<p>Le proposte nascono da tre cose che Metnos guarda da solo, sempre in sola lettura e solo nei propri registri.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Che cosa guarda Metnos</th><th>Che cosa propone</th></tr></thead>
+<tbody>
+<tr><td>Come viene usato: le richieste che la persona ripete, e che sono riuscite</td><td>«Te la mando io a orario?»: un compito a orario</td></tr>
+<tr><td>I radar: quelli le cui schede non vengono mai guardate</td><td>«Lo spengo?»</td></tr>
+<tr><td>I fini: radar che potrebbero servire, provati prima in sola lettura</td><td>«Vuoi questo radar?»: al più uno alla settimana; la scheda mostra già la prova, e «Attiva» lo accende</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Quando propone, Metnos chiede sempre: per le proposte non ci sono deroghe. Se ha già preparato ciò che propone, un radar o un compito a orario, lo crea spento: si attiva solo quando la persona accetta, sulla scheda stessa. Un no lo scarta. Le proposte sono poche.</p>
+
+<h2>4.3 Ciò che hanno in comune</h2>
+
+<ul>
+ <li>la stessa scheda, negli stessi posti: pannello «Fini», chat, Telegram;</li>
+ <li>lo stesso registro, dove resta scritto ciò che è stato guardato, proposto, risposto e fatto;</li>
+ <li>la stessa utilità, che sale coi sì e scende coi no, e decide quanto in alto staranno le schede il giorno dopo;</li>
+ <li>le stesse garanzie, elencate più sotto.</li>
+</ul>
+
+<h1 id="cap5">5. Come si usa: che cosa si vede</h1>
+
+<p>Tutto ciò che compare nelle interfacce di Metnos sta in cinque schermate: tre nell'interfaccia, due nei canali. Ogni figura porta una di due etichette. <span class="tf-kind real">Schermata di Metnos</span> è ciò che la persona vede davvero nelle interfacce: qui sono bozzetti, con dati inventati. <span class="tf-kind guide">Spiegazione</span> è un disegno che esiste solo nella guida: serve a capire che cosa succede dietro le quinte, e in Metnos non compare.</p>
+
+<h2>5.1 Nell'interfaccia</h2>
+
+<h3>La pagina «Fini»</h3>
+
+<p>Mostra i fini e, tenuti separati, i radar della persona e le proposte di Metnos: per ciascuno l'orario, la modalità di approvazione, come è andato negli ultimi trenta giorni. Sotto, le ultime cose fatte.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-ends-it.png" width="1350" height="2555" loading="lazy" decoding="async" alt="Bozzetto: la pagina «Fini» coi sei fini, l&#x27;elenco «I tuoi radar», l&#x27;elenco «Proposte di Metnos» con ciò che aspetta una decisione, e le ultime cose fatte.">
+ </div>
+ <figcaption><span class="tf-kind real">Schermata di Metnos · bozzetto</span> La pagina «Fini» coi sei fini, l'elenco «I tuoi radar», l'elenco «Proposte di Metnos» con ciò che aspetta una decisione, e le ultime cose fatte.</figcaption>
+</figure>
+
+<h3>«Nuovo radar»</h3>
+
+<p>La persona scrive che cosa tenere d'occhio e quando. «Prova» mostra il piano in parole e ciò che il radar avrebbe trovato in quel momento, senza cambiare nulla. «Attiva» è il primo sì.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-trial-it.png" width="1350" height="985" loading="lazy" decoding="async" alt="Bozzetto: la pagina «Nuovo radar», col piano in parole, ciò che il radar avrebbe trovato e i pulsanti «Attiva», «Non è questo», «Lascia stare».">
+ </div>
+ <figcaption><span class="tf-kind real">Schermata di Metnos · bozzetto</span> La pagina «Nuovo radar», col piano in parole, ciò che il radar avrebbe trovato e i pulsanti «Attiva», «Non è questo», «Lascia stare».</figcaption>
+</figure>
+
+<h3>«Modalità di approvazione»</h3>
+
+<p>Si apre dalla pagina «Fini». Fa tre domande: quanto chiedere, dove farlo sapere, quando. Una frase «In pratica» dice in parole che cosa succederà con la scelta fatta; sotto c'è ciò che resta uguale con qualsiasi modalità.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-rule-it.png" width="1350" height="1059" loading="lazy" decoding="async" alt="Bozzetto: la pagina «Modalità di approvazione» di un radar, con tre domande a tessere, la frase «In pratica» e l&#x27;elenco di ciò che resta sempre uguale.">
+ </div>
+ <figcaption><span class="tf-kind real">Schermata di Metnos · bozzetto</span> La pagina «Modalità di approvazione» di un radar, con tre domande a tessere, la frase «In pratica» e l'elenco di ciò che resta sempre uguale.</figcaption>
+</figure>
+
+<h2>5.2 Nei canali</h2>
+
+<h3>Quando Metnos chiede di approvare</h3>
+
+<p>Quando un giro trova qualcosa di nuovo, alla persona arriva una scheda: che cosa è stato trovato, che cosa succede col sì, e i pulsanti «Fallo», «Non ora», «No». La stessa scheda sta nel pannello «Fini» e, se la persona lo ha scelto, le viene scritta in chat e su Telegram. Si risponde da un posto solo: gli altri si chiudono e dicono da dove è arrivata la risposta. Dopo «Fallo» Metnos dice che cosa ha fatto e come annullarlo. Con una deroga la domanda non arriva: arriva la notizia di ciò che è stato fatto, con «Annulla».</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-approval-it.png" width="1350" height="1261" loading="lazy" decoding="async" alt="Bozzetto: la stessa richiesta di approvazione nella chat, su Telegram e nel pannello «Fini»; sotto, ciò che si vede dopo «Fallo» e la notizia di un&#x27;azione fatta in deroga.">
+ </div>
+ <figcaption><span class="tf-kind real">Schermata di Metnos · bozzetto</span> La stessa richiesta di approvazione nella chat, su Telegram e nel pannello «Fini»; sotto, ciò che si vede dopo «Fallo» e la notizia di un'azione fatta in deroga.</figcaption>
+</figure>
+
+<h3>Il riassunto del giorno</h3>
+
+<p>Le schede della giornata arrivano insieme, in un solo messaggio, ordinate secondo i fini. Ognuna dice da dove viene, da un radar della persona o da una proposta di Metnos, e ha i suoi pulsanti.</p>
+
+<figure class="ui-guide">
+ <div class="ui-shot-frame">
+  <img src="/assets/telos-flow-summary-it.png" width="1350" height="1215" loading="lazy" decoding="async" alt="Bozzetto: il riassunto in chat con tre schede, due da radar e una proposta di Metnos, ciascuna coi suoi pulsanti, e la risposta di Metnos dopo un «Fallo».">
+ </div>
+ <figcaption><span class="tf-kind real">Schermata di Metnos · bozzetto</span> Il riassunto in chat con tre schede, due da radar e una proposta di Metnos, ciascuna coi suoi pulsanti, e la risposta di Metnos dopo un «Fallo».</figcaption>
+</figure>
+
+<h2>5.3 Le regole d'uso</h2>
+
+<h3>I due sì</h3>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th></th><th>Quando</th><th>A che cosa si dice sì</th><th>Che cosa non autorizza</th></tr></thead>
+<tbody>
+<tr><td><strong>Primo sì</strong>: «Attiva»</td><td>Una volta, dopo la prova del radar.</td><td>A che cosa Metnos può guardare e a che cosa può proporre.</td><td>Nessuna azione.</td></tr>
+<tr><td><strong>Secondo sì</strong>: «Fallo»</td><td>Secondo la modalità di approvazione del radar: di partenza, ogni volta.</td><td>A quell'azione, su quegli elementi.</td><td>Nient'altro: né il giro successivo, né altri elementi.</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Le altre risposte non fanno partire nulla. «Non ora» riporta la proposta nel riassunto successivo, al più tre volte. «No» chiude quegli elementi per sempre. Una proposta senza risposta scade e si chiude da sola: <strong>il silenzio non vale mai come un sì</strong>. Per un radar che informa soltanto le risposte sono «Visto» e «Non mi serve».</p>
+
+<h3>La modalità di approvazione</h3>
+
+<p>Il modo di chiedere il sì non è scritto nel programma: è una modalità di approvazione, annotata accanto a ogni radar, che la persona cambia da una pagina sola (5.1). La modalità ha quattro leve.</p>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Leva</th><th>Che cosa si può scegliere</th><th>Di partenza</th></tr></thead>
+<tbody>
+<tr><td><strong>Quanto chiedere</strong></td><td><em>Solo informa</em> · <em>Chiedi ogni volta</em> · <em>Sì che dura</em> · <em>Fai e dimmelo</em></td><td>Chiedi ogni volta</td></tr>
+<tr><td><strong>Dove arriva</strong></td><td><em>Pannello Fini</em>, sempre: lo apre la persona · <em>Chat</em>: Metnos scrive per primo · <em>Telegram</em>: arriva sul telefono. In chat e su Telegram la scheda ha gli stessi pulsanti.</td><td>Pannello e chat</td></tr>
+<tr><td><strong>Quando arriva</strong></td><td><em>Nel riassunto</em> della giornata · <em>Subito</em></td><td>Nel riassunto; subito solo ciò che è urgente</td></tr>
+<tr><td><strong>Tetto</strong></td><td>Oltre un certo numero di elementi Metnos chiede comunque, anche in deroga. Su Telegram una scheda troppo lunga rimanda al pannello.</td><td>Da stabilire con l'uso</td></tr>
+</tbody>
+</table>
+</div>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Quanto chiedere</th><th>Che cosa succede dopo il giro</th><th>Che cosa fa la persona</th></tr></thead>
+<tbody>
+<tr><td><strong>Solo informa</strong></td><td>Arriva la scheda. Non c'è nessuna azione.</td><td>Risponde «Visto» o «Non mi serve», se vuole.</td></tr>
+<tr><td><strong>Chiedi ogni volta</strong></td><td>Arriva la scheda con l'azione preparata, ferma.</td><td>Tocca «Fallo», «Non ora» o «No».</td></tr>
+<tr><td><strong>Sì che dura</strong></td><td>Come sopra; dopo un «Fallo, e per N giorni fai tu» le azioni di quel radar partono da sole fino alla scadenza.</td><td>Riceve la notizia di ogni azione, con «Annulla».</td></tr>
+<tr><td><strong>Fai e dimmelo</strong></td><td>L'azione parte dopo ogni giro.</td><td>Riceve la notizia di ogni azione, con «Annulla».</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>La decisione sta in un punto solo: una funzione che, data la modalità del radar, lo stato della proposta e ciò che è appena successo (un giro, un tocco, una scadenza), dice che cosa fare: chiedere, fare, avvisare o aspettare. Pannello, chat e Telegram mostrano la stessa scheda e riportano la stessa risposta. Cambiare modalità non richiede di riscrivere il radar né di riprovarlo.</p>
+
+<h3>Le deroghe</h3>
+
+<p>«Sì che dura» e «Fai e dimmelo» sono deroghe: tolgono una conferma. Valgono queste regole.</p>
+
+<div class="callout warning">
+<ul>
+ <li><strong>Le dà e le ritira la persona</strong>, in ogni momento. Metnos può solo suggerirne una, dopo più sì di fila, e non ne attiva mai una da solo.</li>
+ <li><strong>Metnos può solo stringere, mai allargare.</strong> Se la persona annulla due azioni fatte in deroga, la deroga di quel radar si sospende e Metnos torna a chiedere.</li>
+ <li><strong>Niente avviene in silenzio.</strong> Ogni azione fatta in deroga arriva come notizia sui canali scelti, con «Annulla», e il registro la segna come fatta in deroga.</li>
+ <li><strong>Una deroga vale per un radar.</strong> Un elenco «Modalità in vigore» dice, per ciascuno, quale modalità vale, da quando e fino a quando.</li>
+</ul>
+</div>
+
+<h3>Ciò che nessuna modalità cambia</h3>
+
+<p>Le deroghe tolgono domande, non limiti. Con qualsiasi modalità:</p>
+
+<ul>
+ <li>il giro <strong>legge soltanto</strong>: uno strumento passa dalla porta solo se dichiara di leggere, e nel dubbio non passa;</li>
+ <li>l'azione è <strong>una sola</strong> per proposta, <strong>annullabile</strong>, e non è mai un invio né una condivisione verso l'esterno;</li>
+ <li>l'azione agisce <strong>sugli elementi mostrati</strong> nella scheda, senza rileggere e senza ripianificare;</li>
+ <li>Vaglio, permessi e politiche restano in vigore: un fine non autorizza nulla;</li>
+ <li>tutto resta scritto nel registro dei fini, e «Annulla», subito dopo, disfa l'azione.</li>
+</ul>
+
+<h1 id="cap6">6. Un esempio animato</h1>
+
+<p>L'animazione è una spiegazione: in Metnos non c'è una schermata così. Mostra un giro da sinistra a destra, lungo la linea del tempo: l'origine (un radar o una proposta), il giro in sola lettura, la soglia con l'azione preparata, la scheda che arriva, l'effetto. In alto si sceglie la modalità di approvazione, come nella pagina vera, e il flusso cambia di conseguenza. In basso stanno i comandi della simulazione: l'esempio, la risposta da simulare, «Un passo», la velocità.</p>
+
+<div class="tf" data-telos-flow data-lang="it"></div>
+<noscript><p class="callout note">L'animazione richiede JavaScript. Il video qui sotto mostra lo stesso flusso.</p></noscript>
+
+<p><strong>Le scene, in ordine</strong></p>
+<ol>
+ <li><strong>L'origine.</strong> Un radar acceso, chiesto dalla persona; oppure le proposte di Metnos, accese una volta.</li>
+ <li><strong>Il giro.</strong> All'orario Metnos esegue gli strumenti del piano, in sola lettura. Ciò che è già stato visto viene scartato.</li>
+ <li><strong>La soglia.</strong> Il primo strumento che cambierebbe qualcosa non viene eseguito: diventa l'azione preparata.</li>
+ <li><strong>La scheda.</strong> Che cosa è stato trovato, per quale fine, e che cosa succede col sì.</li>
+ <li><strong>La consegna.</strong> La scheda sta sempre nel pannello; se la persona lo ha scelto, viene spinta in chat e su Telegram.</li>
+ <li><strong>La risposta.</strong> Vale la prima: le altre copie si chiudono. Con un sì l'azione preparata parte. Con una deroga questa scena non c'è: l'azione parte e arriva la notizia, con «Annulla».</li>
+ <li><strong>Il registro.</strong> Tutto viene annotato, con l'ora, e l'utilità sale o scende con la risposta.</li>
+</ol>
+
+<figure class="tf-video">
+ <video controls preload="none" playsinline width="1180" height="1104" poster="/assets/telos-flow-it.png">
+  <source src="/assets/telos-flow-it.mp4" type="video/mp4">
+  <a href="/assets/telos-flow-it.mp4">Scarica il video (MP4)</a>
+ </video>
+ <figcaption><span class="tf-kind guide">Spiegazione · solo nella guida</span> Lo stesso flusso in video, in tre casi: un radar con «chiedi ogni volta» e risposta da Telegram; un radar in deroga, «fai e dimmelo»; una proposta di Metnos. <a href="/assets/telos-flow-it.mp4" download>Scarica il video (MP4)</a>.</figcaption>
+</figure>
+
+<h1 id="cap7">7. Le parole</h1>
+
+<div class="tf-scrollx">
+<table>
+<thead><tr><th>Parola</th><th>Significato</th></tr></thead>
+<tbody>
+<tr><td><strong>Fine</strong></td><td>Una direzione scritta dalla persona in <code>TELOS.md</code>, con un peso e una soglia.</td></tr>
+<tr><td><strong>Radar</strong></td><td>Una cosa che la persona chiede a Metnos di tenere d'occhio, a orario. La parola è la stessa in ogni lingua.</td></tr>
+<tr><td><strong>Proposta</strong></td><td>Una cosa che Metnos nota da solo e porta alla persona: un compito a orario, un radar da spegnere, un radar nuovo. Chiede sempre; ciò che prepara nasce spento e si attiva solo se la persona accetta.</td></tr>
+<tr><td><strong>Scheda</strong></td><td>Ciò che arriva alla persona, da un radar o da una proposta: che cosa è stato trovato, che cosa succede col sì, i pulsanti.</td></tr>
+<tr><td><strong>Giro</strong></td><td>Una esecuzione di un radar, o una lettura di Metnos nei propri registri. Legge soltanto.</td></tr>
+<tr><td><strong>Soglia</strong></td><td>Il controllo che, in un giro, lascia eseguire solo ciò che dichiara di leggere soltanto. Ogni dubbio vale come un no.</td></tr>
+<tr><td><strong>Azione preparata</strong></td><td>Il primo passo che cambierebbe qualcosa. Non viene eseguito: resta da parte, già legato a ciò che il giro ha trovato.</td></tr>
+<tr><td><strong>Riassunto</strong></td><td>Il messaggio che raccoglie le schede della giornata, ordinate secondo i fini.</td></tr>
+<tr><td><strong>Modalità di approvazione</strong></td><td>Quanto chiedere, dove e quando, per ciascun radar. La sceglie e la cambia la persona.</td></tr>
+<tr><td><strong>Deroga</strong></td><td>Una modalità con cui la persona rinuncia, per un radar, a confermare ogni volta. Le proposte non ne hanno.</td></tr>
+<tr><td><strong>Registro dei fini</strong></td><td>L'elenco di ciò che è stato guardato, proposto, risposto e fatto.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h1 id="cap8">8. Pagine collegate</h1>
+
+<ul>
+ <li><a href="telos.html">Telos e proposte di miglioramento</a>: ciò che Telos fa oggi.</li>
+ <li><a href="approval_ux.html">Flusso di approvazione</a>: come Metnos chiede una decisione per un passo di una richiesta.</li>
+ <li><a href="channel.html">Canali di conversazione</a>: chat web e Telegram.</li>
+ <li><a href="vaglio.html">Vaglio</a>: i controlli che precedono ogni esecuzione.</li>
+</ul>
+
+</body>
+</html>

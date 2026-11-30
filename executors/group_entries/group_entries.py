@@ -30,6 +30,12 @@ def invoke(args):
                 "error_code": "max_groups_invalid",
                 "error": _msg("ERR_ARG_NOT_INT", arg="max_groups")}
     groups = {}
+    declared = args.get("_from_step_group_values")
+    values = declared.get(key) if isinstance(declared, dict) else None
+    if isinstance(values, list):
+        for value in values:
+            identity = json.dumps(value, sort_keys=True, ensure_ascii=False)
+            groups.setdefault(identity, {GROUP_VALUE: value, "count": 0, "entries": []})
     found = False
     missing = 0
     for row in entries:

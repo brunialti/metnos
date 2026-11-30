@@ -258,6 +258,11 @@ operators are
 the semantic operators are
 <span data-entry-primitives="semantic">classify_entries,compare_entries,extract_entries,describe_entries</span>.</p>
 
+<p>When counting by a field, every value the producer declares as read appears
+even with zero rows: for example, a mailbox read without messages remains in the
+table and spreadsheet. An unread mailbox produces no zero; errors and incomplete
+reads stay reported. The total counts rows read; partial data stays reported.</p>
+
 <p>Classification applies the stated criterion to each row and asks the model
 for a short quote of the data it used. Metnos checks that the quote belongs to
 the same row and the class is allowed; this check alone does not guarantee a

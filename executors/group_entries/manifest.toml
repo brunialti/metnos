@@ -11,7 +11,7 @@ en = "SCOPO: splits rows by field, keeping all rows. PATTERN: group_entries(key=
 
 [code]
 files = ["group_entries.py"]
-digest = "sha256:ea4322246dabcef2046aeffff4d0e376d74b2a4767757511caab1a27b3e402b5"
+digest = "sha256:ab7c4621ecf3eb83d8b366f76a9e6b60da70f739e7b33950bee03b98421be4f9"
 
 [args]
 type = "object"
@@ -33,6 +33,14 @@ default = 1000
 [args.properties.max_groups.description]
 it = "Tetto dei gruppi restituiti; 0 significa nessun limite; available_total e truncated dichiarano gli eventuali gruppi non restituiti."
 en = "Returned group cap; 0 means no limit; available_total and truncated declare any groups not returned."
+
+[args.properties._from_step_group_values]
+type = "object"
+runtime_resolved = true
+from_result_key = "group_values"
+[args.properties._from_step_group_values.description]
+it = "Valori dei gruppi dichiarati dalla sorgente, iniettati dal runtime per la chiave effettiva di raggruppamento."
+en = "Group values declared by the source, injected by the runtime for the effective grouping key."
 
 [args.properties._from_step_truncated]
 type = "boolean"
