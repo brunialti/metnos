@@ -104,6 +104,13 @@ hint = ["classification"]
 name = "llm:online"
 hint = ["classification"]
 
+[execution]
+effect = "read_only"
+parallelism_class = 0
+resource_class = "llm"
+concurrency_key = "none"
+equivalence_gate = "unverified"
+
 [placement]
 scope = "server"
 device_ok = false

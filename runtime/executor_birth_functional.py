@@ -24,7 +24,7 @@ from test_runner import check_expect
 
 MAX_SOURCE_BYTES = 1024 * 1024
 MAX_CASE_BYTES = 128 * 1024
-MAX_SUPPORT_FILE_BYTES = 2 * 1024 * 1024
+MAX_SUPPORT_FILE_BYTES = 4 * 1024 * 1024
 MIN_CASES = 3
 MAX_CASES = 6
 # Only ordinary source helpers and the released public message seed. Never

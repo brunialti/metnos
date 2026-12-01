@@ -27,12 +27,12 @@ concurrency_key   = "none"
 equivalence_gate  = "verified"
 
 [description]
-it = "SCOPO: cerca file per pattern con visita ricorsiva parallela. PATTERN: find_files(base_path=\"/\", patterns=[\"*.jpg\"]). NON: list_dirs+filter_entries; get_files (lookup ID); ricerca di duplicati esatti (-> find_files_hash). OUT: entries=[{path,name,type,mime,kind,size,mtime}], conteggi e completezza della sorgente."
-en = "SCOPO: search files by pattern with a parallel recursive walk. PATTERN: find_files(base_path=\"/\", patterns=[\"*.jpg\"]). NON: list_dirs+filter_entries; get_files (ID lookup); exact duplicate search (-> find_files_hash). OUT: entries=[{path,name,type,mime,kind,size,mtime}], counts, and source completeness."
+it = "SCOPO: cerca file per pattern con visita ricorsiva parallela. PATTERN: find_files(base_path=\"/\", patterns=[\"*.jpg\"]). NON: list_dirs+filter_entries; get_files (lookup ID); ricerca di duplicati esatti (-> find_files_hash). OUT: entries=[{path,name,type,mime,kind,extension,size,mtime}], extension minuscola senza punto (vuota senza suffisso), conteggi e completezza della sorgente."
+en = "SCOPO: search files by pattern with a parallel recursive walk. PATTERN: find_files(base_path=\"/\", patterns=[\"*.jpg\"]). NON: list_dirs+filter_entries; get_files (ID lookup); exact duplicate search (-> find_files_hash). OUT: entries=[{path,name,type,mime,kind,extension,size,mtime}], lowercase extension without dot (empty without suffix), counts, and source completeness."
 
 [code]
 files  = ["find_files.py"]
-digest = "sha256:4823c1736c5714c247c0450baf041e302386c4ed625d074c7b56fba88ee4d78f"
+digest = "sha256:e20eb98c23f1965386c7f1de3c9b1fed1b1ad036faa842f69b5da649f642187c"
 
 [args]
 type     = "object"
@@ -132,7 +132,7 @@ schema_inline = """
   ok: bool,
   entries: Array<{
     path: str, name: str, type: str, mime: str,
-    kind: str, size: int, mtime: float
+    kind: str, extension: str, size: int, mtime: float
   }>,
   matches: Array<str>,
   ok_count: int,

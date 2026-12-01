@@ -2480,6 +2480,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
                 executor, execution_context,
             )
             _remote_env.update(_frozen_plan_environment)
+            from llm_invocation import child_model_environment
+            _remote_env.update(child_model_environment())
             if execution_context is not None:
                 _attempt_id = str(getattr(
                     execution_context, "attempt_id", "") or "")
@@ -2707,6 +2709,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # ModuleNotFoundError. Vedi caso live 29/4/2026 sera (move_messages errore in
     # esecuzione anche dopo birth tests verdi).
     env = os.environ.copy()
+    from llm_invocation import child_model_environment
+    env.update(child_model_environment())
     env.update(_mail_environment)
     env.pop("METNOS_ADMITTED_EXECUTORS_V1", None)
     if _admitted_dependencies:

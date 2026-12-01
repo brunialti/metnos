@@ -2612,6 +2612,7 @@ class Executor:
                  llm_call_fast: Optional[Callable] = None,
                  vaglio_judge: Optional[Callable] = None,
                  vaglio_guard: Optional[Callable] = None,
+                 invocation_policy: Optional[Callable] = None,
                  max_steps: int = DEFAULT_MAX_STEPS,
                  seed_steps: Optional[list] = None,
                  catalog: Optional[list] = None):
@@ -2623,6 +2624,9 @@ class Executor:
         # Guardia deterministica PRE-invoke (forbidden-path/shell). Distinta dal
         # giudice post-step `vaglio`: previene l'azione, non la blocca a valle.
         self.vaglio_guard = vaglio_guard
+        # Optional caller restriction, after canonical argument resolution and
+        # before skips/admission. It cannot grant an invocation or replace Vaglio.
+        self.invocation_policy = invocation_policy
         self.max_steps = max_steps
         # Seed-state (ADR 0177 M1): step pre-esistenti iniettati come history a
         # 0-offset PRIMA del primo step reale, così `from_step=1` li raggiunge.
@@ -2826,8 +2830,9 @@ class Executor:
                 break
 
             # Branching: skip se condizione step non passa
-            if not _step_condition_passes(
-                    step, result.steps, reference_steps=reference_steps):
+            condition_passes = _step_condition_passes(
+                step, result.steps, reference_steps=reference_steps)
+            if not condition_passes and self.invocation_policy is None:
                 empty_mutation_skipped |= _mutating_input_is_empty(
                     step, result.steps, reference_steps=reference_steps)
                 # Keep the plan position without recording an invocation or effect.
@@ -2922,6 +2927,9 @@ class Executor:
                 record(StepRun(
                     step_idx=len(result.steps) + 1, tool=step.tool,
                     args=_step_args, ok=False, latency_ms=0, result=_refusal))
+                if self.invocation_policy is not None:
+                    result.aborted_reason = f"step_{i+1}_contradictory_reference"
+                    break
                 continue
             # Resolve in ordine: from_step → stepref → fillers → runtime
             args = _resolve_from_step(
@@ -3051,6 +3059,7 @@ class Executor:
             # step produttore (bug q28: write_files(content_template=...) senza
             # from_step → 0 entries → write vuoto → ok=False).
             if (step.tool in _TEMPLATE_CONSUMERS and result.steps
+                    and not _has_explicit_from_step
                     and not args.get("entries") and not args.get("files")
                     and not args.get("paths") and not args.get("content")
                     and (any(args.get(_t) for _t in _TEMPLATE_ARGS)
@@ -3155,6 +3164,29 @@ class Executor:
                              "(query informativa, no deep-crawl intent)",
                              args.get("mode"))
                     args["mode"] = "default"
+
+            if self.invocation_policy is not None:
+                try:
+                    allowed, why = self.invocation_policy(
+                        _align_url_reader_jit(step.tool, args), args,
+                        reference_steps)
+                except Exception:
+                    allowed, why = False, "invocation_policy_failed"
+                if not allowed:
+                    record(StepRun(
+                        step_idx=i + 1, tool=step.tool, args=args,
+                        result={"ok": False, "error_class": "invocation_policy",
+                                "error": why}, ok=False, latency_ms=0))
+                    result.aborted_reason = f"step_{i+1}_invocation_policy"
+                    result.final_kind = "error"
+                    break
+                if not condition_passes:
+                    reference_steps.append(StepRun(
+                        step_idx=i + 1, tool=step.tool, args={},
+                        result={"entries": []}, ok=False, latency_ms=0,
+                        kind="skipped"))
+                    result.skipped_step_count += 1
+                    continue
 
             # Universal §7.3: describe_entries dopo step con attachments
             # immagini è ridondante (thumbnail parlano da soli). Skip per
@@ -3470,8 +3502,8 @@ class Executor:
                 tail.tool == "final_answer" or resolve_execution_effect(
                     self._catalog_map.get(tail.tool), tail.args or {}) == "read_only"
                 for tail in framework.steps[i + 1:])
-            if not _read_only_tail:
-                r = _normalize_list_outcome(r)
+            r = _normalize_list_outcome(
+                r, continuing=_read_only_tail and bool(r.get("ok")))
             # Cattura scope-arg: ultimo valore usato → default per il giro dopo
             # (§7.9, no LLM). Vedi args_resolver.remember_scope_args.
             if isinstance(r, dict) and r.get("ok"):

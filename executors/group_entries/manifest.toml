@@ -5,6 +5,13 @@ version = "0.2.0"
 author = "Roberto Brunialti"
 affinity = ["raggruppa", "partiziona", "group", "partition", "per account", "per mittente", "per sender"]
 
+[execution]
+effect = "read_only"
+parallelism_class = 0
+resource_class = "cpu"
+concurrency_key = "none"
+equivalence_gate = "unverified"
+
 [description]
 it = "SCOPO: divide righe per campo, senza scarti. PATTERN: group_entries(key='account', from_step=N). NON: unire -> merge_entries; conflitti -> compare_lists; una riga per valore -> sort_entries(group_by,top=1); calcoli -> compute_entries. OUT: entries=[{group_value, count, entries}], group_key, key_found, missing_key_count, available_total, truncated."
 en = "SCOPO: splits rows by field, keeping all rows. PATTERN: group_entries(key='account', from_step=N). NON: join -> merge_entries; conflicts -> compare_lists; one row per value -> sort_entries(group_by,top=1); calculations -> compute_entries. OUT: entries=[{group_value, count, entries}], group_key, key_found, missing_key_count, available_total, truncated."

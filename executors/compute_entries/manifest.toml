@@ -11,6 +11,13 @@ affinity        = ["compute", "calcola", "computa", "max", "min", "avg", "media"
 revertible      = false
 lifecycle       = "active"
 
+[execution]
+effect = "read_only"
+parallelism_class = 0
+resource_class = "cpu"
+concurrency_key = "none"
+equivalence_gate = "unverified"
+
 [description]
 it = "SCOPO: calcola max/min/avg/sum/count/count_distinct per gruppo o lista. PATTERN: compute_entries(key='val', op='max'). NON: gruppi -> group_entries; unire -> merge_entries; ordinare -> sort_entries; filtri -> filter_entries. OUT: entries=[{group_value?, op, value, count, metadati numerici}], total (stessa operazione sull'unione delle righe), group_key?, op, count_input."
 en = "SCOPO: computes max/min/avg/sum/count/count_distinct per group or list. PATTERN: compute_entries(key='val', op='max'). NON: groups -> group_entries; join -> merge_entries; sort -> sort_entries; filters -> filter_entries. OUT: entries=[{group_value?, op, value, count, numeric metadata}], total (same operation on the union of raw rows), group_key?, op, count_input."

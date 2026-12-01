@@ -270,10 +270,13 @@ class TemporaryStorage:
         return paths
 
     def busy(self, owner, workload_id):
+        # Restrict to this job before inspecting attempts. The existing unique
+        # (owner_user_id, unit_id, number) index avoids rescanning owner history.
         return self.store._connection.execute("""
-            SELECT 1 FROM revisions r JOIN units u
+            SELECT 1 FROM revisions r CROSS JOIN units u
               ON u.owner_user_id=r.owner_user_id AND u.revision_id=r.id
-            JOIN attempts a ON a.owner_user_id=u.owner_user_id AND a.unit_id=u.id
+            CROSS JOIN attempts a INDEXED BY sqlite_autoindex_attempts_2
+              ON a.owner_user_id=u.owner_user_id AND a.unit_id=u.id
             WHERE r.owner_user_id=? AND r.workload_id=?
               AND a.state IN ('leased', 'running') LIMIT 1
         """, (owner, workload_id)).fetchone() is not None

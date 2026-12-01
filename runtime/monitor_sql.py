@@ -95,7 +95,9 @@ class StatisticalReader:
                 "scoped_calls AS (SELECT c.*,s.request_id, "
                 "json_extract(s.payload,'$.event')='unattributed' AS unattributed "
                 "FROM calls c JOIN segments s ON s.segment_id=c.segment_id "
-                "LEFT JOIN latest r ON r.request_id=s.request_id WHERE " + " AND ".join(calls) + ") ")
+                "LEFT JOIN requests r ON r.request_id=s.request_id AND r.revision="
+                "(SELECT MAX(v.revision) FROM requests v WHERE v.request_id=s.request_id "
+                "AND v.revision<=:revision) WHERE " + " AND ".join(calls) + ") ")
 
     def _rows(self, sql, **params):
         return [dict(row) for row in self.connection.execute(self._scope() + sql,

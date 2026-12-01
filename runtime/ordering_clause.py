@@ -158,8 +158,8 @@ _FIELD_CANDIDATES: dict[str, tuple[str, ...]] = {
     "size": ("size", "bytes", "size_bytes", "total_bytes", "file_size"),
     "subject": ("subject", "title", "name"),
     "name": ("name", "title", "basename", "filename", "path"),
-    "type": ("kind", "type", "content_type", "format", "ext",
-             "extension", "mimetype"),
+    "type": ("kind", "type", "content_type", "format", "mimetype"),
+    "extension": ("extension",),
     "folder": ("folder", "dir", "parent", "directory"),
     "status": ("status", "state"),
     "author": ("author", "from", "sender", "user"),
@@ -239,7 +239,7 @@ def resolve_field(key_text: str, entries: list) -> Optional[str]:
     for family, candidates in _FIELD_CANDIDATES.items():
         synonyms = {str(item).casefold()
                     for item in aliases.get(family, ())}
-        if tokens & synonyms:
+        if tokens & synonyms or kt in candidates:
             for cand in candidates:
                 if cand in keys:
                     return keys[cand]
@@ -455,8 +455,29 @@ def apply_to_framework(framework, query: str, catalog_names=None):
 
     if clause["mode"] == "group" and "compute_entries" in tools:
         p = tools.index("compute_entries")
-        if "group_entries" in tools[:p] or (catalog_names is not None
-                                             and "group_entries" not in catalog_names):
+        if "group_entries" in tools[:p]:
+            source = new_steps[p].args.get("from_step", p)
+            if (not clause.get("count") or not isinstance(source, int)
+                    or not 1 <= source <= p
+                    or new_steps[source - 1].tool != "group_entries"):
+                return framework
+            if new_steps[source - 1].args.get(ORDERING_MARKER):
+                return framework
+            aliases = (_parser_lex.load_family("ordering") or {}).get(
+                "parser.ordering.field_alias", {})
+            key = clause["key_text"]
+            for family, candidates in _FIELD_CANDIDATES.items():
+                if key in aliases.get(family, ()) or key in candidates:
+                    key = candidates[0]
+                    break
+            grouping = new_steps[source - 1]
+            if grouping.args.get("key") == key:
+                return framework
+            grouping.args.update(key=key, **{ORDERING_MARKER: True})
+            return _FW(steps=new_steps, fillers=framework.fillers,
+                       final_message=final_message,
+                       runtime_step_cap=int(getattr(framework, "runtime_step_cap", 0) or 0))
+        if catalog_names is not None and "group_entries" not in catalog_names:
             return framework
         source = new_steps[p].args.get("from_step", p)
         if not isinstance(source, int) or not 1 <= source <= p:

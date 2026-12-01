@@ -11,6 +11,13 @@ affinity        = ["sort", "ordina", "ordinare", "sort_by", "rank", "classifica"
 revertible      = false
 lifecycle       = "active"
 
+[execution]
+effect = "read_only"
+parallelism_class = 0
+resource_class = "cpu"
+concurrency_key = "none"
+equivalence_gate = "unverified"
+
 [description]
 it = "SCOPO: ordina: primi N, grandi/recenti/vecchi, per gruppo. PATTERN: sort_entries(entries=[...], by='size', desc=true, top=3). NON: ordine persistente; aggregati -> compute_entries; filtri -> filter_entries; sottoliste -> group_entries. OUT: {entries,count,total_input,sorted_by,desc,grouped_by,truncated}."
 en = "SCOPO: sorts entries: first N, largest/recent/oldest, per group. PATTERN: sort_entries(entries=[...], by='size', desc=true, top=3). NON: persistent order; aggregates -> compute_entries; filters -> filter_entries; sublists -> group_entries. OUT: {entries,count,total_input,sorted_by,desc,grouped_by,truncated}."

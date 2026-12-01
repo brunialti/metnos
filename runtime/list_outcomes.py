@@ -23,11 +23,12 @@ def reasons(rows):
                      for name, count in sorted(groups.items()))
 
 
-def normalize(value):
+def normalize(value, *, continuing=False):
     """Show confirmed counts without changing the authoritative result status.
 
     The counts are the tool's confirmed counts. Results without a vector
     receipt, or without a successful item, retain their original semantics.
+    A continuing read keeps the notice without claiming to be the final answer.
     """
     if not isinstance(value, dict): return value
     done, failed = value.get("ok_count"), value.get("fail_count")
@@ -45,6 +46,7 @@ def normalize(value):
         text += " " + message("MSG_LIST_UNREPORTED", count=failed-reported)
         if value.get("_list_unreported_reason"):
             text += " " + value["_list_unreported_reason"]
-    result = {**value, "partial": True, "final_message_hint": text,
-              "_list_partial_notice": text}
+    result = {**value, "partial": True, "_list_partial_notice": text}
+    if not continuing:
+        result["final_message_hint"] = text
     return result

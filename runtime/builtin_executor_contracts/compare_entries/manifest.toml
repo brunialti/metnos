@@ -71,6 +71,13 @@ schema_inline = "{ok: bool, entries: Array<object>, used?: int, error?: str, err
 name = "compute:pure"
 hint = ["semantic_similarity"]
 
+[execution]
+effect = "read_only"
+parallelism_class = 0
+resource_class = "cpu"
+concurrency_key = "none"
+equivalence_gate = "unverified"
+
 [placement]
 scope = "server"
 device_ok = false

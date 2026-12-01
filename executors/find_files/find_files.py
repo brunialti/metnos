@@ -58,7 +58,14 @@ def invoke(args):
     if backend is None:
         return {"ok": False,
                 "error": _msg("ERR_NOT_APPLICABLE", what=f"client '{client}'")}
-    return backend.find(args)
+    result = backend.find(args)
+    for entry in result.get("entries", []):
+        if isinstance(entry, dict):
+            name = entry.get("name") or entry.get("path") or ""
+            entry["extension"] = (Path(name).suffix[1:].lower()
+                                  if entry.get("type", entry.get("kind")) not in ("dir", "symlink")
+                                  else "")
+    return result
 
 
 def main():

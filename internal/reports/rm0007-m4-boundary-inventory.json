@@ -1,6 +1,6 @@
 {
   "schema": "metnos.contract-boundary-inventory/2",
-  "source_census": "sha256:7ae65d79d3bddf69065f9072fcb364a28242fdeefecce63209d66bd3c85443ce",
+  "source_census": "sha256:d44414fcbb763dbe669d61438bf2f40fb0bbdd496fd40ea84d0fa1ae3656d3e0",
   "scan_roots": [
     "runtime",
     "install",
@@ -4689,6 +4689,16 @@
     {
       "path": "runtime/proposals_cleanup.py",
       "scope": "auto_decay_legacy_orphan_mnests",
+      "role": "live_reader",
+      "capabilities": [
+        "live_artifact_read"
+      ],
+      "destination": "verified live catalog, immutable store, or live artifact boundary only",
+      "phase": "M4"
+    },
+    {
+      "path": "runtime/read_only_run.py",
+      "scope": "run_read_only_plan",
       "role": "live_reader",
       "capabilities": [
         "live_artifact_read"

@@ -1225,6 +1225,13 @@ class StubProvider:
         )
 
 
+def provider_mode(name):
+    """The provider adapter's declared mode, also for transports without a client."""
+    adapter = {"llamacpp": LlamaCppProvider, "anthropic": AnthropicProvider,
+               "openai": OpenAIProvider, "stub": StubProvider}.get(name)
+    return getattr(adapter, "mode", None)
+
+
 def make_provider_from_spec(spec):
     """Costruisce un provider da una spec dict {provider, model, ...}.
 
@@ -1234,6 +1241,7 @@ def make_provider_from_spec(spec):
     """
     # ADR 0146: il provider locale predefinito è llama.cpp.
     p = spec.get("provider", "llamacpp")
+    _monitor.require_model_mode(provider_mode(p))
     # `endpoint` and `base_url` are aliases — tiers are abstract bindings and a
     # user config may use either name for the local server URL.
     endpoint = spec.get("endpoint") or spec.get("base_url")
