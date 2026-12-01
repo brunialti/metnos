@@ -1,6 +1,7 @@
 """Shared bootstrap and non-empty-suite gate for public portable tests."""
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -29,6 +30,13 @@ def pytest_sessionstart(session: pytest.Session) -> None:
             base.parent, "pytest-", 0, cutoff))
 
     def remove_work():
+        # Windows cannot unlink a log still held by the session's runtime logger.
+        logger = logging.getLogger("metnos")
+        for handler in tuple(logger.handlers):
+            if (isinstance(handler, logging.FileHandler)
+                    and Path(handler.baseFilename).is_relative_to(base)):
+                logger.removeHandler(handler)
+                handler.close()
         rm_rf(base)
         if base.exists():
             raise OSError(f"Portable test work was not removed: {base}")
