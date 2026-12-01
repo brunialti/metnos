@@ -62,9 +62,7 @@ def invoke(args):
     for entry in result.get("entries", []):
         if isinstance(entry, dict):
             name = entry.get("name") or entry.get("path") or ""
-            entry["extension"] = (Path(name).suffix[1:].lower()
-                                  if entry.get("type", entry.get("kind")) not in ("dir", "symlink")
-                                  else "")
+            entry["extension"] = local._extension_for(name, entry.get("type", entry.get("kind")))
     return result
 
 

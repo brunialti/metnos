@@ -133,13 +133,14 @@ def search(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
             break
         items.extend(page["entries"])
         more = page.get("more") is True
-    from backends.files.local import _kind_for, _mime_for
+    from backends.files.local import _extension_for, _kind_for, _mime_for
     items.sort(key=lambda item: (item["name"].casefold(), item["path"]))
     entries = []
     for item in items[:wanted]:
         mime = _mime_for(item["name"]) if item["type"] == "file" else ""
         entries.append({"path": item["path"], "name": item["name"], "type": item["type"], "mime": mime,
                         "kind": _kind_for(mime) if item["type"] == "file" else item["type"],
+                        "extension": _extension_for(item["name"], item["type"]),
                         "size": int(item["size"]), "mtime": float(item["mtime_epoch"])})
     skipped = found.get("skipped", [])
     counted = found.get("counted") is True

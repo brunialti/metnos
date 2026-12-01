@@ -854,6 +854,10 @@ def _mime_for(name: str) -> str:
     return mt or "application/octet-stream"
 
 
+def _extension_for(name: str, entry_type: str) -> str:
+    return "" if entry_type in ("dir", "symlink") else Path(name).suffix[1:].lower()
+
+
 def _kind_for(mime: str) -> str:
     for kind, prefixes in _KIND_PREFIX.items():
         if any(mime.startswith(pref) for pref in prefixes):
