@@ -1090,9 +1090,17 @@ def _deliver_one(entry: dict, store) -> str:
             # The rest runs once: a pass that dies half way is told, not redone.
             _mark(entry["workload_id"], CONTINUING)
             _AT_WORK.add(entry["workload_id"])
+
+            def answer_and_push():
+                # Completion binds the turn to the current Monitor segment:
+                # keep delivery inside the resumed turn, before restoring
+                # the scheduler's surrounding context.
+                turn = _answer_with_the_rest(entry, results[0], lost=lost)
+                _mark(entry["workload_id"], DONE, answer_turn_id=turn.turn_id)
+                return _push(entry, turn, title=request_title(entry))
+
             try:
-                turn = _as_a_turn_of(entry, lambda: _answer_with_the_rest(
-                    entry, results[0], lost=lost))
+                return _as_a_turn_of(entry, answer_and_push)
             finally:
                 _AT_WORK.discard(entry["workload_id"])
         else:

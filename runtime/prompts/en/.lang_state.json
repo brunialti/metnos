@@ -30,9 +30,9 @@
     "version_hash": "sha256:f0172418bcba72311bcae0c96ca9aadd525c28b3852675c6d675fe400cb09bf3"
   },
   "describe_entries_by_relevance": {
-    "source_hash": "sha256:3a74109b279717c50684b1f8c866d1bc48466efb3c446cd24af548b8f434378c",
+    "source_hash": "sha256:67cc6803c60580dceb5a72312baa61257d38e5d827e27b2cff604707fb4c664f",
     "source_lang": "it",
-    "version_hash": "sha256:bbbbbb737a90b31fa1d18d43ed40505301c632fb34cb9648a082dad27c400280"
+    "version_hash": "sha256:5d2599e12ee9834590c7c7ee4ee89090469982f4c35894cd8a2885aeffe6990e"
   },
   "describe_entries_compact": {
     "source_hash": "sha256:eeed3e88f52664f3179d53f1ad07e02d47aa1ea59aad44e0673c1c46424d48c8",

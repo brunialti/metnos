@@ -9,6 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSLATIONS = {
+    "MSG_CATALOG_UPDATING": (
+        "Metnos si sta aggiornando: riprova fra qualche minuto.",
+        "Metnos is updating: try again in a few minutes."),
     "ERR_LOCAL_MODEL_UNAVAILABLE": (
         "Il modello locale è occupato", "The local model is busy"),
     "MSG_CHAT_FB_RETRY_LATER": (

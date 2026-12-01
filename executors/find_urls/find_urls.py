@@ -1299,11 +1299,16 @@ def _invoke_default(args: dict) -> dict:
         discarded_count = 0
         if news_topic is not None:
             relevant = []
+            seen_titles = set()
             for candidate in candidates_full:
                 parsed = urllib.parse.urlsplit(candidate["url"])
                 words = set(_tokenize(candidate.get("title", "") + " " + urllib.parse.unquote(parsed.path)))
-                if parsed.path.strip("/") and words.intersection(news_topic):
+                title = " ".join((candidate.get("title") or "").split()).casefold()
+                if (parsed.path.strip("/") and words.intersection(news_topic)
+                        and (not title or title not in seen_titles)):
                     relevant.append(candidate)
+                    if title:
+                        seen_titles.add(title)
                 else:
                     discarded_count += 1
             candidates_full = relevant

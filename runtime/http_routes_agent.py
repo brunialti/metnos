@@ -1928,6 +1928,13 @@ async def _turn_with_usage(request: web.Request) -> web.Response:
                             redacted_fields)
 
 
+def _catalog_update_error(error: Exception) -> dict | None:
+    from contract_store import ContractStoreError
+    if isinstance(error, ContractStoreError) and error.code == "catalog_lock_timeout":
+        return {"message": _msg("MSG_CATALOG_UPDATING"), "error_class": "catalog_updating"}
+    return None
+
+
 async def _turn_json(request: web.Request, agent_runtime, query: str, actor: str,
                      user_id: str, conv_id: str,
                      sender_id: str, original_for_pending: str,
@@ -1939,19 +1946,26 @@ async def _turn_json(request: web.Request, agent_runtime, query: str, actor: str
     except TurnPoolBusy:
         return _turn_busy_response()
     refs = list(reference_images or [])
-    log_obj = await _run_turn_reserved(
-        request, reservation,
-        lambda: agent_runtime.run_turn(
-            query, actor=actor, channel="http",
-            owner_user_id=user_id,
-            conversation_id=conv_id,
-            source_request_id=_http_source_request_id(request),
-            reference_images=refs or None,
-            credential_meta=credential_meta,
-            credentials_prepared=True,
-            redacted_fields=redacted_fields,
-        ),
-    )
+    try:
+        log_obj = await _run_turn_reserved(
+            request, reservation,
+            lambda: agent_runtime.run_turn(
+                query, actor=actor, channel="http",
+                owner_user_id=user_id,
+                conversation_id=conv_id,
+                source_request_id=_http_source_request_id(request),
+                reference_images=refs or None,
+                credential_meta=credential_meta,
+                credentials_prepared=True,
+                redacted_fields=redacted_fields,
+            ),
+        )
+    except Exception as ex:
+        payload = _catalog_update_error(ex)
+        if payload is None:
+            raise
+        log.exception("turn JSON catalog unavailable")
+        return _error(503, payload["error_class"], payload["message"])
     _save_cap_pending_if_any(
         sender_id, original_for_pending, log_obj,
         owner_user_id=user_id)
@@ -2044,7 +2058,7 @@ async def _turn_sse(request: web.Request, agent_runtime,
             "final", _build_final_event_payload(log_obj, admin_key))
     except Exception as e:
         log.exception("turn SSE error")
-        await progress._emit("error", {"message": str(e)})
+        await progress._emit("error", _catalog_update_error(e) or {"message": str(e)})
     finally:
         ka_task.cancel()
         try:
@@ -3812,7 +3826,7 @@ async def turn_submit(request: web.Request) -> web.Response:
         except Exception as ex:
             _monitor.set_outcome("error")
             log.exception("turn_submit run failed: %s", turn_id)
-            event_log.append(turn_id, "error", {
+            event_log.append(turn_id, "error", _catalog_update_error(ex) or {
                 "message": str(ex),
                 "type": type(ex).__name__,
             })

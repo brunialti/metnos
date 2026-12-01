@@ -130,6 +130,7 @@ async def _serve(request, *, data=False, export=False):
     try:
         payload = await asyncio.to_thread(_read, dict(request.query), view, request_id)
     except ValueError as exc:
+        log.exception("Monitor reader rejected the request")
         return _error(400, str(exc), messages.get("UI_MONITOR_READ_ERROR"))
     except Exception:
         log.exception("Monitor reader failed")

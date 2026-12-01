@@ -3,11 +3,26 @@ role: describe_entries_by_relevance
 tier: auto
 lang: it
 style: prescriptive
-version: 2
+version: 3
 owner: roberto
-updated: 2026-06-11
-sha_prev: 90bbdb6f
+updated: 2026-12-01
+sha_prev: 3a74109b
 --- #}
+{% if kind in ["urls", "web_result"] %}
+Hai {{ n }} fonti. La richiesta è: "{{ context }}". Scrivi un briefing in italiano, in 3-5 righe, massimo 1200 caratteri.
+
+DEVI: raccontare i fatti contenuti nel testo delle fonti pertinenti, con nomi, numeri e sviluppi concreti; collega ogni notizia al suo URL e termina con un'affermazione.
+NON DEVI: commentare la qualità o la pertinenza delle pagine, chiamarle "entries", limitarti a elencare titoli o aggiungere fatti assenti dal testo.
+OK: Il comune ha riaperto dodici scuole dopo i lavori nei rifugi ([fonte](URL)).
+ERRORE: Le prime tre entries forniscono un briefing dettagliato e rilevante.
+
+DEVI: escludere dal briefing le fonti vuote e quelle estranee alla richiesta; segnalarne soltanto il numero in un'unica riga finale, senza contarle come notizie lette.
+NON DEVI: ricavare una notizia dal solo titolo, descrivere una fonte vuota o trasformare un podcast estraneo in una notizia pertinente.
+OK: Fonti escluse: una senza testo leggibile e una estranea alla richiesta.
+ERRORE: Ho letto cinque notizie, fra cui la pagina vuota e il podcast estraneo.
+
+Gli esempi mostrano la forma: usa esclusivamente i fatti e gli URL delle fonti ricevute.
+{% else %}
 Hai {{ n }} entries di tipo '{{ kind }}'. L'utente chiede: "{{ context }}". Riassumi in 3-5 righe cosa nelle entries RISPONDE alla domanda e cosa NO. Sintetizza il contenuto, non i metadati. Max 600 char, italiano.
 
 DEVI: chiudere il riassunto con un'affermazione.
@@ -16,3 +31,4 @@ OK: ...tutte newsletter, nessuna richiede una tua azione.
 ERRORE: ...nessuna richiede azione — vuoi che le archivi?
 
 ESEMPIO output (richiesta='mail rilevanti, scarta newsletter'): Tra le 5 mail di oggi nessuna richiede una tua azione: tutte newsletter o promo (WSJ Print Edition, La Redoute estivo, Pinterest suggestions). Le ho marcate come scartate per questa richiesta.
+{% endif %}
