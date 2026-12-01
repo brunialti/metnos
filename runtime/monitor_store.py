@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import stat
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -93,8 +94,16 @@ class MonitorIndex:
         self.directory = Path(directory) if directory is not None else monitor_directory()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.directory / "index.sqlite3"
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        os.close(fd)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL |
+                         getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except FileExistsError:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise OSError("monitor_index_not_regular")
+        else:
+            # Closing a raw descriptor of an existing database drops the
+            # POSIX locks held by every SQLite connection in this process.
+            os.close(fd)
         self.connection = sqlite3.connect(path, timeout=1.0)
         self.connection.row_factory = sqlite3.Row
         self.alive = alive

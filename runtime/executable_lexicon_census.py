@@ -544,7 +544,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'monitor_metrics.py': ('9faf6c45ee7d439363d21cf6665beb8e533beb4f698eda250447538e218b6642', (('comparison', 5), ('helper-argument', 2), ('iteration', 3), ('membership', 4))),
     'monitor_requests.py': ('3805565f318f3e71d613921d171c359240cf76289b7301737c7c8eb8ea4c0bd2', (('comparison', 5), ('iteration', 1), ('membership', 1))),
     'monitor_sql.py': ('2513fe6cc431bdb48ec158ede8fe02758501bce83e8c9bf40e98bfd01dc5614b', (('comparison', 6), ('iteration', 18), ('membership', 2))),
-    'monitor_store.py': ('39a812136ba4c808d17421ff4c935ea416fd63e86a87e2f7c96ff575a5c0b5bd', (('comparison', 5), ('helper-argument', 1), ('iteration', 6), ('membership', 5))),
+    'monitor_store.py': ('485f9911f2a037035a291c7fb9c32ee263553328b14233b6355301658b9a06ae', (('comparison', 5), ('helper-argument', 1), ('iteration', 6), ('membership', 5))),
     'monitor_views.py': ('51af957f70046fe0d4b1b5320ea74c26bea054785531d28eb5209b48e673a24f', (('comparison', 7), ('helper-argument', 3), ('iteration', 10), ('membership', 5))),
     'native_threads.py': ('4b9e8da1e3a363ed0e40ec6bee1f5ade63dca182650c29d3e8259b990d191905', (('comparison', 2), ('prefix-suffix', 1))),
     'network_targets.py': ('a3d21f4999d0b69e7516dd55f46d520ae90d67e7ad7eea74bed7a6dd944f809b', (('comparison', 1),)),
