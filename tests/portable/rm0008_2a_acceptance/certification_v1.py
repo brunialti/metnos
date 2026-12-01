@@ -79,6 +79,12 @@ _REVIEWED_PORTABLE_SUPPORT_GIT_EDGE = (
     ("100644", "255ae1beaceec12cfd9ae81a7484e95a62f07309"),
     ("100644", "35e241c8b000622eb563721c5cd462d1bb367cc6"),
 )
+# S-130 A cleanup, read and accepted by the reviewer on 1/12/2026 at 10:34.
+# Bind only that exact support file; collection and acceptance cells are unchanged.
+_REVIEWED_PORTABLE_CLEANUP_GIT_EDGE = (
+    ("100644", "255ae1beaceec12cfd9ae81a7484e95a62f07309"),
+    ("100644", "da7d2b68a2f3a1a8e39319fd1393f76a0995b1bc"),
+)
 # Reviewed locked import dependencies for the installer, schema validation and
 # native TurnLog's shared observed-date parser (a071c73c, 10aba165, 8ed8e3df).
 # The parser uses the existing runtime python-dateutil lock; cells stay fixed.
@@ -89,13 +95,13 @@ _REVIEWED_PORTABLE_REQUIREMENTS_GIT_EDGE = (
 _EFFECTIVE_PYTEST_SUPPORT_SHA256 = {
     "conftest.py": "c31a567f781dcbd3e1ce06c67c901a1b3be07c21a5d8c4030cc8bf262a753015",
     "tests/portable/conftest.py": (
-        "66b6e0cbc2106c44de296871b37ecc06c7e7c95d3dbcaf6d846ff64526601a5f"
+        "2c1a38c1cfb6688ac1b56d5c2e9f7ff3fbf80b5f7277882cd29d042a684f65ad"
     ),
     "tests/runtime/conftest.py": (
         # Reviewed isolation of ownership, signed builtin contracts and turn
         # logs, pytest-owned lifecycle and opt-in Frontier calls (8c35bf77,
         # 03dd0123). No outcome or collection bypass.
-        "b8d1b109e9fe7441b7c86dd9a27e90dc2ef4cac288c340174d032762856ef686"
+        "3998f8e3663dd42a2c63e32513ae0619bc38c5f40bdc3b83c43990c8e8578aa4"
     ),
     "tests/windows_identity/conftest.py": (
         "856572740b3f2246296ba064168da30894092e690ab5c65d1b0ea159029768b3"
@@ -2778,7 +2784,7 @@ def _validate_reviewed_acceptance_tree_evolution(
     portable_support = "tests/portable/conftest.py"
     if portable_support in changed and (
         source_tree[portable_support], current_tree[portable_support],
-    ) == _REVIEWED_PORTABLE_SUPPORT_GIT_EDGE:
+    ) in (_REVIEWED_PORTABLE_SUPPORT_GIT_EDGE, _REVIEWED_PORTABLE_CLEANUP_GIT_EDGE):
         changed.remove(portable_support)
     requirements = "tests/portable/requirements.txt"
     if requirements in changed and (
