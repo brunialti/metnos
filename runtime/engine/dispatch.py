@@ -52,6 +52,7 @@ from .turn_diagnostics import collect as _collect_turn, observe as _turn_measure
 log = logging.getLogger(__name__)
 
 _PLANNING_MEASURE = ContextVar("planning_measure_scope", default=None)
+_PARTITION_LOCAL_OWNER = ContextVar("partition_local_owner", default="")
 
 
 class _MeasureObserverFailed(BaseException):
@@ -7543,7 +7544,8 @@ def _partition_plan_to_served_form(framework: Framework,
     """Normalize partition plans; a disproved destination is a terminal refusal."""
     try:
         from .partition_plans import normalize_partition_plan
-        return normalize_partition_plan(framework, catalog, query=query)
+        return normalize_partition_plan(
+            framework, catalog, query=query, owner=_PARTITION_LOCAL_OWNER.get())
     except PartitionDestinationError as exc:
         exc.framework = framework
         raise
@@ -7557,6 +7559,9 @@ def _partition_destination_boundary(run):
     @wraps(run)
     def guarded(*args, **kwargs):
         started_at = time.time()
+        context = kwargs.get("runtime_ctx") or {}
+        owner = "" if context.get("target_device") else str(context.get("owner_user_id") or "")
+        token = _PARTITION_LOCAL_OWNER.set(owner)
         try:
             return run(*args, **kwargs)
         except PartitionDestinationError as exc:
@@ -7571,6 +7576,8 @@ def _partition_destination_boundary(run):
                                 if framework is not None else ""),
                 elapsed_ms=int((time.time() - started_at) * 1000),
                 error_class="wrong_args")
+        finally:
+            _PARTITION_LOCAL_OWNER.reset(token)
     return guarded
 
 

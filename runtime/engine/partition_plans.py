@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path, PureWindowsPath
+from sqlite3 import Error as SQLiteError
 from typing import Optional
 
 import partitioned_runs
@@ -155,23 +157,39 @@ def _parent_of_children(text: str) -> Optional[str]:
     return None
 
 
-def _a_parent(text: str) -> Optional[str]:
-    """A folder named without patterns, without its trailing separators."""
+def _a_parent(text: str, *, owner: str = "") -> Optional[str]:
+    """A literal folder, with metacharacters only in a readable exact name."""
     text = text.rstrip("/\\") or text
-    return text if text and not set("*?[") & set(text) else None
+    if not text or not set("*?[") & set(text):
+        return text or None
+    if not owner or PureWindowsPath(text).is_absolute():
+        return None
+    if text.startswith("~") and not text.startswith("~/"):
+        return None
+    from filesystem_io import reserved
+    from filesystem_permissions import require
+    from server_filesystem import place
+
+    try:
+        resolved = place(owner, text)
+        reserved(resolved)
+        require(owner, "server", resolved, "read", directory=True)
+        return text if Path(resolved).is_dir() else None
+    except (OSError, ValueError, RuntimeError, SQLiteError):
+        return None
 
 
-def _every_child_of(value: object) -> Optional[str]:
+def _every_child_of(value: object, *, owner: str = "") -> Optional[str]:
     """The parent whose children this literal value names, or None."""
     if isinstance(value, list) and len(value) == 1:
         value = value[0]
     if not isinstance(value, str) or "${" in value:
         return None
     parent = _parent_of_children(value.strip())
-    return _a_parent(parent) if parent else None
+    return _a_parent(parent, owner=owner) if parent else None
 
 
-def _immediate_folders_of(step: StepSpec, executor: object) -> Optional[str]:
+def _immediate_folders_of(step: StepSpec, executor: object, *, owner: str = "") -> Optional[str]:
     """The parent whose immediate folders this step lists, or None."""
     name = str(step.tool or "").split("_")
     if (len(name) != 2 or name[0] not in _LISTING_VERBS
@@ -201,7 +219,7 @@ def _immediate_folders_of(step: StepSpec, executor: object) -> Optional[str]:
         return None
     # The planner sometimes writes the children of the parent as the parent.
     children = _parent_of_children(parent)
-    return _a_parent(parent if children is None else children)
+    return _a_parent(parent if children is None else children, owner=owner)
 
 
 def _listed_by(value: object) -> Optional[int]:
@@ -342,15 +360,17 @@ def _lift_traversal(args: dict, policy: dict) -> Optional[dict]:
 
 
 def normalize_partition_plan(framework: Framework,
-                             catalog: Optional[list], *, query: str = "") -> Framework:
+                             catalog: Optional[list], *, query: str = "",
+                             owner: str = "") -> Framework:
     steps = list(getattr(framework, "steps", None) or [])
     if not steps or not catalog:
         return framework
     by_name = {getattr(item, "name", None): item for item in catalog}
-    listings = {index: parent for index, step in enumerate(steps, 1)
-                if (parent := _immediate_folders_of(step, by_name.get(step.tool)))}
-    changed = False
     separate = _separate_comparisons(query)
+    listings = {index: parent for index, step in enumerate(steps, 1)
+                if (parent := _immediate_folders_of(
+                    step, by_name.get(step.tool), owner=owner if not separate else ""))}
+    changed = False
     # Partitioned step -> the listing step it took its folders from, if any.
     partitioned: dict[int, Optional[int]] = {}
     comparisons: set[int] = set()
@@ -360,24 +380,30 @@ def normalize_partition_plan(framework: Framework,
         if policy is None or args is None:
             continue
         arg, list_arg = policy["arg"], policy["list_arg"]
+        independent = policy.get("union") == "exact" or separate
+        # A closed list cannot represent metacharacters in a parent name.
+        literal_owner = "" if independent else owner
         source = _listed_by(args.get(list_arg))
         if source is None and args.get(list_arg) in (None, [], ""):
             source = _listed_by(args.get(arg))
             if source is None and isinstance(args.get("from_step"), int):
                 source = args["from_step"]
         parent = listings.get(source) if source is not None and source < index else None
+        if parent is not None and independent:
+            parent = _a_parent(parent)
         if parent is None:
-            parent = _every_child_of(args.get(list_arg))
+            parent = _every_child_of(args.get(list_arg), owner=literal_owner)
         lifting_root = parent is not None
         if parent is None and args.get("group_by") == "first_level":
-            parent = _a_parent(args.get(arg)) if isinstance(args.get(arg), str) else None
+            value = args.get(arg)
+            parent = _a_parent(value, owner=literal_owner) if isinstance(value, str) else None
         if parent is not None:
             if source not in listings or source >= index:
                 source = next((listing for listing, listed in sorted(listings.items())
                                if listing < index and listed == parent), None)
             rewritten = {key: value for key, value in args.items()
                          if key not in (arg, list_arg, "from_step")}
-            if policy.get("union") == "exact" or separate:
+            if independent:
                 rewritten.pop("group_by", None)
                 rewritten[list_arg] = [parent + "/*"]
             else:
@@ -401,7 +427,7 @@ def normalize_partition_plan(framework: Framework,
                 (listing for listing, listed in sorted(listings.items())
                  if parent is not None and listing < index and listed == parent), None)
         elif (policy["kind"] == "directory" and isinstance(args.get(arg), str)
-              and "${" not in args[arg] and _a_parent(args[arg].strip())):
+              and "${" not in args[arg] and _a_parent(args[arg].strip(), owner=literal_owner)):
             partitioned[index] = None
     if not partitioned:
         return framework
