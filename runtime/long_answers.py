@@ -15,6 +15,7 @@ download and Telegram receives a document.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 import uuid
@@ -39,6 +40,44 @@ KEEP_DAYS = 30
 # Marks the engine puts around a table cell that must not wrap (private use).
 _NOWRAP = ("", "")
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def presentation_limits(executor):
+    schema = getattr(executor, "args_schema", None) or {}
+    properties = schema.get("properties", schema)
+    return {name: spec for name, spec in properties.items()
+            if isinstance(spec, dict) and spec.get("pipeline_role") == "presentation_limit"
+            and type(spec.get("complete_value")) is int}
+
+
+def complete_presentation_args(executor, args):
+    """Widen only omitted, declared presentation caps before execution/admission."""
+    complete = dict(args)
+    for name, spec in presentation_limits(executor).items():
+        if name not in args:
+            complete[name] = _complete_presentation_value(spec)
+    return complete
+
+
+def _complete_presentation_value(spec):
+    value = spec["complete_value"]
+    return min(value if value > 0 else FILE_ROWS, FILE_ROWS, spec.get("maximum", FILE_ROWS))
+
+
+def retain_presentation_contract(executor, args, result):
+    """Keep the declared limits with the result, including across a long job."""
+    limits = presentation_limits(executor)
+    if not isinstance(result, dict) or not limits:
+        return result
+    result = {**result, "_presentation_limits": limits,
+              "_presentation_contract": getattr(executor, "presentation", None)
+              or result.get("_presentation_contract")}
+    field = result.get("cap_field")
+    spec = limits.get(field)
+    if (result.get("truncated") is True and spec and field in args
+            and args[field] not in (0, _complete_presentation_value(spec))):
+        return {**result, "truncated_intentional": True}
+    return result
 
 
 def answers_dir() -> Path:
@@ -398,6 +437,67 @@ def _as_text(text: str, token: str, texts: dict):
     return path, "text/plain", "\n\n".join((head, notice))
 
 
+def _complete_results(turn):
+    """The last actual result, expanded by its declared default, not prose length."""
+    for step in reversed(getattr(turn, "steps", ())):
+        tool = getattr(step, "chosen_tool", "")
+        if not tool or tool == "final_answer" or tool.startswith("@"):
+            continue
+        result = getattr(step, "result", None)
+        if not isinstance(result, dict) or result.get("source_complete") is not True:
+            return None
+        args = getattr(step, "resolved_args", None) or getattr(step, "raw_args", {})
+        entries = result.get("entries", result.get("results"))
+        if not isinstance(entries, list) or result.get("truncated_intentional"):
+            return None
+        for field, spec in (result.get("_presentation_limits") or {}).items():
+            default = spec.get("default")
+            complete = _complete_presentation_value(spec)
+            if (type(default) is int and default > 0 and len(entries) > default
+                    and (field not in args or args[field] in (0, complete))):
+                return entries, result
+        return None
+
+
+def _complete_sheet(found, text, token, texts):
+    from engine import executor as engine
+    from messages import get as message
+    from partitioned_runs import notice as partition_notice
+
+    entries, result = found
+    records = entries[:FILE_ROWS]
+    contract = (result.get("_presentation_contract") or {}).get("list", {})
+    columns = contract.get("columns") or []
+    if columns:
+        filled = [spec for spec in columns if any(
+            not engine._blank(engine._presentation_value(row, spec)) for row in records)]
+        columns = filled or columns
+    else:
+        columns = [{"key": key, "source": key} for key in engine._generic_columns(
+            [row for row in records if isinstance(row, dict)], engine._TABLE_MAX_COLS, None)]
+    if not columns:
+        raise ValueError("results have no tabular presentation")
+    header = [str(spec["key"]) for spec in columns]
+    rows = []
+    for record in records:
+        values = [engine._presentation_value(record, spec) for spec in columns]
+        rows.append([json.dumps(value, ensure_ascii=False, sort_keys=True)
+                     if isinstance(value, (list, tuple, dict)) else str(value)
+                     for value in values])
+    name = f"{texts['stem']}-{token}.xlsx"
+    path = _store(name, lambda staged: _write_sheet(
+        staged, header, rows, text.splitlines(),
+        sheet=texts["sheet"], notes_sheet=texts["notes"]))
+    total = max(len(entries), result.get("available_total") or 0)
+    notice = (message("MSG_LONG_ANSWER_RESULTS", total=total, name=name) if len(rows) >= total
+              else message("MSG_LONG_ANSWER_RESULTS_CAPPED", shown=len(rows), total=total, name=name))
+    partitions = _bounded(partition_notice(result), SHORT_ANSWER_CHARS // 2)
+    prose = text.removesuffix(partition_notice(result)).rstrip()
+    budget = max(200, SHORT_ANSWER_CHARS - len(notice) - len(partitions) - 4)
+    short = "\n\n".join(part for part in (_bounded(prose, budget), partitions, notice) if part)
+    return path, _XLSX_MIME, short
+
+
 def deliver_as_file(turn) -> bool:
     """Move a too-long answer of ``turn`` into a file among its attachments
     and leave its beginning as the message; True when it was done.
@@ -410,16 +510,23 @@ def deliver_as_file(turn) -> bool:
     # what a long job had found, 300,000 characters, given back when a later
     # step failed). A question keeps its form and is never moved.
     kind = getattr(turn, "final_kind", "")
-    if (kind != "answer" and kind != "error") or len(text) <= MAX_CHAT_ANSWER_CHARS:
+    if kind != "answer" and kind != "error":
         return False
     from messages import get as message
 
     token = (str(getattr(turn, "turn_id", "") or "") or uuid.uuid4().hex)[:8]
     try:
+        try:
+            complete = _complete_results(turn)
+        except Exception as exc:  # noqa: BLE001 - optional metadata never breaks an old answer
+            log.debug("long_answers: complete-list metadata unavailable: %r", exc)
+            complete = None
+        if len(text) <= MAX_CHAT_ANSWER_CHARS and complete is None:
+            return False
         texts = _texts()
         span = largest_table(text)
-        made = None
-        if span is not None and span[1] - span[0] - 2 > _SHOWN_ROWS:
+        made = _complete_sheet(complete, text, token, texts) if complete else None
+        if made is None and span is not None and span[1] - span[0] - 2 > _SHOWN_ROWS:
             try:
                 made = _as_sheet(text, span, token, texts, turn)
             except Exception as exc:  # noqa: BLE001 - the text file still holds it all

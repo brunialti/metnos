@@ -379,6 +379,20 @@ def _read_content(result: dict, *, max_chars: int = _TABLE_MAX_CHARS) -> str:
     return rendered + suffix
 
 
+def _presentation_value(entry: object, spec: dict):
+    source = spec.get("source", spec.get("key"))
+    sources = source if isinstance(source, list) else [source]
+    for key in sources:
+        if key == "$entry":
+            return entry
+        if not isinstance(entry, dict):
+            continue
+        candidate = entry.get(key) if isinstance(key, str) else None
+        if candidate not in (None, "", [], {}):
+            return candidate
+    return spec.get("fallback", "")
+
+
 def _contract_entries_table(entries: list, contract: dict,
                             wanted: list | None = None, *,
                             rendered: dict | None = None) -> str:
@@ -391,19 +405,6 @@ def _contract_entries_table(entries: list, contract: dict,
     max_rows, max_chars = _table_budget(int(contract.get("max_rows", _TABLE_MAX_ROWS)),
                                         int(contract.get("max_chars", _TABLE_MAX_CHARS)))
 
-    def value(entry: object, spec: dict):
-        source = spec.get("source", spec.get("key"))
-        sources = source if isinstance(source, list) else [source]
-        for key in sources:
-            if key == "$entry":
-                return entry
-            if not isinstance(entry, dict):
-                continue
-            candidate = entry.get(key) if isinstance(key, str) else None
-            if candidate not in (None, "", [], {}):
-                return candidate
-        return spec.get("fallback", "")
-
     if wanted is not None:
         declared = {str(spec.get("key")): spec for spec in columns}
         if not wanted or not all(name in declared for name in wanted):
@@ -411,11 +412,11 @@ def _contract_entries_table(entries: list, contract: dict,
         columns = [declared[name] for name in wanted]
     else:
         filled = [spec for spec in columns
-                  if any(not _blank(value(entry, spec)) for entry in entries)]
+                  if any(not _blank(_presentation_value(entry, spec)) for entry in entries)]
         columns = filled or columns
 
     def cell(entry: object, spec: dict) -> str:
-        raw = _display_temporal(value(entry, spec), spec.get("type"))
+        raw = _display_temporal(_presentation_value(entry, spec), spec.get("type"))
         if isinstance(raw, (list, tuple, dict)):
             raw = json.dumps(raw, ensure_ascii=False, sort_keys=True)
         text = str(raw).replace("|", "\\|").replace("\n", " ").strip()

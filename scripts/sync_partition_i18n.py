@@ -16,6 +16,7 @@ _NOTHING_IT = "Non ho avviato nulla: "
 _NOTHING_EN = "Nothing was started: "
 
 TRANSLATIONS = {
+    'MSG_PARTITION_COL_GROUPS': ('Gruppi', 'Groups'),
     # Why a folder has no result, when the reason is of the folder itself.
     'MSG_PARTITION_CAUSE_WRONG_TYPE': ('Non è una cartella', 'Not a folder'),
     'MSG_PARTITION_CAUSE_UNANSWERED': (

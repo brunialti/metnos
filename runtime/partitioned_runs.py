@@ -751,6 +751,13 @@ def notice(result: object) -> str:
               for parent, count in sorted((result.get("excluded_files") or {}).items())]
     table.append("| %s | %s | %s |" % (message("MSG_PARTITION_TOTAL"), sum(line.get("count", 0) for line in lines),
                  sum(line.get("fail_count", 0) for line in lines) + sum((result.get("excluded_files") or {}).values()) if moving else ""))
+    group_counts = result.get("partition_group_counts")
+    if not moving and isinstance(group_counts, Mapping) and all(line[PARTITION_FIELD] in group_counts for line in lines):
+        # Groups may span children: their sum is not a global distinct count.
+        values = [message("MSG_PARTITION_COL_GROUPS"), "---",
+                  *[group_counts[line[PARTITION_FIELD]] for line in lines],
+                  *["" for _ in result.get("excluded_files") or {}], ""]
+        table = [row + f" {value} |" for row, value in zip(table, values)]
     head = message(
         "MSG_PARTITION_SEPARATE" if result["partition_union"] == "separate"
         else "MSG_PARTITION_EXACT", total=len(lines))
@@ -933,6 +940,11 @@ def _project_first_level(policy: Mapping[str, Any], args: Mapping[str, Any],
     root = resolved if isinstance(resolved, str) and resolved else args[policy["arg"]]
     root = _flavour(root).normpath(root)
     groups: dict[str, dict] = {}
+    origins = [role["field"] for role in observation.get("entry_field_roles", ())
+               if isinstance(role, Mapping) and "path" in role.get("roles", ())
+               and "origin" in role.get("roles", ()) and isinstance(role.get("field"), str)]
+    group_ids: dict[str, set] = {}
+    identified = bool(origins)
     projected: dict[str, list] = {}
     for key, items in ((rows_key, observation[rows_key]), ("failed", failed)):
         projected[key] = []
@@ -947,6 +959,12 @@ def _project_first_level(policy: Mapping[str, Any], args: Mapping[str, Any],
                 PARTITION_FIELD: partition, "ok": True, "count": 0})
             counter = "fail_count" if key == "failed" else "count"
             summary[counter] = summary.get(counter, 0) + 1
+            if key == rows_key and origins:
+                identity = tuple(row.get(field) for field in origins)
+                if all(isinstance(value, str) and value for value in identity):
+                    group_ids.setdefault(partition, set()).add(identity)
+                else:
+                    identified = False
             projected[key].append({**row, PARTITION_FIELD: partition})
 
     cut = any(observation.get(key) is True for key in (
@@ -959,6 +977,8 @@ def _project_first_level(policy: Mapping[str, Any], args: Mapping[str, Any],
                     summary[key] = observation[key]
     return {
         **observation, **projected,
+        **({"partition_group_counts": {key: len(value) for key, value in group_ids.items()}}
+           if identified else {}),
         "partitions": list(groups.values()),
         "partition_arg": policy["arg"],
         "partition_union": "exact",

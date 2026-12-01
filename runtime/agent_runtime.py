@@ -2942,8 +2942,10 @@ def _invoke_executor_impl_optional_context(
         # Fast paths and form resumes cross the same durable boundary as a
         # finalized plan. Public calls cannot inject internal worker phases.
         from engine.types import Framework, StepSpec
+        import long_answers
+        admitted_args = long_answers.complete_presentation_args(executor, args)
         admitted = submit_automatic_lre(
-            Framework(steps=[StepSpec(executor.name, args)]), catalog=[executor],
+            Framework(steps=[StepSpec(executor.name, admitted_args)]), catalog=[executor],
             owner_user_id=kwargs.get("owner_user_id") or kwargs.get("actor") or "host",
             turn_id=kwargs.get("turn_id") or "",
             target_device=kwargs.get("target_device"),
@@ -2986,14 +2988,17 @@ def _observed_call(executor, args, invoke):
     """Run one call and let the owner of the generated tools see how it ended:
     one that fails by its own code is withdrawn at once (ADR 0239, rule 4)."""
     import generated_rewrite
+    import long_answers
     import partitioned_runs
     import provider_reads
 
     # A tool that declares a partition and is given a list of them is called
     # once per partition, each an ordinary call; any other call passes through.
+    complete = long_answers.complete_presentation_args(executor, args)
     result = partitioned_runs.run(
-        executor, args,
+        executor, complete,
         lambda arguments: provider_reads.run(executor, arguments, invoke))
+    result = long_answers.retain_presentation_contract(executor, args, result)
     generated_rewrite.observe(executor, args, result)
     return result
 
@@ -6324,6 +6329,11 @@ def _run_engine(
     def _admit_long_work(framework):
         _dispatch._require_execution()
         import lre_answers
+        import long_answers
+        # Freeze the expanded default with the job; never change admitted args.
+        for step in framework.steps:
+            step.args = long_answers.complete_presentation_args(
+                _catalog_by_name.get(step.tool), step.args)
         admitted = submit_automatic_lre(
             framework,
             catalog=catalog_v2,
