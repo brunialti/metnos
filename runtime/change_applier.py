@@ -26,6 +26,7 @@ import contextlib
 import json
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import config as C
@@ -558,6 +559,19 @@ def push_ready_candidate(ci: ChangeIntent, proposal_id: str) -> None:
               {"text": _msg("UI_CHANGE_BTN_DECLINE"),
                "data": f"{PUSH_PREFIX}{_PUSH_DECLINE}:{ci.id}"},
           ]])
+    try:
+        import lre_answers
+        import users
+
+        hosts = users.list_users(role="host")
+        if len(hosts) == 1:
+            lre_answers.deliver_web_notice(
+                owner_user_id=hosts[0]["id"], event_key=_ready_key(proposal_id),
+                text=f"{_msg('UI_CHANGE_READY_TITLE')} {card['name']}",
+                notice={"kind": "change_candidate", "intent_id": ci.id,
+                        "proposal_id": proposal_id})
+    except Exception as exc:  # noqa: BLE001 - the page and Telegram are independent
+        _log.warning("change_applier: web candidate notice failed: %r", exc)
 
 
 def candidate_answered(proposal_id: str) -> None:
@@ -646,18 +660,25 @@ _OUTCOME_SHOWN_S = 900
 
 
 def _recent_activation_outcome(ci: ChangeIntent) -> str | None:
-    """``activated`` or ``activation_refused`` for a few minutes after the
-    signer answered, then nothing: the proposal's own tab keeps the record."""
-    state = (ci.intent_body or {}).get("activation")
-    if not isinstance(state, dict) or state.get("state") not in ("done", "refused"):
-        return None
+    """Keep the result visible on Modifiche for a few minutes."""
+    body = ci.intent_body or {}
+    state = body.get("candidate_outcome")
+    if isinstance(state, dict) and state.get("state") == "declined":
+        outcome = "declined"
+    else:
+        state = body.get("activation")
+        if not isinstance(state, dict) or state.get("state") not in ("done", "refused"):
+            return None
+        outcome = "activated" if state["state"] == "done" else "activation_refused"
     try:
         asked = calendar.timegm(time.strptime(str(state.get("at")), "%Y-%m-%dT%H:%M:%SZ"))
     except ValueError:
         return None
     if time.time() - asked > _ACTIVATION_STALE_S + _OUTCOME_SHOWN_S:
         return None
-    return "activated" if state["state"] == "done" else "activation_refused"
+    if outcome == "declined" and pending_review(ci):
+        return None
+    return outcome
 
 
 def waiting_for_person(intents, *, lang: str) -> list[dict]:
@@ -681,37 +702,70 @@ def waiting_for_person(intents, *, lang: str) -> list[dict]:
         proposal_id = pending_review(ci)
         if not proposal_id:
             continue
-        try:
-            import synth_activation
-            from synt import DEFAULT_PROPOSALS_DIR
-            card = synth_activation.candidate_card(DEFAULT_PROPOSALS_DIR, proposal_id, lang=lang)
-        except Exception as exc:  # noqa: BLE001 - an unreadable candidate is not a question
-            _log.warning("change_applier: candidate card unavailable: %r", exc)
-            continue
-        waiting.append(dict(
-            asdict(ci), candidate=card, replaces=replaces_words(ci),
-            waiting_kind="activating" if activation_running(ci) else "activation",
-            activation_note=((ci.intent_body or {}).get("activation") or {}).get("note")))
+        card = candidate_waiting(ci, proposal_id, lang=lang)
+        if card is not None:
+            waiting.append(card)
     return waiting
 
 
-def decline_candidate(ci: ChangeIntent, *, by: str) -> ChangeIntent:
+def candidate_waiting(ci: ChangeIntent, proposal_id: str, *, lang: str) -> dict | None:
+    from dataclasses import asdict
+
+    try:
+        import synth_activation
+        from synt import DEFAULT_PROPOSALS_DIR
+
+        card = synth_activation.candidate_card(DEFAULT_PROPOSALS_DIR, proposal_id, lang=lang)
+    except Exception as exc:  # noqa: BLE001 - an unreadable candidate is not a question
+        _log.warning("change_applier: candidate card unavailable: %r", exc)
+        return None
+    return dict(asdict(ci), candidate=card, replaces=replaces_words(ci),
+                waiting_kind="activating" if activation_running(ci) else "activation",
+                activation_note=((ci.intent_body or {}).get("activation") or {}).get("note"))
+
+
+def decline_candidate(ci: ChangeIntent, *, by: str,
+                      expected_proposal: str | None = None,
+                      via_telegram: bool = False) -> ChangeIntent:
     """The person's «no»: the candidate goes, the proposal rests for a while."""
     import synth_activation
     from synt import DEFAULT_PROPOSALS_DIR
 
-    proposal_id = pending_review(ci)
-    if proposal_id:
-        synth_activation.discard_candidate(DEFAULT_PROPOSALS_DIR, proposal_id)
-        candidate_answered(proposal_id)
+    with C.private_file_lock(Path(C.PATH_USER_STATE) / "candidate_decision.lock"):
+        ci, proposal_id = _decision_candidate(ci, expected_proposal)
+        if not synth_activation.discard_candidate(DEFAULT_PROPOSALS_DIR, proposal_id):
+            raise LookupError("candidate changed before it could be removed")
+        update_body(ci.id, candidate_outcome={"state": "declined", "at": _iso_now(),
+                                              "proposal_id": proposal_id})
+        if _version_in_use_stays(ci, "declined by the person", tell=False):
+            result = get_intent(ci.id)
+        else:
+            result = close_until(ci.id, reason="declined by the person", by=by)
+    candidate_answered(proposal_id)
     _audit({"event": "candidate_declined", "id": ci.id, "by": by,
             "proposal_id": proposal_id})
-    if _version_in_use_stays(ci, "declined by the person", tell=False):
-        return get_intent(ci.id)
-    return close_until(ci.id, reason="declined by the person", by=by)
+    if not via_telegram:
+        _push("MSG_CHANGE_DECLINED_BY_PERSON", ci, event_key=f"change_declined:{proposal_id}")
+    return result
+
+
+def _decision_candidate(ci: ChangeIntent, expected_proposal: str | None) -> tuple[ChangeIntent, str]:
+    """Re-read after taking the lock. A request may carry an older snapshot."""
+    current = get_intent(ci.id)
+    if current is None or current.state != STATE_ACCEPTED or current.intent_kind != KIND_CREATE_EXECUTOR:
+        raise LookupError("no candidate waits for this proposal")
+    if (activation_running(current)
+            or (current.intent_body or {}).get("activation")
+            != (ci.intent_body or {}).get("activation")):
+        raise RuntimeError("activation already answered")
+    proposal_id = pending_review(current)
+    if not proposal_id or (expected_proposal is not None and proposal_id != expected_proposal):
+        raise LookupError("no candidate waits for this proposal")
+    return current, proposal_id
 
 
 def start_activation(ci: ChangeIntent, *, by: str,
+                     expected_proposal: str | None = None,
                      carried_later: bool = False) -> tuple[str, str]:
     """Record the person's «yes» before the signer is called: the page shows
     the work in progress and a second click cannot start it twice.
@@ -720,15 +774,12 @@ def start_activation(ci: ChangeIntent, *, by: str,
     it is recorded as requested and the service carries it within a minute
     (``carry_requested_activations``).
     """
-    proposal_id = pending_review(ci)
-    if not proposal_id:
-        raise LookupError("no candidate waits for this proposal")
-    if activation_running(ci):
-        raise RuntimeError("activation already running")
-    at = _iso_now()
-    update_body(ci.id, activation={
-        "state": _REQUESTED if carried_later else _RUNNING, "by": by, "at": at,
-        "proposal_id": proposal_id})
+    with C.private_file_lock(Path(C.PATH_USER_STATE) / "candidate_decision.lock"):
+        ci, proposal_id = _decision_candidate(ci, expected_proposal)
+        at = _iso_now()
+        update_body(ci.id, activation={
+            "state": _REQUESTED if carried_later else _RUNNING, "by": by, "at": at,
+            "proposal_id": proposal_id})
     _audit({"event": "activation_requested", "id": ci.id, "by": by,
             "proposal_id": proposal_id, "carried_later": bool(carried_later)})
     candidate_answered(proposal_id)
@@ -819,7 +870,9 @@ def run_activation(ci_id: str, proposal_id: str, *, by: str, at: str) -> dict:
             _log.warning("change_applier: catalog check failed: %r", exc)
         if usable:
             synth_activation.discard_candidate(DEFAULT_PROPOSALS_DIR, proposal_id)
-            update_body(ci_id, activation={"state": "done", "by": by, "at": at})
+            update_body(ci_id, activation={"state": "done", "by": by, "at": at},
+                        candidate_outcome={"state": "activated", "at": at,
+                                           "proposal_id": proposal_id})
             mark_applied(ci_id, effect={
                 "executor_name": str(reply.get("name") or name), "activated_by": by,
                 "review_id": reply.get("review_id")})
@@ -836,7 +889,9 @@ def run_activation(ci_id: str, proposal_id: str, *, by: str, at: str) -> dict:
         reason, technical = (synth_activation.refusal_words(reply),
                              synth_activation.refusal_reason(reply))
     synth_activation.discard_candidate(DEFAULT_PROPOSALS_DIR, proposal_id)
-    update_body(ci_id, activation={"state": "refused", "by": by, "at": at})
+    update_body(ci_id, activation={"state": "refused", "by": by, "at": at},
+                candidate_outcome={"state": "activation_refused", "at": at,
+                                   "proposal_id": proposal_id})
     _audit({"event": "activation_refused", "id": ci_id, "reason": technical[:300]})
     tell("MSG_CHANGE_ACTIVATION_REFUSED_PUSH", reason=reason)
     if not _version_in_use_stays(get_intent(ci_id), f"{reason} [{technical}]", tell=False):

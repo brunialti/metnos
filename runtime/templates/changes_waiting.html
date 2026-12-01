@@ -21,34 +21,8 @@
         <td>
           {% if w.waiting_kind == 'external_model' %}
             <div data-tutor-id="changes-row-external-question">{{ msg('UI_CHANGE_EXTERNAL_QUESTION') }}</div>
-          {% elif w.waiting_kind in ['activation', 'activating'] %}
-            <div data-tutor-id="changes-row-ready"><strong>{{ msg('UI_CHANGE_READY_TITLE') }}</strong></div>
-            {% if w.replaces %}<div>{{ w.replaces }}</div>{% endif %}
-            <div>{{ msg('UI_CHANGE_READY_DOES') }}: {{ w.candidate.description }}</div>
-            <div>{{ msg('UI_CHANGE_READY_PERMISSIONS') }}:
-              {% for words in w.candidate.permissions %}{{ words }}{% if not loop.last %}; {% endif %}{% else %}{{ msg('UI_CHANGE_READY_NO_PERMISSIONS') }}{% endfor %}
-            </div>
-            <div>{{ msg('UI_CHANGE_READY_UNDO_YES') if w.candidate.revertible else msg('UI_CHANGE_READY_UNDO_NO') }}</div>
-            <details>
-              <summary>{{ msg('UI_CHANGE_READY_CASES', n=w.candidate.cases|length) }}</summary>
-              <ul style="margin:.3rem 0">
-                {% for case in w.candidate.cases %}
-                  <li><code>{{ case.input|tojson }}</code> &rarr; <code>{{ case.expect|tojson }}</code></li>
-                {% endfor %}
-              </ul>
-            </details>
-            {% if w.waiting_kind == 'activating' %}
-              <div class="chip">{{ msg('UI_CHANGE_ACTIVATING') }}</div>
-            {% elif w.activation_note %}
-              <div class="chip bad">{{ msg('UI_CHANGE_SIGNER_SILENT') }}</div>
-            {% elif not signer_available %}
-              <div class="muted">{{ msg('UI_CHANGE_SIGNER_MISSING') }}</div>
-            {% endif %}
-          {% elif w.waiting_kind == 'activated' %}
-            <div class="chip ok">{{ msg('UI_CHANGE_ACTIVATED', name=w.intent_target) }}</div>
-          {% elif w.waiting_kind == 'activation_refused' %}
-            <div class="chip bad">{{ msg('UI_CHANGE_ACTIVATION_REFUSED', name=w.intent_target) }}</div>
-            <div class="muted">{{ w.failed_reason }}</div>
+          {% else %}
+            {% include "change_candidate_content.html" %}
           {% endif %}
           <div id="ci-notice-{{ w.id }}" role="alert"></div>
         </td>

@@ -80,6 +80,8 @@ en = "If true (default), also search inside subdirectories."
 type        = "integer"
 minimum     = 1
 default     = 1000
+pipeline_role = "presentation_limit"
+complete_value = 256000
 
 [args.properties.max_results.description]
 it = "Numero massimo di risultati mostrati. Default 1000. La ricerca usa un sondaggio interno molto più ampio e dichiara se anche quello viene esaurito."

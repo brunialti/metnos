@@ -1304,6 +1304,11 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
   if(inlineFormContext) d.appendChild(inlineFormContext);
   if(inlineFormWrap) d.appendChild(inlineFormWrap);
   log.appendChild(d);
+  {% if role == 'admin' %}
+  if(cls === 'bot' && meta?.notice?.kind === 'change_candidate'){
+    attachChangeCandidate(d, meta.notice);
+  }
+  {% endif %}
   if(attachments && attachments.length){
     const imgs = attachments.filter(a => a && a.thumb_url);
     const files = attachments.filter(a => a && a.download_url && !a.thumb_url);
@@ -1543,6 +1548,7 @@ function renderCompletedTurn(data, options){
     : null;
   const meta = {
     path: path,
+    notice: data.notice,
     inline_forms: Array.isArray(data.inline_forms) ? data.inline_forms : [],
     where: where,
     whereRemote: !!data.target_device,
@@ -1568,6 +1574,65 @@ function renderCompletedTurn(data, options){
 // sono complementari, e il controllo sul testo resta l'unica difesa per chi
 // digita.
 let pendingDecision = null;
+
+{% if role == 'admin' %}
+function attachChangeCandidate(bubble, notice){
+  const path = '/admin/changes/' + encodeURIComponent(notice.intent_id);
+  const proposal = '?proposal=' + encodeURIComponent(notice.proposal_id);
+  const content = document.createElement('div');
+  const error = document.createElement('div');
+  error.setAttribute('role', 'alert');
+  bubble.append(content, error);
+  let busy = false;
+  let timer;
+  let version = 0;
+
+  async function refresh(){
+    if(!bubble.isConnected) return;
+    const reading = ++version;
+    const sig = content.firstElementChild?.dataset.signature || '';
+    try {
+      const response = await fetch(path + '/candidate' + proposal + '&sig=' + encodeURIComponent(sig),
+                                   {redirect: 'error'});
+      if(!response.ok) throw new Error();
+      const html = response.status === 204 ? null : await response.text();
+      if(reading !== version || !bubble.isConnected) return;
+      if(html !== null) content.innerHTML = html;
+      if(content.firstElementChild?.dataset.signature) timer = setTimeout(refresh, 6000);
+    } catch(_) {
+      if(reading !== version || !bubble.isConnected) return;
+      error.textContent = CHAT_I18N.genericError;
+      timer = setTimeout(refresh, 6000);
+    }
+  }
+
+  content.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-decision]');
+    const action = button?.dataset.decision;
+    if((action !== 'activate' && action !== 'decline') || busy || sessionReadOnly) return;
+    if(button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+    busy = true;
+    version++;
+    clearTimeout(timer);
+    error.textContent = '';
+    try {
+      const response = await fetch(path + '/' + action + proposal, {
+        method: 'POST', headers: {'Accept': 'application/json'}, redirect: 'error',
+      });
+      if(!response.ok){
+        const detail = await response.json();
+        error.textContent = detail.message || CHAT_I18N.genericError;
+      }
+    } catch(_) {
+      error.textContent = CHAT_I18N.genericError;
+    } finally {
+      await refresh();
+      busy = false;
+    }
+  });
+  refresh();
+}
+{% endif %}
 
 function attachDecisionButtons(bubble, decision){
   if(!bubble || !decision || !decision.turn_id) return;
@@ -2176,6 +2241,10 @@ function subscribeSessionEvents(token){
     sessionSse.addEventListener('operation_done', (ev) => {
       let info = {};
       try { info = JSON.parse(ev.data || '{}'); } catch(_){}
+      if(info.conversation_id){
+        if(info.conversation_id === conversationId) fetchServerHistory();
+        return;
+      }
       const testo = (info && info.message) ? String(info.message) : '';
       if(!testo) return;
       // A resumed turn that ended late keeps its files and its turn badge.

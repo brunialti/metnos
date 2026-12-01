@@ -43,6 +43,39 @@ async def admin_changes_waiting(request: web.Request) -> web.Response:
                         content_type="text/html")
 
 
+def _chat_candidate_context(id_: str, proposal_id: str) -> dict:
+    import change_applier
+    import change_intents
+    import i18n
+    import synth_activation
+
+    ci = change_intents.get_intent(id_)
+    if ci is None or ci.intent_kind != change_intents.KIND_CREATE_EXECUTOR:
+        return {"w": None}
+    outcome = (ci.intent_body or {}).get("candidate_outcome")
+    if isinstance(outcome, dict) and outcome.get("proposal_id") == proposal_id:
+        return {"w": {"waiting_kind": outcome.get("state"), "intent_target": ci.intent_target,
+                      "failed_reason": ci.failed_reason}}
+    if ci.state != change_intents.STATE_ACCEPTED or change_applier.pending_review(ci) != proposal_id:
+        return {"w": None}
+    w = change_applier.candidate_waiting(ci, proposal_id, lang=i18n.current_lang())
+    signer = synth_activation.signer_available()
+    return {"w": w, "signer_available": signer,
+            "signature": change_applier.waiting_signature([w], signer_available=signer) if w else ""}
+
+
+async def admin_chat_candidate(request: web.Request) -> web.Response:
+    """The chat reads the live card, including a decision made in another channel."""
+    proposal_id = request.query.get("proposal") or ""
+    if not proposal_id:
+        raise web.HTTPNotFound()
+    context = await asyncio.to_thread(_chat_candidate_context, request.match_info["id"], proposal_id)
+    if context.get("signature") and context["signature"] == request.query.get("sig"):
+        return web.Response(status=204, headers={"Cache-Control": "no-store"})
+    return web.Response(text=render_template("chat_candidate.html", **context),
+                        content_type="text/html", headers={"Cache-Control": "no-store"})
+
+
 async def admin_changes_preferences(request: web.Request) -> web.Response:
     """POST /admin/changes/preferences: what the person decides once (ADR 0240)."""
     import generated_tools_policy
@@ -89,19 +122,27 @@ async def candidate_decision(request: web.Request, id_: str, action: str,
     waits = (current.state == ci_mod.STATE_ACCEPTED
              and current.intent_kind == ci_mod.KIND_CREATE_EXECUTOR
              and await asyncio.to_thread(change_applier.pending_review, current))
-    if not waits:
+    if not waits or request.query.get("proposal", waits) != waits:
         return _change_error(request, id_, 400, "NO_CANDIDATE",
                              _msg("ERR_CHANGE_NO_CANDIDATE"))
     if change_applier.activation_running(current):
         return _change_error(request, id_, 409, "ACTIVATION_RUNNING",
                              _msg("ERR_CHANGE_ACTIVATION_RUNNING"))
-    if action == change_applier.DECLINE:
-        await asyncio.to_thread(change_applier.decline_candidate, current, by=by)
-    else:
-        if not synth_activation.signer_available():
-            return _change_error(request, id_, 409, "SIGNER_MISSING",
-                                 _msg("UI_CHANGE_SIGNER_MISSING"))
-        proposal_id, at = change_applier.start_activation(current, by=by)
+    if action != change_applier.DECLINE and not synth_activation.signer_available():
+        return _change_error(request, id_, 409, "SIGNER_MISSING",
+                             _msg("UI_CHANGE_SIGNER_MISSING"))
+    decide = (change_applier.decline_candidate if action == change_applier.DECLINE
+              else change_applier.start_activation)
+    try:
+        decision = await asyncio.to_thread(decide, current, by=by, expected_proposal=waits)
+    except LookupError:
+        return _change_error(request, id_, 409, "NO_CANDIDATE",
+                             _msg("ERR_CHANGE_NO_CANDIDATE"))
+    except RuntimeError:
+        return _change_error(request, id_, 409, "ACTIVATION_RUNNING",
+                             _msg("ERR_CHANGE_ACTIVATION_RUNNING"))
+    if action != change_applier.DECLINE:
+        proposal_id, at = decision
         # Minutes of work: the answer arrives on the page, not on this request.
         asyncio.get_running_loop().run_in_executor(
             None, functools.partial(change_applier.run_activation, id_, proposal_id,

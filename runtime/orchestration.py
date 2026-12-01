@@ -433,6 +433,7 @@ class CompletionResult:
     n_total_matches: int = 0
     path: list = _dcfield(default_factory=list)
     inline_dialog_ids: list[str] = _dcfield(default_factory=list)
+    conversation_id: str = ""
 
 
 def _completion_receipt(result: CompletionResult) -> dict:
@@ -1484,6 +1485,8 @@ def _consegna_esito_tardivo(futuro, *, channel: str | None,
                            # A late turn that ends with a question keeps its
                            # form: the page layer attests it for the owner.
                            inline_dialog_ids=list(res.inline_dialog_ids or []))
+            if res.conversation_id:
+                payload["conversation_id"] = res.conversation_id
         # Qui siamo nel filo del lavoro, non in quello che gira l'attesa. Le
         # code su cui poggia lo stream verso la chat appartengono a
         # quest'ultimo e non si toccano da fuori: metterci dentro qualcosa

@@ -4109,7 +4109,7 @@ async def turns_recent(request: web.Request) -> web.Response:
                  "cloud": _step_cloud(s.get("result"))}
                 for s in (t.get("steps") or [])
             ]
-            out.append({
+            item = {
                 "turn_id": t.get("turn_id", ""),
                 "query": t.get("user_query", ""),
                 # A turn that continues an earlier one answers a question the
@@ -4133,7 +4133,10 @@ async def turns_recent(request: web.Request) -> web.Response:
                                     attachments=t.get("attachments") or []),
                     app_get(request.app, APP_ADMIN_KEY, ""), cap=0,
                 ),
-            })
+            }
+            if t.get("notice") and request.get("role") == "admin":
+                item["notice"] = t["notice"]
+            out.append(item)
         except Exception as e:
             log.warning("turns_recent turn %s failed: %s", t.get("turn_id"), e)
 

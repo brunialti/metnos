@@ -914,6 +914,38 @@ def _show_in_open_pages(entry: dict, completion) -> bool:
     return True
 
 
+def deliver_web_notice(*, owner_user_id: str, event_key: str, text: str,
+                       notice: dict) -> None:
+    """Write one turn in the person's latest browser conversation and wake it."""
+    import hashlib
+
+    import active_sessions
+    import config as C
+    from agent_runtime import TurnLog
+    from orchestration import CompletionResult
+    from turn_feedback import _load_turn
+
+    conversation_id = next((
+        session["conversation_id"]
+        for session in active_sessions.list_sessions_for_user(owner_user_id)
+        if session["channel"] == "http" and session.get("conversation_id")
+    ), "")
+    if not conversation_id:
+        return  # The producer retries while the question is open.
+    turn_id = hashlib.sha256(f"notice:{owner_user_id}:{event_key}".encode()).hexdigest()[:16]
+    with C.private_file_lock(Path(C.PATH_USER_STATE) / "web_notice.lock"):
+        if _load_turn(turn_id) is not None:
+            return
+        now = time.time()
+        TurnLog(ts_start=now, ts_end=now, turn_id=turn_id, user_query="",
+                actor="host", channel="http", owner_user_id=owner_user_id,
+                conversation_id=conversation_id, mode="continuation",
+                final_kind="answer", final_message=text, notice=notice).write()
+    _show_in_open_pages({"owner_user_id": owner_user_id, "tool": ""},
+                        CompletionResult(text=text, turn_id=turn_id,
+                                         conversation_id=conversation_id))
+
+
 def _at_the_page(owner_user_id: str) -> bool:
     import person_activity
 

@@ -3437,6 +3437,7 @@ class TurnLog:
     # close. Sender HTTP setta dal body POST `conversation_id`. Telegram lo
     # ricava da `chat_id`. Vuoto = turn standalone (nessun grouping).
     conversation_id: str = ""
+    notice: dict | None = None
 
     # ADR 0149 (18/5/2026): idempotency flag per la registrazione di
     # canonical_query in mnestoma.canonical_query_log. Set True dopo la
@@ -4936,6 +4937,8 @@ class TurnLog:
         # Scrubbing credenziali prima della serializzazione (ADR 0082):
         # passiamo da asdict (snapshot) e ri-iniettiamo le entry pulite.
         record = asdict(self)
+        if self.notice is None:
+            record.pop("notice", None)
         try:
             from reliability import classify_turn as _classify_turn
             self.outcome = str(_classify_turn(record)["outcome"])

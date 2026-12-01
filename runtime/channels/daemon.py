@@ -1724,14 +1724,20 @@ class ChannelDaemon:
             return {"ok": False, "reason": "not_waiting", "id": intent_id}
         name = change_applier._creation_request(current)[0]
         if answer == change_applier.DECLINE:
-            change_applier.decline_candidate(current, by=by)
+            try:
+                change_applier.decline_candidate(current, by=by, expected_proposal=waits,
+                                                via_telegram=True)
+            except (LookupError, RuntimeError):
+                say("MSG_CHANGE_ALREADY_ANSWERED")
+                return {"ok": False, "reason": "not_waiting", "id": intent_id}
             say("MSG_CHANGE_DECLINED_BY_PERSON", name=name)
             return {"ok": True, "callback": "change_decline", "id": intent_id}
         if not synth_activation.signer_available():
             say("UI_CHANGE_SIGNER_MISSING")
             return {"ok": False, "reason": "signer_missing", "id": intent_id}
         try:
-            change_applier.start_activation(current, by=by, carried_later=True)
+            change_applier.start_activation(current, by=by, expected_proposal=waits,
+                                            carried_later=True)
         except (LookupError, RuntimeError):
             say("MSG_CHANGE_ALREADY_ANSWERED")
             return {"ok": False, "reason": "not_waiting", "id": intent_id}

@@ -774,6 +774,11 @@ async def _generated_tools_waiting(request: web.Request) -> web.Response:
     return await admin_changes_waiting(request)
 
 
+async def _generated_tools_chat_candidate(request: web.Request) -> web.Response:
+    from http_routes_generated_tools import admin_chat_candidate
+    return await admin_chat_candidate(request)
+
+
 async def _generated_tools_preferences(request: web.Request) -> web.Response:
     from http_routes_generated_tools import admin_changes_preferences
     return await admin_changes_preferences(request)
@@ -2623,6 +2628,7 @@ ROUTES = (
     ("GET",  "/admin",                            admin_home),
     ("GET",  "/admin/changes",                    admin_changes),
     ("GET",  "/admin/changes/waiting", _generated_tools_waiting),
+    ("GET",  "/admin/changes/{id}/candidate", _generated_tools_chat_candidate),
     ("POST", "/admin/changes/preferences", _generated_tools_preferences),
     ("POST", r"/admin/changes/{id}/{action:" + "|".join(CHANGE_ACTIONS) + "}",
               admin_change_action),

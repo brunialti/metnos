@@ -1,0 +1,15 @@
+{% if w %}
+  <div{% if signature %} data-signature="{{ signature }}"{% endif %}>
+    {% with in_chat=true %}{% include "change_candidate_content.html" %}{% endwith %}
+    {% if w.waiting_kind == 'activation' %}
+      <div class="msg-decide">
+        <button type="button" class="msg-decide-btn yes" data-decision="activate"
+                {% if not signer_available %}disabled{% endif %}>{{ msg('UI_CHANGE_BTN_ACTIVATE') }}</button>
+        <button type="button" class="msg-decide-btn no" data-decision="decline"
+                data-confirm="{{ msg('UI_CHANGE_CONFIRM_DECLINE') }}">{{ msg('UI_CHANGE_BTN_DECLINE') }}</button>
+      </div>
+    {% endif %}
+  </div>
+{% else %}
+  <div>{{ msg('ERR_CHANGE_NO_CANDIDATE') }}</div>
+{% endif %}

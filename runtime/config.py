@@ -35,6 +35,7 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -805,6 +806,21 @@ def create_private_text(
     # A failed write intentionally leaves a fail-closed partial file. Removing
     # it here could unlink a replacement installed after a platform failure.
     return True
+
+
+@contextmanager
+def private_file_lock(path: Path):
+    """Hold an exclusive lock shared by the services of this instance."""
+    import fcntl
+
+    path = Path(path)
+    ensure_private_dir(path.parent)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def append_private_bytes(path: Path, data: bytes) -> None:
