@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _pytest.pathlib import LOCK_TIMEOUT, cleanup_numbered_dir, rm_rf
 
 
 PORTABLE_ROOT = Path(__file__).resolve().parent
@@ -20,7 +21,20 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     """Isolate runtime imports even when the private bootstrap is absent."""
     if getattr(session, "_metnos_test_session_started", False):
         return
-    root = session.config._tmp_path_factory.getbasetemp() / "metnos-state"
+    factory = session.config._tmp_path_factory
+    base = factory.getbasetemp()
+    if factory._given_basetemp is None:
+        cutoff = base.stat().st_mtime - LOCK_TIMEOUT
+        session.config.add_cleanup(lambda: cleanup_numbered_dir(
+            base.parent, "pytest-", 0, cutoff))
+
+    def remove_work():
+        rm_rf(base)
+        if base.exists():
+            raise OSError(f"Portable test work was not removed: {base}")
+
+    session.config.add_cleanup(remove_work)
+    root = base / "metnos-state"
     paths = {
         "METNOS_USER_DATA": root / "data",
         "METNOS_USER_STATE": root / "state",

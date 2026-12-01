@@ -41,10 +41,11 @@ def main():
                 fd, name = tempfile.mkstemp(prefix='registered-tests-{level}-', suffix='.log')
                 os.close(fd)
                 log = Path(name)
-                with log.open('w') as output:
+                with tempfile.TemporaryDirectory(prefix='registered-tests-{level}-') as work, log.open('w') as output:
                     result = subprocess.run([
                         os.environ.get('METNOS_TEST_PYTHON', sys.executable), '-B',
                         '-m', 'pytest', '-q', '--tb=short', '-p', 'no:cacheprovider',
+                        '--basetemp', str(Path(work) / 'work'),
                         *{selectors!r}], cwd=root,
                         env={{**os.environ, 'PYTHONPATH': 'runtime:.'}},
                         stdout=output, stderr=subprocess.STDOUT, text=True, timeout={args.timeout})
