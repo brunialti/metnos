@@ -816,14 +816,15 @@ def build_remote_reverse_calls(names, plan: dict, results: dict, *,
     return {"calls": calls, "unsupported": unsupported}
 
 
-def apply_pattern(name: str, plan: dict, results: dict, *, catalog=None) -> dict:
+def apply_pattern(name: str, plan: dict, results: dict, *, catalog=None,
+                  actor: str | None = None) -> dict:
     """Esegue un pattern singolo. Errore esplicito se nome non in catalog."""
     fn = PATTERNS.get(name)
     if fn is None:
         return {"ok": False, "error": f"unknown reverse_pattern: {name!r}; valid: {sorted(PATTERNS.keys())}"}
     if (results or {}).get("_filesystem"):
         from server_filesystem import undo_stage, undo_seconds_remaining
-        return undo_stage(name, results, timeout_s=undo_seconds_remaining())
+        return undo_stage(name, results, actor=actor, timeout_s=undo_seconds_remaining())
     try:
         if getattr(fn, "_metnos_catalog_required", False):
             return fn(plan or {}, results or {}, catalog=catalog)
@@ -832,7 +833,8 @@ def apply_pattern(name: str, plan: dict, results: dict, *, catalog=None) -> dict
         return {"ok": False, "error": f"pattern {name!r} raised: {e}"}
 
 
-def apply_patterns(names, plan: dict, results: dict, *, catalog=None) -> dict:
+def apply_patterns(names, plan: dict, results: dict, *, catalog=None,
+                   actor: str | None = None) -> dict:
     """Esegue uno o piu' pattern in ordine (multistage). Aggrega risultati."""
     if isinstance(names, str):
         names = [names]
@@ -843,7 +845,7 @@ def apply_patterns(names, plan: dict, results: dict, *, catalog=None) -> dict:
     total_ok = 0
     total_fail = 0
     for n in names:
-        r = apply_pattern(n, plan, results, catalog=catalog)
+        r = apply_pattern(n, plan, results, catalog=catalog, actor=actor)
         stages.append({"pattern": n, "result": r})
         if r.get("ok", True) is False:
             overall_ok = False

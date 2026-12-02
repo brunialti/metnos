@@ -227,10 +227,12 @@
         _controls.forEach(el => { el.disabled = false; });
         form.style.opacity = '';
         form.dispatchEvent(new Event('metnos:submit-error'));
+        window.parent.postMessage({type:'metnos.dialog.idle'}, parentOrigin);
         if(_prog && _prog.parentNode){ _prog.parentNode.removeChild(_prog); }
         postHeight();
       };
       try {
+        window.parent.postMessage({type:'metnos.dialog.submitting'}, parentOrigin);
         const r = await fetch(form.action, {method:'POST', body: fd});
         if(r.status === 202 || r.status === 409 || r.status >= 500){
           // The POST may have been accepted even when a proxy lost its reply.

@@ -2138,6 +2138,8 @@ def _dialog_lifecycle(state: dict | None) -> str:
         return "missing"
     if state.get("cancelled"):
         return "cancelled"
+    if state.get("answer_retained"):
+        return "answered"
     if state.get("completed"):
         callback = state.get("on_complete") or {}
         if (callback.get("type") == "resume_frozen_plan"
@@ -2170,6 +2172,8 @@ def _dialog_terminal_response(dialog_id: str, state: str,
     """Risposta HTML leggibile e strutturata per uno stato non azionabile."""
     if state == "cancelled":
         message = _msg("MSG_DIALOG_CANCELLED")
+    elif state == "answered":
+        message = _msg("MSG_LRE_CONSENT_ALREADY_ANSWERED")
     elif state == "completed":
         receipt = ((state_data or {}).get("callback_receipt")
                    if isinstance(state_data, dict) else None)
@@ -2292,11 +2296,15 @@ async def dialog_form(request: web.Request) -> web.Response:
     access_error = _dialog_access_error(request, dialog_id, state)
     if access_error is not None:
         return access_error
+    watch = (state.get("on_complete") or {}).get("type") == "resume_lre_rest"
+    status_only = watch and request.headers.get("X-Metnos-Dialog-Status") == "only"
     lifecycle = _dialog_lifecycle(state)
     if lifecycle != "active":
         if lifecycle == "completed":
+            if status_only:
+                return _dialog_terminal_response(dialog_id, "answered", state)
             return _dialog_completion_response(state, app_get(request.app, APP_ADMIN_KEY, ""))
-        if lifecycle in {"processing", "interrupted"}:
+        if lifecycle in {"processing", "interrupted", "answered"}:
             return _dialog_terminal_response(dialog_id, lifecycle, state)
         return web.json_response(
             {"ok": False, "error": "dialog_not_active",
@@ -2306,6 +2314,9 @@ async def dialog_form(request: web.Request) -> web.Response:
             headers={"Cache-Control": "no-store",
                      "X-Metnos-Dialog-State": lifecycle},
         )
+    if status_only:
+        return web.Response(status=204, headers={"Cache-Control": "no-store",
+                                                "X-Metnos-Dialog-Watch": "1"})
     dialog_steps = [_resolve_i18n_step(s) for s in (state.get("dialog") or [])]
     for step in dialog_steps:
         step["prompt_html"] = _safe_final_html(step.get("prompt") or "")
@@ -2323,12 +2334,14 @@ async def dialog_form(request: web.Request) -> web.Response:
         dialog_cap_query=_dialog_cap_query(request, dialog_id),
         role=request.get("role", "user"),
     )
-    return web.Response(
+    response = web.Response(
         text=html, content_type="text/html",
-        headers={"Cache-Control": "no-store",
-                 "Referrer-Policy": "no-referrer",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                  "Content-Security-Policy": "frame-ancestors 'self'"},
     )
+    if watch:
+        response.headers["X-Metnos-Dialog-Watch"] = "1"
+    return response
 
 
 async def dialog_browser(request: web.Request) -> web.Response:
@@ -2473,7 +2486,7 @@ async def dialog_submit(request: web.Request) -> web.Response:
     if lifecycle != "active":
         if lifecycle == "completed":
             return _dialog_completion_response(state, app_get(request.app, APP_ADMIN_KEY, ""))
-        if lifecycle in {"processing", "interrupted"}:
+        if lifecycle in {"processing", "interrupted", "answered"}:
             return _dialog_terminal_response(dialog_id, lifecycle, state)
         return web.json_response(
             {"ok": False, "error": "dialog_not_active",
@@ -2877,13 +2890,18 @@ async def dialog_cancel(request: web.Request) -> web.Response:
         return _dialog_terminal_response(dialog_id, lifecycle)
     sender_id = state.get("__sender_id") or "host"
     import dialog_pending
-    dialog_pending.cancel_pending(
+    is_lre = (state.get("on_complete") or {}).get("type") == "resume_lre_rest"
+    cancelled_pending = dialog_pending.cancel_pending(
         sender_id, dialog_id,
         owner_user_id=str(state.get("owner_user_id") or ""),
+        only_unanswered=is_lre,
         source=("http_form_capability" if _dialog_cap_verify(
             dialog_id, request.query.get("cap", ""),
             app_get(request.app, APP_ADMIN_KEY, ""))
             else "http_form_owner"))
+    if is_lre and not cancelled_pending:
+        current = _resolve_dialog_state(request, dialog_id)
+        return _dialog_terminal_response(dialog_id, _dialog_lifecycle(current), current)
     cancelled = _escape_html(_msg("MSG_DIALOG_CANCELLED"))
     return_label = _escape_html(_msg("MSG_CHAT_DIALOG_RETURN"))
     return web.Response(

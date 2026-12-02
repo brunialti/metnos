@@ -215,9 +215,16 @@ def remember_request(
         # The same request delivered twice is the same job: its plan is kept.
         kept = recorded or bool(
             (origin(workload_id, owner_user_id=owner_user_id) or {}).get("plan_json"))
-        said = message("MSG_LRE_REST_WILL_FOLLOW" if kept else "MSG_LRE_REST_NOT_KEPT")
+        if kept:
+            said = message("MSG_LRE_ANSWER_WILL_FOLLOW" if channel == "telegram"
+                           else "MSG_LRE_REST_WILL_FOLLOW")
+        else:
+            said = message("MSG_LRE_REST_NOT_KEPT")
     elif recorded and plain_tool:
         said = message("MSG_LRE_ANSWER_WILL_FOLLOW")
+    if channel == "telegram" and plain_tool:
+        admitted["final_message_hint"] = message(
+            "MSG_LRE_REGISTERED_ON_CHAT", workload_id=workload_id)
     if said:
         admitted["final_message_hint"] = " ".join(part for part in (
             str(admitted.get("final_message_hint") or ""), said) if part)
@@ -654,6 +661,7 @@ def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
     if run.final_kind == "error":
         return False
     before = state.get("on_complete") or {}
+    state["suppress_completion_summary"] = True
     state["on_complete"] = {
         "type": RESUME_REST,
         "owner_user_id": entry["owner_user_id"],
@@ -855,6 +863,20 @@ def _job_results(entry: dict, store) -> list[dict]:
         entry["owner_user_id"], entry["workload_id"], tool=entry["tool"])
 
 
+def _rest_owner(entry: dict) -> str:
+    from devices import NO_OWNER
+    from messages import get as message
+    from person_files import root
+
+    owner = entry.get("owner_user_id")
+    # The origin carries the authenticated account. A channel actor cannot
+    # restore it, and normalizing a malformed ID could name another account.
+    if (not isinstance(owner, str) or owner in {NO_OWNER, root(None).name}
+            or root(owner).name != owner):
+        raise LookupError(message("MSG_LRE_REST_OWNER_MISSING"))
+    return owner
+
+
 def resume_after_consent(on_complete: dict, values: dict):
     """The person answered the question asked after a long job.
 
@@ -863,12 +885,12 @@ def resume_after_consent(on_complete: dict, values: dict):
     approve = on_complete.get("gate_approve_value", "approve")
     if next(iter((values or {}).values()), None) != approve:
         return None, ""
-    owner = str(on_complete.get("owner_user_id") or "")
+    owner = _rest_owner(on_complete)
     entry = on_complete.get("frozen_rows") or origin(
         str(on_complete.get("workload_id") or ""), owner_user_id=owner)
     if not entry or not entry.get("plan_json"):
         raise LookupError("the request of this question is no longer kept")
-    if entry["owner_user_id"] != owner:
+    if _rest_owner(entry) != owner:
         raise LookupError("approved plan owner changed")
     parent = str(on_complete.get("turn_id") or "")
     if on_complete.get("frozen_rows"):
@@ -1196,6 +1218,14 @@ def _deliver_one(entry: dict, store) -> str:
     from durable_workloads.events import lost_items_note, request_title
     from durable_workloads.models import WorkloadState
 
+    if entry.get("plan_json"):
+        try:
+            _rest_owner(entry)
+        except LookupError as exc:
+            # There is no authenticated recipient for this origin.
+            log.warning("lre_answers: %s (%s)", exc, entry["workload_id"][:16])
+            _mark(entry["workload_id"], DONE)
+            return "error:missing_owner"
     if entry["state"] == CONTINUING:
         if entry["workload_id"] in _AT_WORK:
             return "working"

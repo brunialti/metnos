@@ -1126,6 +1126,31 @@ def purge_unscoped() -> int:
     return removed
 
 
+def _retain_lre_answer(sender_id: str, dialog_id: str, state: dict, now_ts: float) -> bool:
+    callback = state.get("on_complete") or {}
+    if (callback.get("type") != "resume_lre_rest" or not state.get("completed")
+            or state.get("cancelled") or not isinstance(state.get("callback_receipt"), dict)):
+        return False
+    answered = {
+        "dialog_id": dialog_id,
+        "owner_user_id": state["owner_user_id"],
+        "started_at": state.get("callback_finished_at") or state.get("completed_at"),
+        "timeout_s": CALLBACK_RECOVERY_RETENTION_S,
+        "completed": True,
+        "answer_retained": True,
+        "on_complete": {"type": "resume_lre_rest"},
+    }
+    if not _started_ts(answered) or is_expired(answered, now_ts):
+        return False
+    try:
+        with _dialog_lock(sender_id, dialog_id):
+            if _load_raw(sender_id, dialog_id) == state:
+                save_pending(sender_id, dialog_id, answered)
+    except OSError as exc:
+        log.warning("dialog_answer_retention_failed type=%s errno=%s", type(exc).__name__, exc.errno)
+    return True
+
+
 def sweep_expired(now_ts: float | None = None) -> list[dict]:
     """Rimuove i dialoghi scaduti e ritorna i descrittori degli ABBANDONATI
     (attivi + scaduti) per la notifica utente da parte dello scheduler.
@@ -1135,6 +1160,7 @@ def sweep_expired(now_ts: float | None = None) -> list[dict]:
       - file corrotti → rimossi (no JSON);
       - dialoghi gia' `completed`/`cancelled` ma scaduti → rimossi (l'utente
         ha gia' risposto/annullato: nulla da notificare).
+      - dopo una risposta a un lavoro lungo, resta solo lo stato per riconoscerla.
     Solo i dialoghi ATTIVI scaduti generano un descrittore (= avviso utente).
     Race-safe: ENOENT ignorato. Il caller decide la cadenza.
     """
@@ -1204,6 +1230,8 @@ def sweep_expired(now_ts: float | None = None) -> list[dict]:
                 if not anchor or (now_ts - anchor) <= CALLBACK_RECOVERY_RETENTION_S:
                     continue
             if not is_expired(d, now_ts):
+                continue
+            if terminal and _retain_lre_answer(sender_id, p.stem, d, now_ts):
                 continue
             started = _started_ts(d)
             try:

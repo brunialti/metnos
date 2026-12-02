@@ -155,6 +155,8 @@ class StepRun:
     execution_effect: str | None = None
     # Private continuation derived from a signed frozen-plan declaration.
     frozen_plan_resume: dict | None = None
+    # Source position and argument names populated by an executed row binding.
+    row_input: tuple[int, tuple[str, ...]] | None = None
 
 
 @dataclass

@@ -33,6 +33,26 @@ MUTATE_COUNT_KEYS = (
     "n_deleted", "n_moved", "n_sent", "n_created", "n_written",
     "n_set", "n_shared", "n_changed", "n_ordered", "n_organized", "ok_count",
 )
+def _materialized_counts(values: dict, keys=("entries", "results", "lines", "matches")) -> dict[str, int]:
+    return {key: len(values[key]) for key in keys if isinstance(values.get(key), list)}
+
+
+def summarize_rows(values: dict, keys=None) -> dict:
+    """Keep row counts beside the scalar facts in a closed-turn record."""
+    counts = _materialized_counts(values) if keys is None else _materialized_counts(values, keys)
+    if not counts:
+        return values
+    return {**{key: value for key, value in values.items() if key not in counts},
+            "_collection_counts": counts}
+
+
+def _row_count(step, result: dict, key: str) -> int | None:
+    value = result.get(key)
+    if isinstance(value, list):
+        return len(value)
+    counts = result.get("_collection_counts") if getattr(step, "_rows_summarized", False) else None
+    count = counts.get(key) if isinstance(counts, dict) else None
+    return count if type(count) is int and count >= 0 else None
 
 
 def _step_tool(s) -> str | None:
@@ -116,19 +136,40 @@ def terminal_collection_output(steps) -> tuple[str, dict, int] | None:
             return None
         # Materialized rows describe the actual terminal output. Availability
         # counters may refer to a larger collection before a display cap.
-        for key in ("entries", "results", "lines", "matches"):
-            value = result.get(key)
-            if isinstance(value, list) and value:
-                return tool, result, len(value)
+        materialized = _materialized_counts(result)
+        for count in materialized.values():
+            if count:
+                return tool, result, count
         for key in ("item_count", "available_total", "count", "ok_count"):
             value = result.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 return tool, result, value
-        for key in ("entries", "results", "lines", "matches"):
-            if isinstance(result.get(key), list):
-                return tool, result, 0
+        if materialized:
+            return tool, result, 0
         return None
     return None
+
+
+def closed_row_inputs(steps) -> dict[int, tuple[int, tuple[str, ...]]]:
+    """Find larger row inputs superseded by the last successful selection."""
+    terminal = terminal_collection_output(steps)
+    if not terminal or terminal[1] is not steps[-1].result:
+        return {}
+    by_position = {step.step_idx: step for step in steps}
+    step = steps[-1]
+    keep = terminal[2]
+    bindings = {}
+    while step.kind == "live" and step.ok and step.execution_effect == "read_only" and step.row_input:
+        source_position, keys = step.row_input
+        source = by_position.get(source_position)
+        if (source is None or source_position >= step.step_idx or source.kind != "live"
+                or not source.ok or source.execution_effect != "read_only"):
+            break
+        source_output = terminal_collection_output([source])
+        if source_output and source_output[2] > keep:
+            bindings[step.step_idx] = (source_position, keys)
+        step = source
+    return bindings
 
 
 def pipeline_effect_counts(steps) -> dict | None:
@@ -189,12 +230,12 @@ def pipeline_effect_counts(steps) -> dict | None:
                 continue
             countable += 1
             mutations += max(0, n)
-        elif isinstance(res.get("entries"), list):
+        elif (rows := _row_count(s, res, "entries")) is not None:
             countable += 1
-            items += len(res["entries"])
-        elif isinstance(res.get("results"), list):
+            items += rows
+        elif (rows := _row_count(s, res, "results")) is not None:
             countable += 1
-            items += len(res["results"])
+            items += rows
         elif isinstance(res.get("ok_count"), int):
             countable += 1
             items += max(0, res["ok_count"])

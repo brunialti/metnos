@@ -36,7 +36,7 @@ class SandboxUnavailableError(RuntimeError):
 
 
 _TRUSTED_UNDO_BROKER_DIGEST_V1 = (
-    "sha256:8f819a52ce9f242ace86de74822058baf609c863557f7cdc4482439983f4f895"
+    "sha256:95a2bbe73477021fac0126fa651ec5f0474a44e0b6a44a4970b42a7e70f1fd9c"
 )
 _PROJECTED_TRUST_ROOT_V1 = Path("/.metnos-admission-v1")
 # Appended after every filesystem operation of an executor sandbox: what no
@@ -128,13 +128,15 @@ def private_roots() -> tuple[Path, ...]:
                  if path is not None)
 
 
-def inside_private_root(path) -> bool:
-    """True when ``path`` is a private root or lies inside one."""
+def inside_private_root(path, *, roots: tuple[Path, ...] | None = None) -> bool:
+    """Resolve each path against the roots of the current check."""
     try:
         resolved = Path(path).resolve()
     except (OSError, RuntimeError):
         return False
-    return any(resolved == root or root in resolved.parents for root in private_roots())
+    if roots is None:
+        roots = private_roots()
+    return any(resolved == root or root in resolved.parents for root in roots)
 
 
 def _resolved(value) -> Path | None:
@@ -443,6 +445,7 @@ def _filesystem_argument_extras(
     )
     selected: list[Path] = []
     seen: set[str] = set()
+    roots: tuple[Path, ...] | None = None
     for capability in effective:
         if capability.get("name") != capability_name:
             continue
@@ -495,7 +498,9 @@ def _filesystem_argument_extras(
                         continue
                 # A path argument is the person's word, never a grant of the
                 # service's own configuration or state.
-                if inside_private_root(path):
+                if roots is None:
+                    roots = private_roots()
+                if inside_private_root(path, roots=roots):
                     continue
                 key = str(path)
                 if key in seen:

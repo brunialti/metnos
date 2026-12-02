@@ -14,6 +14,9 @@ TRANSLATIONS = {
         "Metnos is updating: try again in a few minutes."),
     "ERR_LOCAL_MODEL_UNAVAILABLE": (
         "Il modello locale è occupato", "The local model is busy"),
+    "ERR_LRE_SUBMISSION_FAILED": (
+        "Il lavoro non è partito. Nessun dato è stato modificato.",
+        "The job did not start. No data was changed."),
     "MSG_CHAT_FB_RETRY_LATER": (
         "riprova fra qualche minuto", "try again in a few minutes"),
     "UI_TURN_ORIGIN": ("Origine", "Origin"),
@@ -145,6 +148,9 @@ TRANSLATIONS = {
     "MSG_LRE_ANSWER_WILL_FOLLOW": (
         "Ti scrivo qui la risposta quando finisce.",
         "I will write the answer here when it ends."),
+    "MSG_LRE_REGISTERED_ON_CHAT": (
+        "LRE ha registrato il lavoro {workload_id}.",
+        "LRE registered work {workload_id}."),
     "UI_DURABLE_DISMISS_SELECTED_FAILED": (
         "Non è stato possibile cancellare {count} log: restano selezionati.",
         "Could not delete {count} logs: they remain selected."),
@@ -159,6 +165,9 @@ TRANSLATIONS = {
     "MSG_LRE_REST_NOT_DONE": (
         "Il resto della richiesta non è stato eseguito.",
         "The rest of the request was not carried out."),
+    "MSG_LRE_REST_OWNER_MISSING": (
+        "Non ho potuto riprendere la richiesta perché non riesco a identificare chi l'ha avviata. La ripresa non ha eseguito operazioni.",
+        "I could not resume the request because I could not identify who started it. No operations were carried out during the resumption."),
     "MSG_LRE_REST_INTERRUPTED": (
         "Il lavoro lungo è finito, ma il resto della richiesta si è interrotto prima della fine. Non lo ripeto da solo, per non fare due volte la stessa cosa: controlla che cosa è stato fatto e chiedimi di nuovo ciò che manca.",
         "The long job ended, but the rest of the request was interrupted before its end. I do not repeat it by myself, so that nothing is done twice: check what was done and ask me again for what is missing."),

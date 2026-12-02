@@ -14,11 +14,13 @@ download and Telegram receives a document.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import json
 import os
 import time
 import uuid
+from itertools import islice
 from pathlib import Path
 
 import config as C
@@ -159,19 +161,19 @@ def _native(value: str):
     return value
 
 
-def _write_sheet(path: Path, header: list[str], rows: list[list[str]],
+def _write_sheet(path: Path, header: list[str], rows,
                  notes: list[str], *, sheet: str, notes_sheet: str) -> None:
     import openpyxl
-    from openpyxl.cell import Cell
+    from openpyxl.cell import WriteOnlyCell
 
-    book = openpyxl.Workbook()
-    table = book.active
-    table.title = sheet[:31] or "Sheet"
+    book = openpyxl.Workbook(write_only=True)
+    table = book.create_sheet(sheet[:31] or "Sheet")
+    table.freeze_panes = "A2"
 
     def append(worksheet, values) -> None:
         cells = []
         for value in values:
-            cell = Cell(worksheet, value=_native(value))
+            cell = WriteOnlyCell(worksheet, value=_native(value))
             # Text is written as text: a cell that begins with «=» is shown,
             # never computed (the same rule as the shared sheet writer).
             if isinstance(cell.value, str):
@@ -179,15 +181,29 @@ def _write_sheet(path: Path, header: list[str], rows: list[list[str]],
             cells.append(cell)
         worksheet.append(cells)
 
-    append(table, header)
-    for row in rows:
-        append(table, row)
-    table.freeze_panes = "A2"
-    if notes:
-        other = book.create_sheet(notes_sheet[:31] or "Notes")
-        for line in notes:
-            append(other, [line])
-    book.save(path)
+    try:
+        append(table, header)
+        for row in rows:
+            append(table, row)
+        if notes:
+            other = book.create_sheet(notes_sheet[:31] or "Notes")
+            for line in notes:
+                append(other, [line])
+        book.save(path)
+    except Exception:
+        # A failed streaming write can leave private worksheet XML in TMPDIR.
+        # openpyxl only removes it automatically once that sheet is archived.
+        for worksheet in book.worksheets:
+            writer = worksheet._writer
+            if writer is not None and os.path.exists(writer.out):
+                if not worksheet.closed:
+                    with suppress(Exception):
+                        worksheet.close()
+                with suppress(Exception):
+                    writer.close()
+                with suppress(OSError):
+                    writer.cleanup()
+        raise
 
 
 def _store(name: str, write) -> Path:
@@ -305,7 +321,7 @@ def _beyond_the_cap(turn, step, tool: str, have: int):
 
 
 def _all_rows(entries: list, tool: str, header: list[str],
-              shown_with: dict | None = None) -> list[list[str]] | None:
+              shown_with: dict | None = None):
     """Every record as the row the chat would have shown, same columns; None
     when the records are not what the message's table was drawn from.
 
@@ -324,9 +340,15 @@ def _all_rows(entries: list, tool: str, header: list[str],
             presentation = getattr(known, "presentation", None)
     except Exception as exc:  # noqa: BLE001 - without a catalog the plain table is used
         log.debug("long_answers: presentation of %s unavailable: %r", tool, exc)
-    if isinstance(presentation, dict) and isinstance(presentation.get("list"), dict):
-        presentation = {**presentation, "list": {**presentation["list"],
-                                                 "max_rows": FILE_ROWS, "max_chars": 10 ** 9}}
+    contract = presentation.get("list") if isinstance(presentation, dict) else None
+    if isinstance(contract, dict) and contract.get("columns"):
+        declared = {str(spec["key"]): spec for spec in contract["columns"]}
+        if not header or any(key not in declared for key in header):
+            return None
+        columns = [declared[key] for key in header]
+        rows = ([engine._presentation_cell_text(entry, column) for column in columns]
+                for entry in islice(entries, FILE_ROWS))
+        return rows, min(len(entries), FILE_ROWS)
     paged = engine._paged_tables.set(False)
     try:
         table = engine._entries_table(entries[:FILE_ROWS], max_rows=FILE_ROWS,
@@ -338,7 +360,8 @@ def _all_rows(entries: list, tool: str, header: list[str],
     if len(lines) < 3 or not _is_row(lines[0]) or not _is_separator(lines[1]) \
             or _cells(lines[0]) != header:
         return None
-    return [_cells(line) for line in lines[2:] if _is_row(line)]
+    rows = [_cells(line) for line in lines[2:] if _is_row(line)]
+    return rows, len(rows)
 
 
 def _without_step_notices(turn, step, text: str) -> str:
@@ -373,9 +396,11 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
     # The file holds every record the tool returned, not only the rows the
     # message had room for.
     found = _records(turn, lines, span) if turn is not None else None
-    total, widened = len(rows), None
+    shown = total = len(rows)
+    widened = sheet_source = None
     if found is not None:
         entries, tool, step = found
+        original_count = len(entries)
         rendered = _rendered_table(step, lines, span)
         if rendered is not None:
             total = rendered["total"]
@@ -386,7 +411,7 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
         if widened is not None:
             entries = widened[0]
         complete = None
-        if len(entries) > len(rows):
+        if len(entries) > shown:
             try:
                 shown_with = getattr(step, "result", None)
                 complete = _all_rows(
@@ -395,8 +420,11 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
                     if isinstance(shown_with, dict) else None)
             except Exception as exc:  # noqa: BLE001 - the rows of the message are still there
                 log.warning("long_answers: full results not rendered (%r), message rows kept", exc)
-        if complete is not None and len(complete) > len(rows):
-            rows, total = complete, len(entries)
+        if complete is not None and complete[1] > shown:
+            rows, shown = complete
+            total = len(entries)
+            if rendered is not None and shown >= original_count:
+                sheet_source = step
             if widened is not None:
                 # The file now holds what the notice of this step said was
                 # left out: the notice and the question to widen go away, and
@@ -407,7 +435,7 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
                 lines = text.split("\n")
                 span = largest_table(text)
                 first, end = span if span is not None else (first, end)
-        if rendered is not None and len(rows) >= max(total, len(entries)):
+        if rendered is not None and shown >= max(total, len(entries)):
             # Only a complete file replaces the whole renderer-owned block.
             # A failed reconstruction or a file cap keeps its cut visible.
             end = first + rendered["lines"]
@@ -418,12 +446,12 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
         staged, header, rows, notes, sheet=texts["sheet"], notes_sheet=texts["notes"]))
     # In the chat: the outcome in short, not the first rows (Roberto,
     # 13/11/2026). What the tool itself said before and after the table stays.
-    notice = (message("MSG_LONG_ANSWER_RESULTS", total=total, name=name) if len(rows) >= total
-              else message("MSG_LONG_ANSWER_RESULTS_CAPPED", shown=len(rows), total=total, name=name))
+    notice = (message("MSG_LONG_ANSWER_RESULTS", total=total, name=name) if shown >= total
+              else message("MSG_LONG_ANSWER_RESULTS_CAPPED", shown=shown, total=total, name=name))
     prose = max(200, (SHORT_ANSWER_CHARS - len(notice)) // 2 - 100)
     short = "\n\n".join(part for part in (
         _bounded(before, prose), notice, _bounded(after, prose)) if part)
-    return path, _XLSX_MIME, short
+    return path, _XLSX_MIME, short, sheet_source
 
 
 def _as_text(text: str, token: str, texts: dict):
@@ -434,7 +462,7 @@ def _as_text(text: str, token: str, texts: dict):
     head = text[:SHORT_ANSWER_CHARS]
     head = (head[:head.rfind("\n")] if "\n" in head[SHORT_ANSWER_CHARS // 2:] else head).rstrip()
     notice = message("MSG_LONG_ANSWER_TEXT", shown=len(head), total=len(text), name=name)
-    return path, "text/plain", "\n\n".join((head, notice))
+    return path, "text/plain", "\n\n".join((head, notice)), None
 
 
 def _complete_results(turn):
@@ -455,7 +483,7 @@ def _complete_results(turn):
             complete = _complete_presentation_value(spec)
             if (type(default) is int and default > 0 and len(entries) > default
                     and (field not in args or args[field] in (0, complete))):
-                return entries, result
+                return entries, result, step
         return None
 
 
@@ -464,8 +492,8 @@ def _complete_sheet(found, text, token, texts):
     from messages import get as message
     from partitioned_runs import notice as partition_notice
 
-    entries, result = found
-    records = entries[:FILE_ROWS]
+    entries, result, step = found
+    count = min(len(entries), FILE_ROWS)
     contract = (result.get("_presentation_contract") or {}).get("list", {})
     columns = contract.get("columns") or []
     if columns:
@@ -478,24 +506,24 @@ def _complete_sheet(found, text, token, texts):
     if not columns:
         raise ValueError("results have no tabular presentation")
     header = [str(spec["key"]) for spec in columns]
-    rows = []
-    for record in records:
-        values = [engine._presentation_value(record, spec) for spec in columns]
-        rows.append([json.dumps(value, ensure_ascii=False, sort_keys=True)
-                     if isinstance(value, (list, tuple, dict)) else str(value)
-                     for value in values])
+    def row(record):
+        values = (engine._presentation_value(record, spec) for spec in columns)
+        return [json.dumps(value, ensure_ascii=False, sort_keys=True)
+                if isinstance(value, (list, tuple, dict)) else str(value) for value in values]
+
+    rows = (row(record) for record in islice(entries, count))
     name = f"{texts['stem']}-{token}.xlsx"
     path = _store(name, lambda staged: _write_sheet(
         staged, header, rows, text.splitlines(),
         sheet=texts["sheet"], notes_sheet=texts["notes"]))
     total = max(len(entries), result.get("available_total") or 0)
-    notice = (message("MSG_LONG_ANSWER_RESULTS", total=total, name=name) if len(rows) >= total
-              else message("MSG_LONG_ANSWER_RESULTS_CAPPED", shown=len(rows), total=total, name=name))
+    notice = (message("MSG_LONG_ANSWER_RESULTS", total=total, name=name) if count >= total
+              else message("MSG_LONG_ANSWER_RESULTS_CAPPED", shown=count, total=total, name=name))
     partitions = _bounded(partition_notice(result), SHORT_ANSWER_CHARS // 2)
     prose = text.removesuffix(partition_notice(result)).rstrip()
     budget = max(200, SHORT_ANSWER_CHARS - len(notice) - len(partitions) - 4)
     short = "\n\n".join(part for part in (_bounded(prose, budget), partitions, notice) if part)
-    return path, _XLSX_MIME, short
+    return path, _XLSX_MIME, short, step if count == len(entries) else None
 
 
 def deliver_as_file(turn) -> bool:
@@ -531,7 +559,7 @@ def deliver_as_file(turn) -> bool:
                 made = _as_sheet(text, span, token, texts, turn)
             except Exception as exc:  # noqa: BLE001 - the text file still holds it all
                 log.warning("long_answers: sheet not written (%r), text instead", exc)
-        path, mime, short = made or _as_text(text, token, texts)
+        path, mime, short, sheet_source = made or _as_text(text, token, texts)
     except Exception as exc:  # noqa: BLE001 - never the reason a turn is lost
         log.warning("long_answers: answer file not written: %r", exc)
         head = _bounded(text, SHORT_ANSWER_CHARS)
@@ -541,5 +569,7 @@ def deliver_as_file(turn) -> bool:
     turn.final_message = short
     turn.attachments = list(getattr(turn, "attachments", None) or []) + [{
         "kind": "file", "path": str(path), "basename": path.name, "mime": mime}]
+    if sheet_source is not None:
+        turn._sheet_source_step = sheet_source
     prune()
     return True

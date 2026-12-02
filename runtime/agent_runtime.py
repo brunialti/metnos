@@ -1804,7 +1804,9 @@ def _detect_unbacked_promise(final_message: str | None, steps: list) -> bool:
 # Implementazione condivisa in `pipeline_effects.py` (12/6/2026): la stessa
 # contabilità alimenta il criterio di EFFICACIA del fastpath L0
 # (engine/dispatch._maybe_record_fastpath → ineffective_mutations).
-from pipeline_effects import pipeline_effect_counts, terminal_collection_output  # noqa: E402
+from pipeline_effects import (  # noqa: E402
+    closed_row_inputs, pipeline_effect_counts, summarize_rows, terminal_collection_output,
+)
 
 
 # Positive-result language is manually reviewed; the structural counters
@@ -2260,11 +2262,37 @@ def _admitted_code_dependency_projection(
     return admitted_code_dependency_projection_v1(executor, load_catalog())
 
 
-def finalize_local_executor_args(executor, args: dict) -> dict:
+def _local_person_folder(actor, owner_user_id, *, create: bool = True):
+    import person_files
+
+    if not owner_user_id or owner_user_id == "host":
+        who = owner_user_id or actor
+        return person_files.ensure_for_actor(who) if create else person_files.for_actor(who)
+
+    folder = person_files.root(owner_user_id)
+    if not create:
+        return folder
+    from devices import host_user_id
+
+    return person_files.ensure(folder, host=owner_user_id == host_user_id())
+
+
+def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) -> dict:
     """Return the exact server-local child payload before authorization."""
     import sandbox as _sandbox
     final = _fill_runtime_sourced_args(executor, dict(args or {}))
+    actor = final.get("_actor")
+    had_actor = "_actor" in final
+    # The read resolver uses the acting account for relative paths. For a
+    # resumed request that account is the authenticated owner of the origin.
+    if owner_user_id:
+        final["_actor"] = owner_user_id
     final = _sandbox.resolve_filesystem_read_args(executor, final)
+    if owner_user_id:
+        if had_actor:
+            final["_actor"] = actor
+        else:
+            final.pop("_actor", None)
     # A named folder still relative is the installation owner's, as on a PC,
     # for the closed filesystem operations only: they then ask the account's
     # grant on the real path. Any other executor runs in a sandbox that never
@@ -2283,9 +2311,9 @@ def finalize_local_executor_args(executor, args: dict) -> dict:
     # The folder exists from the first decision on: the same request must
     # yield the same paths when it is authorised and when it is executed.
     try:
-        folder = person_files.ensure_for_actor(final.get("_actor"))
+        folder = _local_person_folder(actor, owner_user_id)
     except OSError:
-        folder = person_files.for_args(final)
+        folder = _local_person_folder(actor, owner_user_id, create=False)
     final = device_paths.server_roots(final, str(folder))
     final = server_filesystem_host.anchor_named_folders(final, folder)
     return device_paths.rooted(final, lambda value: person_files.absolute(value, folder))
@@ -2524,7 +2552,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         actor=str(actor or ""), channel=str(channel or ""),
         turn_id=str(turn_id or ""))
     if not _frozen_plan_environment:
-        args = finalize_local_executor_args(executor, args)
+        args = finalize_local_executor_args(executor, args, owner_user_id=owner_user_id)
         _frozen_plan_environment = grant_environment(
             executor, args, owner_user_id=str(owner_user_id or ""),
             actor=str(actor or ""), channel=str(channel or ""),
@@ -2649,7 +2677,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # starts and what a path without a root means inside it.
     import person_files as _person_files
     try:
-        _person_folder = _person_files.ensure_for_actor(actor or args.get("_actor"))
+        _person_folder = _local_person_folder(actor or args.get("_actor"), owner_user_id)
     except OSError:
         _person_folder = None
     # Extras skill-backed (10/7, bug B2): senza, dal 9/7 (bubblewrap installato)
@@ -2674,8 +2702,9 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     _extra_ro.extend(_sandbox.skill_code_extras(_skill_names))
     # Dynamic filesystem inputs remain exact and capability-derived: only
     # signed ``fs:read`` hints such as ``arg:reference_images`` can add them.
-    _extra_ro.extend(_files.filesystem_read_extras(executor, args))
-    _extra_rw.extend(_sandbox.filesystem_write_extras(executor, args))
+    filesystem_args = {**args, "_actor": owner_user_id} if owner_user_id else args
+    _extra_ro.extend(_files.filesystem_read_extras(executor, filesystem_args))
+    _extra_rw.extend(_sandbox.filesystem_write_extras(executor, filesystem_args))
     # Reversible destructive executors write content-addressed backup blobs to
     # one runtime-managed directory.  Mount only this turn's leaf, derived
     # from the signed reverse pattern; never expose the shared history root.
@@ -2760,6 +2789,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         env["METNOS_ACTOR"] = actor
     if channel:
         env["METNOS_CHANNEL"] = channel
+    env.pop("METNOS_OWNER_USER_ID", None)
     if owner_user_id:
         env["METNOS_OWNER_USER_ID"] = str(owner_user_id)
     if _person_folder is not None:
@@ -3925,7 +3955,7 @@ class TurnLog:
             if s.chosen_tool != "find_urls":
                 continue
             res = s.result if isinstance(s.result, dict) else {}
-            if not res.get("ok"):
+            if not res.get("ok") or getattr(s, "_rows_summarized", False):
                 continue
             for e in res.get("entries") or []:
                 if not isinstance(e, dict):
@@ -4843,6 +4873,10 @@ class TurnLog:
         try:
             import long_answers
             long_answers.deliver_as_file(self)
+            sheet_source = getattr(self, "_sheet_source_step", None)
+            if sheet_source is not None:
+                sheet_source.result = summarize_rows(sheet_source.result)
+                sheet_source._rows_summarized = True
         except Exception as _long_exc:  # noqa: BLE001 - the turn is written anyway
             log.warning("long answer not moved to a file: %r", _long_exc)
         # Footer "elapsed: Xs · chiuso HH:MM:SS" rimosso 7/5/2026 notte
@@ -6423,14 +6457,22 @@ def _run_engine(
     if getattr(result, "needs_inputs_obs", None):
         needs_inputs_obs = result.needs_inputs_obs
     if result.run:
+        consumed = closed_row_inputs(result.run.steps) if result.final_kind == "answer" else {}
+        superseded = {position for position, _ in consumed.values()}
         for s in result.run.steps:
             sl = StepLog(step_num=s.step_idx)
             sl.chosen_tool = s.tool
-            sl.raw_args = dict(s.args)
-            sl.resolved_args = dict(s.args)
+            position, keys = consumed.get(s.step_idx, (None, ()))
+            sl.resolved_args = summarize_rows(s.args, keys) if keys else dict(s.args)
+            sl.raw_args = dict(sl.resolved_args)
+            if position is not None:
+                sl.raw_args["from_step"] = position
             sl.exec_ms = s.latency_ms
             sl.execution_effect = getattr(s, "execution_effect", None)
             sl.result = dict(s.result) if isinstance(s.result, dict) else s.result
+            if s.step_idx in superseded:
+                sl.result = summarize_rows(sl.result)
+                sl._rows_summarized = True
             steps_out.append(sl)
             # §7.3: propaga needs_inputs all'upstream per dialog handling
             if isinstance(s.result, dict) and s.result.get("decision") == "needs_inputs":

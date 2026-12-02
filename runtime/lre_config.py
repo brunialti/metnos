@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+import logging
 import os
 from pathlib import Path
 import stat
@@ -147,33 +148,45 @@ def feature_configuration_lock(
     import config
     import fcntl
 
-    selected = Path(path) if path is not None else default_feature_config_path()
+    # Channels can read the gate's configuration and share the service's
+    # writable state directory with the HTTP switch and worker.
+    selected = (Path(path) if path is not None else
+                config.PATH_DURABLE_WORKLOADS / FEATURE_CONFIG_FILENAME)
     lock_path = selected.with_name(selected.name + ".lock")
-    config.ensure_private_dir(lock_path.parent)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(lock_path, flags, 0o600)
-    acquired = False
+    descriptor = None
     try:
-        metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise ValueError("LRE feature lock is not a regular file")
-        os.fchmod(descriptor, 0o600)
-        deadline = time.monotonic() + float(timeout_s)
-        while True:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                acquired = True
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("LRE feature lock is busy") from None
-                time.sleep(0.05)
+        operation = "ensure_directory"
+        try:
+            config.ensure_private_dir(lock_path.parent)
+            operation = "open"
+            descriptor = os.open(lock_path, flags, 0o600)
+            operation = "fstat"
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise ValueError("LRE feature lock is not a regular file")
+            operation = "fchmod"
+            os.fchmod(descriptor, 0o600)
+            operation = "flock"
+            deadline = time.monotonic() + float(timeout_s)
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("LRE feature lock is busy") from None
+                    time.sleep(0.05)
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "lre_feature_lock_failed operation=%s type=%s errno=%s",
+                operation, type(exc).__name__, exc.errno,
+            )
+            raise
         yield
     finally:
-        if acquired:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
 
 
 def _canonical_text(enabled: bool) -> str:

@@ -303,6 +303,7 @@ def invoke(args):
                         rec.get("plan") or {},
                         rec.get("results") or {},
                         catalog=catalog,
+                        actor=os.environ.get("METNOS_OWNER_USER_ID"),
                     )
             except Exception as e:
                 details.append({"op_id": rec["op_id"], "executor": executor_name, "status": "error", "reason": f"reverse_pattern exception: {e}"})

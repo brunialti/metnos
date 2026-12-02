@@ -273,7 +273,10 @@ and states how many it read.</p>
  the message.</p>
 
 <p>A resumption does not continue blindly. The runtime checks the owner, expiry,
-dialogue state, catalog, and operating conditions again before proceeding.</p>
+dialogue state, catalog, and operating conditions again before proceeding.
+After a long job, including when resuming after confirmation, the runtime
+resolves relative paths within the recorded request owner's space. If the owner
+is missing, resumption stops before touching any files.</p>
 
 <p>LRE distinguishes service presence from work progress. A disabled service
 continues reporting its presence without executing activities; when no units

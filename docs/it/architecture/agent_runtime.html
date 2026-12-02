@@ -282,7 +282,10 @@ cinque pagine per impostazione predefinita, e dichiara quante ne ha lette.</p>
  giorno. Il file di una risposta lunga ha le stesse colonne del messaggio.</p>
 
 <p>Una ripresa non ricomincia alla cieca. Il runtime ricontrolla proprietario,
-scadenza, stato del dialogo, catalogo e condizioni operative prima di proseguire.</p>
+scadenza, stato del dialogo, catalogo e condizioni operative prima di proseguire.
+Dopo un lavoro lungo, anche quando si riprende da una conferma, il runtime risolve
+i percorsi relativi sullo spazio del proprietario registrato con la richiesta.
+Se il proprietario manca, la ripresa si ferma prima di toccare file.</p>
 
 <p>LRE distingue presenza del servizio e avanzamento del lavoro. Quando è
 disabilitato continua a segnalare la propria presenza senza eseguire attività;

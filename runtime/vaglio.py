@@ -262,9 +262,14 @@ def guard_check(executor_name: str, args: dict, context: dict | None = None,
     # The service's own configuration and state are never reached through a
     # path argument, for reading either; the roots come from the configuration.
     try:
-        from sandbox import inside_private_root
+        from sandbox import inside_private_root, private_roots
+        roots = None
         for s in expanded:
-            if os.path.isabs(s) and inside_private_root(s):
+            if not os.path.isabs(s):
+                continue
+            if roots is None:
+                roots = private_roots()
+            if inside_private_root(s, roots=roots):
                 from messages import get as _msg
                 return False, _msg("ERR_VAGLIO_PRIVATE_ROOT")
     except ImportError:

@@ -392,6 +392,13 @@ def _presentation_value(entry: object, spec: dict):
     return spec.get("fallback", "")
 
 
+def _presentation_cell_text(entry: object, spec: dict) -> str:
+    value = _display_temporal(_presentation_value(entry, spec), spec.get("type"))
+    if isinstance(value, (list, tuple, dict)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return str(value)
+
+
 def _contract_entries_table(entries: list, contract: dict,
                             wanted: list | None = None, *,
                             rendered: dict | None = None) -> str:
@@ -415,10 +422,7 @@ def _contract_entries_table(entries: list, contract: dict,
         columns = filled or columns
 
     def cell(entry: object, spec: dict) -> str:
-        raw = _display_temporal(_presentation_value(entry, spec), spec.get("type"))
-        if isinstance(raw, (list, tuple, dict)):
-            raw = json.dumps(raw, ensure_ascii=False, sort_keys=True)
-        text = str(raw).replace("|", "\\|").replace("\n", " ").strip()
+        text = _presentation_cell_text(entry, spec).replace("|", "\\|").replace("\n", " ").strip()
         limit = int(spec.get("cell_max", 180))
         text = text if len(text) <= limit else text[:limit - 1] + "…"
         # A manifest, not a domain branch, decides which compact identifiers
@@ -2940,6 +2944,14 @@ class Executor:
             args = _resolve_from_step(
                 _step_args, reference_steps,
                 consumer_schema=self._schema_map.get(step.tool))
+            row_source = _step_args.get("from_step")
+            if isinstance(row_source, str) and row_source.isdigit():
+                row_source = int(row_source)
+            row_arguments = tuple(key for key, value in args.items()
+                                  if isinstance(value, list) and value is not _step_args.get(key))
+            row_input = ((reference_steps[row_source - 1].step_idx, row_arguments)
+                         if type(row_source) is int and 1 <= row_source <= len(reference_steps)
+                         and row_arguments else None)
             if step.tool == "filter_entries":
                 source_pos = _step_args.get("from_step")
                 if isinstance(source_pos, str) and source_pos.isdigit():
@@ -3530,7 +3542,7 @@ class Executor:
                           result=r, ok=bool(r.get("ok")), latency_ms=lat_ms,
                           host=_host, data_host=_data_host,
                           execution_effect=_execution_effect,
-                          frozen_plan_resume=_frozen_plan_resume)
+                          frozen_plan_resume=_frozen_plan_resume, row_input=row_input)
             record(sr)
             if sr.ok:
                 result.ok_count += 1

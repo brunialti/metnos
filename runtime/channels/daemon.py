@@ -1389,6 +1389,10 @@ class ChannelDaemon:
         sender_eff = state.get("sender_id") or hit_key
         on_complete = state.get("on_complete")
         lre_question = isinstance(on_complete, dict) and on_complete.get("type") == "resume_lre_rest"
+        if lre_question and state.get("answer_retained"):
+            self._send_text(msg.sender_id, _msg("MSG_LRE_CONSENT_ALREADY_ANSWERED"),
+                            reply_to=msg.message_id)
+            return {"ok": False, "reason": "dialog_already_completed"}
         if parts[2] == "cancel":
             if state.get("form_only"):
                 self._send_text(msg.sender_id,
