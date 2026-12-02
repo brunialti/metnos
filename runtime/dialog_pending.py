@@ -389,7 +389,8 @@ def list_pending(sender_id: str, *, owner_user_id: str) -> list[dict]:
 
 
 def find_by_dialog_id(dialog_id: str, *,
-                      owner_user_id: str) -> tuple[dict | None, str | None]:
+                      owner_user_id: str,
+                      include_terminal: bool = False) -> tuple[dict | None, str | None]:
     """Cerca un dialogo pendente per `dialog_id` GLOBALMENTE, scandendo tutte le
     sender-dir. Ritorna (state, sender_id) o (None, None).
 
@@ -397,8 +398,8 @@ def find_by_dialog_id(dialog_id: str, *,
     identificarlo. Fallback robusto quando il sender al tap differisce da quello
     di salvataggio (query SCHEDULATE: pending sotto «telegram:example», il tap
     risolve il chat_id a «host») e i bridge a TTL (cap_pending 10 min) sono
-    scaduti mentre il dialogo (timeout_s) e' ancora valido. Salta i
-    completati/cancellati/scaduti. §7.9 deterministico."""
+    scaduti mentre il dialogo (timeout_s) e' ancora valido. Include gli
+    stati terminali solo quando il chiamante li richiede. §7.9 deterministico."""
     owner = str(owner_user_id or "").strip()
     if (not owner or not valid_dialog_id(dialog_id)
             or not DIALOG_DIR.exists()):
@@ -413,10 +414,9 @@ def find_by_dialog_id(dialog_id: str, *,
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if (not hmac.compare_digest(
-                    str(d.get("owner_user_id") or ""), owner)
-                or d.get("completed") or d.get("cancelled")
-                or is_expired(d)):
+        if not hmac.compare_digest(str(d.get("owner_user_id") or ""), owner):
+            return None, None
+        if not include_terminal and (d.get("completed") or d.get("cancelled") or is_expired(d)):
             return None, None
         return d, (d.get("sender_id") or sd.name)
     return None, None
@@ -594,12 +594,27 @@ def complete_http_callback(sender_id: str, dialog_id: str, receipt: dict, *,
 
 
 def cancel_pending(sender_id: str, dialog_id: str, *,
-                   owner_user_id: str, source: str = "internal") -> bool:
+                   owner_user_id: str, source: str = "internal",
+                   only_unanswered: bool = False) -> bool:
     """Marca il dialogo come cancellato. Idempotente: True se esisteva."""
     with _dialog_lock(sender_id, dialog_id):
         return _cancel_pending_unlocked(
             sender_id, dialog_id, owner_user_id=owner_user_id,
-            source=source)
+            source=source, only_unanswered=only_unanswered)
+
+
+def remember_telegram_question(sender_id: str, dialog_id: str, *,
+                               owner_user_id: str, recipient: str,
+                               message_id: str) -> bool:
+    """Keep the address of the buttons while this owner's question is open."""
+    with _dialog_lock(sender_id, dialog_id):
+        state = load_pending(sender_id, dialog_id, owner_user_id=owner_user_id)
+        if (not state or state.get("completed") or state.get("cancelled")
+                or is_expired(state)):
+            return False
+        state["telegram_question"] = {"recipient": recipient, "message_id": message_id}
+        save_pending(sender_id, dialog_id, state)
+        return True
 
 
 def _process_claim() -> dict:
@@ -633,6 +648,12 @@ def _claim_is_live(claim: object) -> bool:
                                         current_fields[21]))
     except (OSError, ValueError, IndexError):
         return False
+
+
+def callback_is_running(state: dict) -> bool:
+    claim = state.get("callback_process")
+    return (state.get("callback_state") == "running"
+            and isinstance(claim, dict) and _claim_is_live(claim))
 
 
 def begin_callback_once(sender_id: str, dialog_id: str, nonce: str, *,
@@ -981,10 +1002,11 @@ def pending_frozen_callbacks(*, limit: int = 100) -> list[dict]:
 
 def _cancel_pending_unlocked(sender_id: str, dialog_id: str, *,
                              owner_user_id: str,
-                             source: str = "internal") -> bool:
+                             source: str = "internal",
+                             only_unanswered: bool = False) -> bool:
     state = load_pending(
         sender_id, dialog_id, owner_user_id=owner_user_id)
-    if state is None:
+    if state is None or (only_unanswered and state.get("completed")):
         return False
     if (state.get("form_only")
             and source not in {"http_form_owner", "http_form_capability"}):

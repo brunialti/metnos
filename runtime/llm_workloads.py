@@ -67,7 +67,6 @@ WORKLOADS: dict[str, WorkloadContract] = {
     "entries.describe.medium": WorkloadContract("middle", None, "procedural_exact", "text"),
     "entries.extract": WorkloadContract("middle", None, "procedural_exact", "json"),
     "bills.extract": WorkloadContract("middle", None, "procedural_exact", "json"),
-    "vaglio.judge": WorkloadContract("middle", None, "procedural_exact", "json"),
     "alignment.fit": WorkloadContract("middle", None, "procedural_exact", "json"),
     "admin.intent_translate": WorkloadContract("middle", None, "procedural_exact", "json"),
     "manifest.normalize": WorkloadContract("middle", None, "procedural_exact", "json"),

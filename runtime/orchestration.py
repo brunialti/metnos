@@ -639,6 +639,9 @@ def _process_completion_callback(sender_id: str, dialog_id: str,
                 sender_id, dialog_id, nonce, _completion_receipt(result),
                 owner_user_id=owner_user_id):
             log.error("Consent result outbox commit failed dialog=%s", dialog_id)
+        elif callback.get("type") == "resume_lre_rest":
+            from lre_answers import close_telegram_question
+            close_telegram_question(state)
     return result
 
 
@@ -2188,13 +2191,15 @@ def _process_resume_lre_rest(on_complete: dict, values: dict):
     observed; on a no nothing else happens (``lre_answers``)."""
     try:
         import lre_answers
-        turn = lre_answers.resume_after_consent(on_complete, values)
+        turn, delivered = lre_answers.resume_after_consent(on_complete, values)
     except (ImportError, LookupError, RuntimeError, TypeError, ValueError) as ex:
         log.exception("orchestration: resume_lre_rest fallito")
         return _msg("MSG_ORCH_CONTINUATION_FAILED",
                     detail=f"{type(ex).__name__}: {ex}")
     if turn is None:
         return _msg("MSG_GATE_NO_ACTION")
+    if delivered:
+        return CompletionResult(turn_id=turn.turn_id, conversation_id=turn.conversation_id)
     out = _completion_from_turnlog(turn)
     if not out.text:
         out.text = _msg("MSG_ORCH_CONTINUATION_DONE")

@@ -7,7 +7,6 @@ modo deterministico §7.9:
   - risolve `${FILLER:name}` via LLM fast tier (con cache)
   - risolve `${RUNTIME:key}` (actor, lang, channel)
   - invoca executor reale (callback) per ogni step
-  - applica vaglio.judge post-step (se fornito)
   - tracking PraxisRun-like: ok_count, latency, aborted_reason
 
 Adattato da runtime/_legacy/praxis_executor.py — invariate le logiche
@@ -1578,7 +1577,10 @@ def _render_final_message(template: str, history: list[StepRun]) -> str:
             template = f"${{step{last_index}.@count}}"
     if not template:
         return ""
+    rendered_summary_table = False
+
     def _sub_one(result, path, *, step):
+        nonlocal rendered_summary_table
         if path == "@count":
             for k in ("available_total", "ok_count", "used"):
                 v = result.get(k)
@@ -1691,6 +1693,12 @@ def _render_final_message(template: str, history: list[StepRun]) -> str:
         if v is None and path == "summary":
             entries = result.get("entries", [])
             if isinstance(entries, list) and entries:
+                presentation = result.get("_presentation_contract")
+                if (step.ok and isinstance(presentation, dict)
+                        and presentation.get("default_view") == "list"):
+                    # Preserve the producer's declared fields for a missing summary.
+                    rendered_summary_table = True
+                    return "\n\n" + _sub_one(result, "@table", step=step) + "\n\n"
                 return _entries_bullet_lines(
                     entries, fields=_BULLET_FIELDS_DATED,
                     more_key="MSG_RENDER_MORE_HIDDEN")
@@ -1709,7 +1717,7 @@ def _render_final_message(template: str, history: list[StepRun]) -> str:
         return _sub_one(history[n].result, path, step=history[n])
     out = _STEPREF_RE.sub(_sub_step, template)
     out = _STEPSREF_RE.sub(_sub_steps, out)
-    return out
+    return out.strip() if rendered_summary_table else out
 
 
 # ── Framework hash (per excluded_hashes in recovery) ──────────────────────
@@ -2610,7 +2618,6 @@ class Executor:
                  submit_executor: Optional[Callable[[str, dict], object]] = None,
                  can_parallelize: Optional[Callable[[str], bool]] = None,
                  llm_call_fast: Optional[Callable] = None,
-                 vaglio_judge: Optional[Callable] = None,
                  vaglio_guard: Optional[Callable] = None,
                  invocation_policy: Optional[Callable] = None,
                  max_steps: int = DEFAULT_MAX_STEPS,
@@ -2620,9 +2627,7 @@ class Executor:
         self.submit = submit_executor
         self.can_parallelize = can_parallelize
         self.llm_fast = llm_call_fast
-        self.vaglio = vaglio_judge
-        # Guardia deterministica PRE-invoke (forbidden-path/shell). Distinta dal
-        # giudice post-step `vaglio`: previene l'azione, non la blocca a valle.
+        # Guardia deterministica PRE-invoke (forbidden-path/shell).
         self.vaglio_guard = vaglio_guard
         # Optional caller restriction, after canonical argument resolution and
         # before skips/admission. It cannot grant an invocation or replace Vaglio.
@@ -3383,11 +3388,7 @@ class Executor:
                     log.debug("scope_form_request noop: %r", _fe)
             # Vaglio GUARD pre-invoke (sicurezza, gap confermato 23/6): blocca le
             # mutazioni su forbidden-path (~/.ssh, /etc/shadow, .aws/credentials,
-            # /boot...) PRIMA di eseguirle. Il legacy chiama judge() prima
-            # dell'invoke; l'engine (path di prod) NON lo faceva → regressione
-            # silenziosa sul nucleo non-negoziabile. Solo la GUARDIA
-            # deterministica (forbidden-path/shell), NON il giudice teleologico.
-            # Pre-invoke = prevenzione vera, non blocco-a-valle.
+            # /boot...) PRIMA di eseguirle.
             if (_parallel_call is None and self.vaglio_guard is not None
                     and _form_obs is None):
                 try:
@@ -3583,16 +3584,6 @@ class Executor:
                 result.final_kind = "answer"
                 result.final_text = _receipt.strip()
                 break
-
-            # Vaglio post-step (opt-in)
-            if self.vaglio is not None:
-                try:
-                    if not self.vaglio(_exec_tool, args, r):
-                        result.aborted_reason = f"step_{i+1}_vaglio_block"
-                        result.final_kind = "error"
-                        break
-                except Exception as ex:
-                    log.warning("vaglio raised %r — fail-open", ex)
 
             # Stop on hard error (no recovery attempted)
             if not sr.ok or (r.get("partial") is True and r.get("fail_count", 0) > 0

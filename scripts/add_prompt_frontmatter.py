@@ -40,7 +40,7 @@ _OWNER = "roberto"
 # planner: middle (Gemma 4 26B think=true, ADR 0072 / §11)
 # synt_code, synt_code_addendum_*: wise (stage 5 codegen, ADR §3 stage 5)
 # synt_naming/signature/tests/description/generate/birth_tests: middle (procedurali)
-# intent_extractor, vaglio: middle (ADR 0106 verdict, §11)
+# intent_extractor: middle (ADR 0106, §11)
 # describe_entries_*: auto (tier dipende dal volume entries — runtime decide)
 # classify_entries: auto (idem)
 # web_rerank: middle (BM25 + LLM rerank, ADR 0081)
@@ -48,7 +48,6 @@ _OWNER = "roberto"
 _TIER_BY_ROLE = {
     "planner": "middle",
     "intent_extractor": "middle",
-    "vaglio": "middle",
     "describe_entries_by_importance": "auto",
     "describe_entries_by_relevance": "auto",
     "describe_entries_compact": "auto",
@@ -72,7 +71,6 @@ _ADDENDUM_RE = re.compile(r"^synt_code_addendum_[a-z]+$")
 _STYLE_BY_ROLE = {
     "planner": "prescriptive",
     "intent_extractor": "definitional",
-    "vaglio": "definitional",
     "describe_entries_by_importance": "prescriptive",
     "describe_entries_by_relevance": "prescriptive",
     "describe_entries_compact": "prescriptive",

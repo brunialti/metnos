@@ -2153,6 +2153,10 @@ def _dialog_lifecycle(state: dict | None) -> str:
             activity = TurnEventLog.get().snapshot("dialog:" + state["dialog_id"])
             return "processing" if activity and not activity["closed"] else "interrupted"
         if callback and not isinstance(state.get("callback_receipt"), dict):
+            if callback.get("type") == "resume_lre_rest":
+                from dialog_pending import callback_is_running
+                if callback_is_running(state):
+                    return "processing"
             return "interrupted"
         return "completed"
     import dialog_pending

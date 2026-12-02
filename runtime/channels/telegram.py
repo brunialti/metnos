@@ -231,6 +231,7 @@ class TelegramChannel:
 
         last_result = {"ok": True}
         delivered_chunks = 0
+        inline_message_id = None
         for i, chunk in enumerate(chunks):
             # Rate-limit minimo fra chunk consecutivi (Telegram limit ~30
             # msg/s/bot in privato). 50 ms = 20 msg/s safe. ADR 0109.
@@ -270,9 +271,15 @@ class TelegramChannel:
                         "delivery_ambiguous": True,
                         "partial_delivery": True,
                     }
+                if inline_message_id is not None:
+                    result["inline_message_id"] = inline_message_id
                 return result
+            if i == 0 and message.buttons and isinstance(result.get("result"), dict):
+                inline_message_id = result["result"].get("message_id")
             delivered_chunks += 1
             last_result = result
+        if inline_message_id is not None:
+            return {**last_result, "inline_message_id": inline_message_id}
         return last_result
 
     def send_media_group(self, *, chat_id: str, attachments: list,

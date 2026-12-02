@@ -858,11 +858,11 @@ def _job_results(entry: dict, store) -> list[dict]:
 def resume_after_consent(on_complete: dict, values: dict):
     """The person answered the question asked after a long job.
 
-    Yes: the steps after the question run on the very result that was shown.
-    No: nothing else is done. Returns the written turn, or None for a no."""
+    Return the written turn and any alternate delivery route after a yes.
+    A no leaves the rest of the request untouched."""
     approve = on_complete.get("gate_approve_value", "approve")
     if next(iter((values or {}).values()), None) != approve:
-        return None
+        return None, ""
     owner = str(on_complete.get("owner_user_id") or "")
     entry = on_complete.get("frozen_rows") or origin(
         str(on_complete.get("workload_id") or ""), owner_user_id=owner)
@@ -870,17 +870,21 @@ def resume_after_consent(on_complete: dict, values: dict):
         raise LookupError("the request of this question is no longer kept")
     if entry["owner_user_id"] != owner:
         raise LookupError("approved plan owner changed")
+    parent = str(on_complete.get("turn_id") or "")
     if on_complete.get("frozen_rows"):
-        return _answer_with_the_rest(entry, {}, approved=True)
-    with _job_store() as store:
-        results = _job_results(entry, store)
-    if len(results) != 1:
-        raise LookupError("the result of the long job is no longer kept")
-    replay = [(str(tool), dict(observation)) for tool, observation
-              in (on_complete.get("replay") or ())]
-    return _answer_with_the_rest(
-        entry, results[0], replay=replay, approved=True,
-        parent=str(on_complete.get("turn_id") or ""))
+        turn = _answer_with_the_rest(entry, {}, approved=True, parent=parent)
+    else:
+        with _job_store() as store:
+            results = _job_results(entry, store)
+        if len(results) != 1:
+            raise LookupError("the result of the long job is no longer kept")
+        replay = [(str(tool), dict(observation)) for tool, observation
+                  in (on_complete.get("replay") or ())]
+        turn = _answer_with_the_rest(entry, results[0], replay=replay, approved=True,
+                                    parent=parent)
+    if turn.final_kind == "ask" and not _page_can_answer(entry):
+        return _deliver_alternate_question(entry, turn)
+    return turn, ""
 
 
 def _bounded_for_chat(text: str) -> str:
@@ -953,8 +957,8 @@ def _at_the_page(owner_user_id: str) -> bool:
     return idle is not None and idle < _AT_THE_PAGE_S
 
 
-def _send_to_telegram(entry: dict, text: str, *, buttons=None) -> str:
-    """"sent", "deferred" to the person's next message there, or "unpaired"."""
+def _send_to_telegram(entry: dict, text: str, *, buttons=None, question=None) -> str:
+    """Defer plain notices when Telegram is unavailable. A consent needs its buttons."""
     from channels import OutboundMessage
     from channels.telegram import TelegramChannel
     from durable_workloads.events import resolve_telegram_recipient
@@ -966,16 +970,57 @@ def _send_to_telegram(entry: dict, text: str, *, buttons=None) -> str:
             return "unpaired"
         reply = TelegramChannel().send(
             recipient, OutboundMessage(text=text, buttons=buttons))
+        if question and isinstance(reply, dict):
+            message_id = reply.get("inline_message_id")
+            if message_id is not None:
+                _remember_telegram_buttons(entry["owner_user_id"], question,
+                                           str(recipient), str(message_id))
+        if question:
+            return "sent" if isinstance(reply, dict) and reply.get("ok") is True else "unavailable"
         if not (isinstance(reply, dict) and reply.get("ok") is False):
             return "sent"
     except Exception as exc:  # noqa: BLE001 - the answer must not be lost
         log.warning("lre_answers: telegram send failed: %r", exc)
+    if question:
+        return "unavailable"
     # Not lost: it opens the person's next message in that chat.
     import user_notices
 
     user_notices.append("telegram", entry["actor"], text,
                         owner_user_id=entry["owner_user_id"])
     return "deferred"
+
+
+def _remember_telegram_buttons(owner: str, question: dict, recipient: str,
+                               message_id: str) -> None:
+    import dialog_pending
+
+    try:
+        kept = dialog_pending.remember_telegram_question(
+            question["sender_for_state"], question["dialog_id"], owner_user_id=owner,
+            recipient=recipient, message_id=message_id)
+        if not kept:  # The answer can arrive before Telegram's delivery receipt.
+            _remove_telegram_buttons(owner, recipient, message_id)
+    except Exception:  # noqa: BLE001 - a delivered question stays usable
+        log.exception("lre_answers: Telegram buttons could not be recorded")
+
+
+def _remove_telegram_buttons(owner: str, recipient: str, message_id: str) -> None:
+    from channels.telegram import TelegramChannel
+    from durable_workloads.events import resolve_telegram_recipient
+
+    if resolve_telegram_recipient(owner) == recipient:
+        TelegramChannel().remove_inline_buttons(chat_id=recipient, message_id=message_id)
+
+
+def close_telegram_question(state: dict) -> None:
+    target = state.get("telegram_question") or {}
+    if isinstance(target, dict) and target.get("recipient") and target.get("message_id"):
+        try:
+            _remove_telegram_buttons(state["owner_user_id"], target["recipient"],
+                                     target["message_id"])
+        except Exception:  # noqa: BLE001 - the answer has already been saved
+            log.exception("lre_answers: Telegram buttons could not be removed")
 
 
 def _send_files_to_telegram(entry: dict, turn) -> int:
@@ -1024,6 +1069,56 @@ def _question_for_telegram(entry: dict, turn, text: str):
     return text, buttons
 
 
+def _page_can_answer(entry: dict) -> bool:
+    import active_sessions
+
+    if entry["channel"] != "http":
+        return False
+    try:
+        return active_sessions.conversation_for_user(
+            entry["conversation_id"], entry["owner_user_id"], "http") is not None
+    except (OSError, sqlite3.Error):
+        log.exception("lre_answers: could not check the question's conversation")
+        return False
+
+
+def _deliver_alternate_question(entry: dict, turn, *, title: str = "") -> tuple[object, str]:
+    """Deliver a saved consent where it can be answered, or close it."""
+    import re
+
+    import dialog_pending
+    from channels.inline_ui import keyboard_for_proposal
+    from messages import get as message
+    from orchestration import _completion_from_turnlog
+
+    proposal = turn.steps[-1].result["expandable_caps"][0]
+    sender, dialog_id = proposal["sender_for_state"], proposal["dialog_id"]
+    owner = entry["owner_user_id"]
+    state = dialog_pending.load_pending(sender, dialog_id, owner_user_id=owner)
+    if (state and not state.get("form_only") and not state.get("cancelled")
+            and not state.get("completed") and not dialog_pending.is_expired(state)
+            and (state.get("on_complete") or {}).get("type") == RESUME_REST):
+        buttons, _ = keyboard_for_proposal({**proposal, "fmt": "telegram_inline"},
+                                          sender_candidates=[sender], owner_user_id=owner)
+        if buttons:
+            completion = _completion_from_turnlog(turn)
+            text = _bounded_for_chat(re.sub(r"\s*INLINE_FORM:\S+", "", completion.text).strip())
+            told = _send_to_telegram(entry, "\n\n".join(filter(None, (title, text))),
+                                     buttons=buttons, question=proposal)
+            if told == "sent":
+                _send_files_to_telegram(entry, turn)
+                return turn, "telegram"
+    cancelled = dialog_pending.cancel_pending(sender, dialog_id, owner_user_id=owner,
+                                               only_unanswered=True)
+    latest = dialog_pending.load_pending(sender, dialog_id, owner_user_id=owner) or {}
+    if not cancelled and latest.get("completed"):
+        return turn, "recorded"
+    close_telegram_question(latest)
+    closed = _write_turn(entry, text=message("MSG_LRE_CONSENT_NO_DESTINATION"),
+                         kind="error", result=None, parent=turn.turn_id)
+    return closed, ""
+
+
 def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) -> str:
     """Put what was written in front of the person, where they are now.
 
@@ -1040,6 +1135,8 @@ def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) ->
 
     completion = _completion_from_turnlog(turn)
     asked_on_the_web = entry["channel"] == "http"
+    if asked_on_the_web and getattr(turn, "final_kind", "") == "ask":
+        completion.conversation_id = entry.get("conversation_id", "")
     in_page = False
     if asked_on_the_web:
         try:
@@ -1129,7 +1226,13 @@ def _deliver_one(entry: dict, store) -> str:
                 # the scheduler's surrounding context.
                 turn = _answer_with_the_rest(entry, results[0], lost=lost)
                 _mark(entry["workload_id"], DONE, answer_turn_id=turn.turn_id)
-                return _push(entry, turn, title=request_title(entry))
+                title = request_title(entry)
+                if turn.final_kind == "ask" and not _page_can_answer(entry):
+                    closed, where = _deliver_alternate_question(entry, turn, title=title)
+                    if closed is not turn:
+                        _mark(entry["workload_id"], DONE, answer_turn_id=closed.turn_id)
+                    return where or _push(entry, closed, title=title)
+                return _push(entry, turn, title=title)
 
             try:
                 return _as_a_turn_of(entry, answer_and_push)

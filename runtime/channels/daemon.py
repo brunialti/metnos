@@ -1368,6 +1368,12 @@ class ChannelDaemon:
         state, hit_key = load_pending_state(
             dialog_id, candidates, owner_user_id=principal_user_id)
         if state is None:
+            terminal, terminal_key = _dp.find_by_dialog_id(
+                dialog_id, owner_user_id=principal_user_id, include_terminal=True)
+            callback = (terminal or {}).get("on_complete")
+            if isinstance(callback, dict) and callback.get("type") == "resume_lre_rest":
+                state, hit_key = terminal, terminal_key
+        if state is None:
             self._send_text(msg.sender_id,
                              _msg("MSG_DIALOG_EXPIRED"),
                              reply_to=msg.message_id)
@@ -1381,15 +1387,31 @@ class ChannelDaemon:
         # Risolvi sender_for_state effettivo dal load (per consume coerente):
         # priorita' al campo persistito, poi alla chiave che ha risolto.
         sender_eff = state.get("sender_id") or hit_key
+        on_complete = state.get("on_complete")
+        lre_question = isinstance(on_complete, dict) and on_complete.get("type") == "resume_lre_rest"
         if parts[2] == "cancel":
             if state.get("form_only"):
                 self._send_text(msg.sender_id,
                                 _msg("MSG_FROZEN_PLAN_FORM_ONLY"),
                                 reply_to=msg.message_id)
                 return {"ok": False, "reason": "form_only"}
-            _dp.cancel_pending(
-                sender_eff, dialog_id,
-                owner_user_id=principal_user_id)
+            if lre_question and not state.get("completed") and _dp.is_expired(state):
+                self._send_text(msg.sender_id, _msg("MSG_DIALOG_EXPIRED"),
+                                reply_to=msg.message_id)
+                return {"ok": False, "reason": "dialog_expired"}
+            if lre_question and state.get("cancelled"):
+                self._send_text(msg.sender_id, _msg("MSG_DIALOG_CANCELLED"),
+                                reply_to=msg.message_id)
+                return {"ok": False, "reason": "dialog_cancelled"}
+            cancelled = _dp.cancel_pending(sender_eff, dialog_id, owner_user_id=principal_user_id,
+                                           only_unanswered=lre_question)
+            if lre_question:
+                if not cancelled:
+                    self._send_text(msg.sender_id, _msg("MSG_LRE_CONSENT_ALREADY_ANSWERED"),
+                                    reply_to=msg.message_id)
+                    return {"ok": False, "reason": "dialog_already_completed"}
+                from lre_answers import close_telegram_question
+                close_telegram_question(state)
             _cap_pending_clear(msg.sender_id)
             self._send_text(msg.sender_id,
                              _msg("MSG_DIALOG_CANCELLED"),
@@ -1448,6 +1470,16 @@ class ChannelDaemon:
                                         owner_user_id=principal_user_id,
                                         source="telegram_button")
         if not cres.get("ok"):
+            reason = cres.get("error")
+            if lre_question:
+                terminal_key = {
+                    "dialog_expired": "MSG_DIALOG_EXPIRED",
+                    "dialog_cancelled": "MSG_DIALOG_CANCELLED",
+                    "dialog_already_completed": "MSG_LRE_CONSENT_ALREADY_ANSWERED",
+                }.get(reason)
+                if terminal_key:
+                    self._send_text(msg.sender_id, _msg(terminal_key), reply_to=msg.message_id)
+                    return {"ok": False, "reason": reason}
             self._send_text(msg.sender_id,
                              _msg("MSG_DIALOG_STEP_ERROR", error=cres.get('error')),
                              reply_to=msg.message_id)
