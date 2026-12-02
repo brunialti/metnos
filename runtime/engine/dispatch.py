@@ -3552,6 +3552,129 @@ def _promote_count_cap(args: dict, schema: dict, clause: str) -> None:
         return
 
 
+def _quantity_value(word: str) -> int | None:
+    import detection_lexicon as dl
+
+    word = word.casefold()
+    if word.isdecimal():
+        return int(word)
+    for value, forms in dl.mapping("parser.time.number").items():
+        if word in forms:
+            return int(value)
+    return None
+
+
+def _separate_source_count(clause: str) -> int | None:
+    """Resolve a count in a clause already matched to the ranking input."""
+    import detection_lexicon as dl
+    from args_extractor import _file_filter_prose
+    from ordering_clause import _phrase_alt
+
+    text = _file_filter_prose(clause)
+    if not _clause_requests_count(text):
+        # A registered file kind can intervene between the number and noun.
+        nouns = _phrase_alt(dl.native_ready_forms(
+            "args.file_noun", require_manual=True, include_reviewed_baselines=True))
+        kinds = _phrase_alt(form for forms in dl.mapping("files.kind").values()
+                            for form in forms)
+        if not (nouns and kinds):
+            return None
+        text = re.sub(rf"(?<!\w)(?:{kinds})\s+(?=(?:{nouns})(?!\w))", "", text,
+                      flags=re.IGNORECASE)
+    match = dl.search("routing.quantity.frame", text)
+    if not match:
+        return None
+    for token in match.group().split():
+        if count := _quantity_value(token):
+            return count
+    return None
+
+
+def _age_rank_count(clause: str) -> int | None:
+    """Read the number directly attached to a registered comparative age."""
+    import detection_lexicon as dl
+    from args_extractor import _file_filter_prose
+
+    text = _file_filter_prose(clause)
+    for role in ("newest", "oldest"):
+        for start, stop in dl.phrase_spans(f"parser.grounding.{role}", text):
+            match = re.search(r"(?<![\w/.-])(\w+)\s+$", text[:start])
+            if not match or not (count := _quantity_value(match[1])):
+                continue
+            tail = text[stop:]
+            if not re.search(r"\w", tail) or _separate_source_count(f"{match[1]}{tail}") == count:
+                return count
+    return None
+
+
+def _complete_ranked_inputs(framework: Framework, catalog: dict, step_chunk: dict,
+                            query: str = "") -> None:
+    """Use the declared complete input of an ordering step with a result cap."""
+    from collections import Counter
+
+    from args_extractor import _file_filter_prose
+    from compound_decomposer import _raw_query_chunks
+    from ordering_clause import detect as detect_order
+
+    parts = _raw_query_chunks(_file_filter_prose(query)) if query else []
+    steps = framework.steps
+    inputs = [_step_refs(step.args) for step in steps]
+    consumer_count = Counter(ref for refs in inputs for ref in refs)
+    consumer_count.update(_step_refs(framework.final_message))
+    for position, step in enumerate(steps, 1):
+        schema = _entry_schema(catalog.get(step.tool))
+        props = schema.get("properties") or {}
+        args = step.args or {}
+        if not ("by" in props and "top" in props
+                and (schema.get("record_schema") or {}).get("preserves_input")
+                and args.get("by")):
+            continue
+        top = args.get("top")
+        rank_cap = top if type(top) is int and top > 0 else None
+        child = position
+        while type(source := (steps[child - 1].args or {}).get("from_step")) is int:
+            # Widening a shared input would change the scope of its other users.
+            if not (0 < source < child and inputs[child - 1] == {source}
+                    and consumer_count[source] == 1):
+                break
+            producer = steps[source - 1]
+            source_schema = _entry_schema(catalog.get(producer.tool))
+            caps = {name: spec["complete_value"]
+                    for name, spec in (source_schema.get("properties") or {}).items()
+                    if isinstance(spec, dict)
+                    and spec.get("pipeline_role") == "presentation_limit"
+                    and "complete_value" in spec}
+            if caps:
+                clause = step_chunk.get(source - 1)
+                order_clause = step_chunk.get(position - 1)
+                # The normal split can merge a selection with no recognized verb.
+                if len(parts) == 2 and (_age_rank_count(parts[1]) or detect_order(parts[1])):
+                    clause, order_clause = parts
+                count = _separate_source_count(clause) if clause and clause != order_clause else None
+                if order_clause:
+                    explicit_rank = _age_rank_count(order_clause) or _separate_source_count(order_clause)
+                    if explicit_rank:
+                        rank_cap = explicit_rank
+                    elif count and (detect_order(order_clause) or {}).get("mode") == "sort":
+                        # Repeating the source quantity can refer to its rows, without a new cap.
+                        rank_cap = None
+                        args.pop("top", None)
+                elif not rank_cap and query:
+                    rank_cap = _age_rank_count(query)
+                if rank_cap and rank_cap != top:
+                    args["top"] = rank_cap
+                if count and count != rank_cap:
+                    producer.args = {**(producer.args or {}), **dict.fromkeys(caps, count)}
+                elif rank_cap:
+                    producer.args = {**(producer.args or {}), **caps}
+                break
+            source_props = source_schema.get("properties") or {}
+            if (not (source_schema.get("record_schema") or {}).get("preserves_input")
+                    or _COUNT_CAP_ARGS.intersection(source_props)):
+                break
+            child = source
+
+
 def _applicable_clause_args(extracted: dict, schema: dict, args: dict) -> dict:
     from from_step_projection import _context_requirement_applies
     properties = schema.get("properties") or {}
@@ -3582,14 +3705,14 @@ def _fill_clause_args(framework: Framework, intent, query: str,
                  if (s.tool or "") != "final_answer"]
         if not steps:
             return framework
-        cat_by_name0 = {getattr(e, "name", None): e for e in (catalog or [])}
+        cat_by_name = {_entry_name(e): e for e in (catalog or [])}
         # Mono-step: nessuna ambiguità di clausola → estrai dalla query INTERA
         # i campi deducibili e ANCORA assenti (il proposer LLM spesso omette il
         # `pattern` o mette '*'). Es. «quanti file python» → pattern=*.py +
         # count_only. Deterministico, riempie solo i buchi (§7.3, generale).
         if len(steps) == 1:
             st = steps[0]
-            e = cat_by_name0.get(st.tool)
+            e = cat_by_name.get(st.tool)
             schema = getattr(e, "args_schema", None) if e else None
             if isinstance(schema, dict):
                 try:
@@ -3619,14 +3742,20 @@ def _fill_clause_args(framework: Framework, intent, query: str,
             # ma il cap allucinato del produttore va tolto comunque — la
             # clausola è la query intera. Senza questo, il caso del bug
             # (mono-clausola, multi-step) sfuggiva a entrambi i rami.
-            for st in steps:
-                e = cat_by_name0.get(st.tool)
-                schema = getattr(e, "args_schema", None) if e else None
-                if isinstance(schema, dict) and isinstance(st.args, dict):
-                    _demote_overtight_caps(st.args, schema, query)
-                    _promote_count_cap(st.args, schema, query)
+            capped_downstream: set[int] = set()
+            for position in range(len(steps), 0, -1):
+                st = steps[position - 1]
+                schema = _entry_schema(cat_by_name.get(st.tool))
+                props = schema.get("properties") or schema
+                _demote_overtight_caps(st.args, schema, query)
+                if _COUNT_CAP_ARGS.intersection(props):
+                    if position not in capped_downstream:
+                        _promote_count_cap(st.args, schema, query)
+                    capped_downstream.add(position)
+                if position in capped_downstream:
+                    capped_downstream.update(_step_refs(st.args))
+            _complete_ranked_inputs(framework, cat_by_name, {}, query)
             return framework
-        cat_by_name = {getattr(e, "name", None): e for e in (catalog or [])}
         # Allinea step↔chunk per OGGETTO (il reorder + gli helper SOFT + le
         # clausole multi-chunk scompaginano l'ordine → lo zip posizionale legava
         # il chunk SBAGLIATO). L'oggetto del chunk si deduce, in ordine di
@@ -3721,6 +3850,7 @@ def _fill_clause_args(framework: Framework, intent, query: str,
                 if k not in cur or cur[k] in (None, "", [], {}):
                     cur[k] = v
             st.args = cur
+        _complete_ranked_inputs(framework, cat_by_name, step_chunk)
         return framework
     except Exception as ex:
         log.warning("fill_clause_args noop (best-effort): %r", ex)

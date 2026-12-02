@@ -198,7 +198,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'engine/__init__.py': ('fa4fbb1ff233bc4ea49e407983c0fb2ab97ad5032ff605da1979dc564ece5165', (('comparison', 1),)),
     'engine/autopath.py': ('c81ef3355bd374e67a4567d08916bea0bd39c94fe1699edf968cd21269d22650', (('comparison', 9),)),
     'engine/cache_validity.py': ('327054d7405ded3d940765c513df0ad2e33ffd2b24a03d83b3a09e1ac3dcf8a3', (('comparison', 1), ('helper-argument', 1))),
-    'engine/dispatch.py': ('8b9692f901eca3a7f711980fae194f9dab73d987b97c2423abd622ed170604a8', (('comparison', 276), ('helper-argument', 59), ('iteration', 4), ('membership', 8), ('prefix-suffix', 3), ('regex', 3))),
+    'engine/dispatch.py': ('86a448618d6e186f5c7d645cc71e9f13cd6b2920225a2ba0ef3996f5053a2fca', (('comparison', 281), ('helper-argument', 59), ('iteration', 5), ('membership', 8), ('prefix-suffix', 3), ('regex', 6))),
     'engine/executor.py': ('dfda8fda50bf04299b323ef9a8dacff95f025daa6ee5501e99a396892918a167', (('comparison', 89), ('helper-argument', 16), ('iteration', 5), ('membership', 5), ('prefix-suffix', 2), ('regex', 3))),
     'engine/fastpath.py': ('03b28bea1fc58fd85502d407b2ba423ca3c30d807b1fe957c62666017573bd0a', (('comparison', 5), ('iteration', 1))),
     'engine/grammar_framework.py': ('c59749c868efc6d04ee0eb163e61acd2cdd9afe1fb2337a5c13e907a8de41fb8', (('comparison', 1), ('helper-argument', 1))),
