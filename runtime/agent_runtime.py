@@ -5788,8 +5788,11 @@ def _run_engine(
 
     _extract_llm_call.supports_grammar = _llm_call_fast.supports_grammar
 
-    # Intent extraction
-    intent_raw = extract_intent(query, _extract_llm_call, device_named=device_named)
+    # Intent extraction, Proposer and Validator see the same catalog, including
+    # the in-process tools with signed contracts.
+    catalog_v2 = _engine_v2_catalog_with_builtins(catalog)
+    intent_raw = extract_intent(query, _extract_llm_call, device_named=device_named,
+                                catalog=catalog_v2)
     _diagnostics = {"intent_replies": _intent_replies,
                     "normalized_intent": deepcopy(intent_raw)}
     if _llm_state["failure_kind"]:
@@ -6306,11 +6309,6 @@ def _run_engine(
                 args=_s.get("args") or {},
                 result=_obs, ok=bool(_obs.get("ok", True)),
                 latency_ms=0, kind="done"))
-
-    # Engine v2 passa lo stesso catalog a Proposer e Validator: includi i
-    # builtin in-process (describe_entries/classify_entries) altrimenti
-    # mancanti → Validator falsa `tool_unknown` (§11, fix wiring B).
-    catalog_v2 = _engine_v2_catalog_with_builtins(catalog)
 
     def _partition_children(policy, *, excluded_files):
         # «Every child of» a parent is listed by the catalog's own tool, where
@@ -6836,7 +6834,10 @@ def _strato3_routing_changed(user_query: str, *, lang: str) -> bool:
                 sys_msg, user_msg, **ck)
             return (getattr(res, "text", res) or "").strip()
 
-        ir = extract_intent(user_query, _fast) or {}
+        # La stessa superficie del proposer in dispatch, inclusi i builtin.
+        catalog = _engine_v2_catalog_with_builtins(
+            filter_for_visibility(load_catalog(), VISIBILITY_COMPOSER))
+        ir = extract_intent(user_query, _fast, catalog=catalog) or {}
         intent = Intent(
             kind=(ir.get("kind") or "unknown").lower(),
             verb=(ir.get("verb") or "").lower(),
@@ -6848,10 +6849,6 @@ def _strato3_routing_changed(user_query: str, *, lang: str) -> bool:
         )
         if not intent.is_complete():
             return False  # intent incerto → preserva escalation
-        # Catalog + pool COME in produzione (composer visibility + builtin
-        # in-proc): l'esatta superficie che il proposer vede in dispatch.
-        catalog = _engine_v2_catalog_with_builtins(
-            filter_for_visibility(load_catalog(), VISIBILITY_COMPOSER))
         pool = build_routing_pool(user_query, intent, catalog)
         if not pool:
             return False

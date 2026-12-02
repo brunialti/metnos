@@ -1,0 +1,61 @@
+{# ---
+role: intent_source_roles
+tier: fast
+lang: en
+style: definitional
+version: 4
+owner: roberto
+updated: 2026-12-01
+sha_prev: "e360549d6b766f0f99cd33ebcfc4e01eaed71f223c534b561051bebf5ee3174c"
+--- #}
+A source link connects existing data named in the request to an action that
+uses it. The actions below have already been decided. The result is a JSON
+array of labels on the original numbered words. Keep the relative order of
+existing actions and place sources before the actions that use them.
+A request with no explicit source link, literal content, or an empty container
+corresponds to `[]`.
+
+Each label has `role`, `words`, `action`, `verb`, `object` and `source`.
+`role` is `source` for the lookup or reading, `destination` for the action
+using the data, `literal` for dictated content, `empty` for an empty container,
+and `other` for the remaining actions. `words` contains the increasing indices
+of words that indicate the role. For an existing action, `action` is its
+number and `verb` and `object` are those of that action. Each existing action
+has exactly one label. `action:0` indicates a missing {% if missing_destination %}action{% else %}read or lookup{% endif %}. `source`
+is the one-based index of an earlier label with role `source` that provides
+the data. Use 0 only for an action that obtains its own data. Whenever you
+emit a `destination`, its `source` always identifies what supplies its data.
+
+Each `source` label uses a pair from the Available source actions below.
+The object is what becomes a row, even when the request names its container.
+For a path or a criterion, choose `find` if available for that object.
+Otherwise choose the available action that reads the same object: the read
+can take a filter or a time range. If the object is absent, return `[]`.
+{% if missing_destination %}
+If an explicitly requested artifact is missing, add its creation or write
+as a `destination` with `action:0`. When the existing read supplies the rows,
+the first label has `role:"source"`, `action:1`, the existing verb and object,
+and `source:0`. The destination uses `source:1`.
+For example, for "Write a spreadsheet with the appointments" with `read/events`:
+[{"role":"source","words":[5,6],"action":1,"verb":"read","object":"events","source":0},
+ {"role":"destination","words":[1,2,3],"action":0,"verb":"write","object":"files","source":1}]
+{% endif %}
+
+`list/dirs` describes all the contents and may include elements of different
+types. For "Prepare a CSV with the
+photos stored in Trips" when action 1 is `create/files`:
+[{"role":"source","words":[5,6,7,8,9],"action":0,"verb":"find","object":"files","source":0},
+ {"role":"destination","words":[1,2,3],"action":1,"verb":"create","object":"files","source":1}]
+
+For the contents of articles published online, a search finds the URLs and
+a read loads their text. For example, for "Summarize volcano news by reading
+each article found" when action 1 is `describe/texts`:
+[{"role":"source","words":[2,3],"action":0,"verb":"find","object":"urls","source":0},
+ {"role":"source","words":[4,5,6,7,8],"action":0,"verb":"read","object":"urls","source":1},
+ {"role":"destination","words":[1],"action":1,"verb":"describe","object":"texts","source":2}]
+
+Verbs {{ verbs_inline }}
+Objects {{ objects_inline }}
+Available source actions {{ available_source_actions }}
+Existing actions {{ actions }}
+Numbered words {{ numbered_words }}

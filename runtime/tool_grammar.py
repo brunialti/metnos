@@ -501,13 +501,15 @@ def generate_json_grammar(*, decimal_numbers_only: bool = False) -> str:
                      + ["root ::= jsonObject"])
 
 
-def generate_intent_grammar(verbs, objects, kinds, *, list_only: bool = False) -> str:
+def generate_intent_grammar(verbs, objects, kinds, *, list_only: bool = False,
+                            roles_only: bool = False) -> str:
     """GBNF for the intent extractor's reply, over the closed vocabulary.
 
     Mono path: a single action ``{"kind":"action","verb":…,"object":…}`` (kind
     optional), a closed non-operational kind (``{"kind":"conversation"}`` …)
     or an ordered array of actions. Values come from
     the caller's vocabulary (the SoT), never from a list kept here.
+    The follow-up for a missing source uses a list of labels instead.
     """
     def alt(values):
         return " | ".join(json.dumps(json.dumps(v)) for v in sorted(values))
@@ -515,23 +517,38 @@ def generate_intent_grammar(verbs, objects, kinds, *, list_only: bool = False) -
     def key(name):
         return json.dumps(json.dumps(name))
 
-    others = sorted(k for k in kinds if k != "action")
+    used = {"ws", "sep", "colon"}
     lines = [
         f"intentVerb ::= {alt(verbs)}",
         f"intentObject ::= {alt(objects)}",
-        f'intentKind ::= {key("kind")} colon {json.dumps(json.dumps("action"))} sep',
-        f'intentPair ::= {key("verb")} colon intentVerb sep {key("object")} colon intentObject',
     ]
-    lines.append('intentAction ::= "{" ws intentKind? intentPair ws "}"')
-    if list_only:
-        lines.append('root ::= ws "[" ws intentAction sep intentAction (sep intentAction)* ws "]" ws')
+    pair = f'intentPair ::= {key("verb")} colon intentVerb sep {key("object")} colon intentObject'
+    if roles_only:
+        from intent_sources import SourceRole
+        used.add("jsonInt")
+        lines.extend([
+            pair,
+            'intentIndices ::= "[" ws jsonInt (sep jsonInt)* ws "]"',
+            f'intentRole ::= "{{" ws {key("role")} colon ({alt(SourceRole)}) sep '
+            f'{key("words")} colon intentIndices sep {key("action")} colon jsonInt sep '
+            f'intentPair sep {key("source")} colon jsonInt ws "}}"',
+            'root ::= ws "[" ws (intentRole (sep intentRole)*)? ws "]" ws',
+        ])
     else:
-        lines.append('intentList ::= "[" ws intentAction (sep intentAction)* ws "]"')
-        if others:
-            lines.append(f'intentOther ::= "{{" ws {key("kind")} colon ({alt(others)}) ws "}}"')
-        lines.append("root ::= ws (intentAction | intentList"
-                     + (" | intentOther" if others else "") + ") ws")
-    used = {"ws", "sep", "colon"}
+        others = sorted(k for k in kinds if k != "action")
+        lines.extend([
+            f'intentKind ::= {key("kind")} colon {json.dumps(json.dumps("action"))} sep',
+            pair,
+            'intentAction ::= "{" ws intentKind? intentPair ws "}"',
+        ])
+        if list_only:
+            lines.append('root ::= ws "[" ws intentAction sep intentAction (sep intentAction)* ws "]" ws')
+        else:
+            lines.append('intentList ::= "[" ws intentAction (sep intentAction)* ws "]"')
+            if others:
+                lines.append(f'intentOther ::= "{{" ws {key("kind")} colon ({alt(others)}) ws "}}"')
+            lines.append("root ::= ws (intentAction | intentList"
+                         + (" | intentOther" if others else "") + ") ws")
     used = _expand_deps(used)
     return "\n".join([_PRIMITIVE_DEFS[k] for k in _PRIMITIVE_DEFS if k in used] + lines)
 

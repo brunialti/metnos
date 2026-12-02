@@ -332,6 +332,7 @@ def _render_skeleton(intent, lang: str = "it") -> str:
         return ""
     steps = "; ".join(
         f"{i}) {(a.get('verb') or '?')} {(a.get('object') or '?')}"
+        + (f" ← {a['source_action']}" if a.get("source_action") else "")
         for i, a in enumerate(seq, 1))
     # Emphasis di RE-PROPOSE (§strengthen, Roberto 17/6): se dispatch ha
     # rilevato clausole DROPPATE e ri-propone, `intent._repropose_cover` elenca

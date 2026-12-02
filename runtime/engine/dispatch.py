@@ -598,7 +598,8 @@ def _enforce_missing_clauses(framework: Framework, intent, query: str,
     dell'LLM/entries. Conservativo: appende SOLO se deriva un tool reale; mai
     inventa tool. No-op senza clausole scoperte. Best-effort."""
     try:
-        still = _dropped_required_verbs(framework, query, intent, catalog)
+        still = _dropped_required_verbs(
+            framework, query, intent, catalog, require_source_links=False)
         if not still:
             return framework
         steps = list(getattr(framework, "steps", None) or [])
@@ -1759,6 +1760,111 @@ def _entry_name(entry) -> str:
              else getattr(entry, "name", None)) or "")
 
 
+def _intent_source_links(framework: Framework, actions):
+    """Yield the linked action indexes and their matched plan positions."""
+    links = [(index, a["source_action"]) for index, a in enumerate(actions, 1)
+             if isinstance(a, dict) and a.get("source_action")]
+    if not links:
+        return
+    source_ids = {source for _, source in links}
+
+    from naming_grammar import parse_name
+    from vocab import PRODUCER_VERBS
+
+    pairs = [(a.get("verb"), a.get("object")) if isinstance(a, dict) else (None, None)
+             for a in actions]
+    parsed = {pos: parse_name(step.tool) for pos, step in enumerate(framework.steps, 1)}
+    positions = {}
+    for pair in dict.fromkeys(pairs):
+        action_ids = [i for i, value in enumerate(pairs, 1) if value == pair]
+        plan_ids = [i for i, nc in parsed.items() if nc and (nc.verb, nc.obj) == pair]
+        if len(action_ids) == len(plan_ids):
+            positions.update(zip(action_ids, plan_ids))
+
+    for action_id in dict.fromkeys(i for link in links for i in link):
+        if action_id in positions:
+            continue
+        verb, obj = pairs[action_id - 1]
+        family = PRODUCER_VERBS if verb in PRODUCER_VERBS else {"create", "write"}
+        matches = [i for i, nc in parsed.items()
+                   if nc and i not in positions.values() and verb in family
+                   and nc.verb in family and (nc.obj == obj or (
+                       action_id not in source_ids and _fs_equivalent(nc.obj, [obj])))]
+        if len(matches) == 1:
+            positions[action_id] = matches[0]
+
+    for action_id, source_id in links:
+        yield action_id, source_id, positions.get(source_id), positions.get(action_id)
+
+
+def _source_vector_inputs(schema):
+    from from_step_projection import projection_can_fill
+
+    return {name for name in schema.get("required") or [] if projection_can_fill(schema, [name])}
+
+
+def _source_feeds(steps, origin, target, entries):
+    from from_step_projection import (from_step_alternatives,
+                                      has_explicit_from_step_alternative,
+                                      without_restated_rows)
+
+    pending, seen = [target], set()
+    while pending:
+        position = pending.pop()
+        if position == origin:
+            return True
+        if position in seen:
+            continue
+        seen.add(position)
+        step = steps[position - 1]
+        args = without_restated_rows(step.args or {})
+        schema = _entry_schema(entries.get(step.tool))
+        alternatives = from_step_alternatives(schema)
+        if has_explicit_from_step_alternative(args, schema):
+            refs = _step_refs([args.get(name) for name in alternatives])
+        elif args.get("from_step") or args.get("from_steps"):
+            refs = _step_refs({"from_step": args.get("from_step"), "from_steps": args.get("from_steps")})
+        else:
+            inputs = _source_vector_inputs(schema)
+            can_pipe = alternatives or "from_step" in (schema.get("properties") or {})
+            refs = _step_refs([args.get(name) for name in inputs] if inputs or can_pipe else args)
+        pending.extend(ref for ref in refs if origin <= ref < position)
+    return False
+
+
+def _bind_intent_sources(framework: Framework, intent, query: str,
+                         catalog: Optional[list]) -> Framework:
+    """Use source actions as the row inputs of their planned consumers."""
+    actions = getattr(intent, "actions", None) or []
+    if not any(a.get("source_action") for a in actions if isinstance(a, dict)):
+        return framework
+    from from_step_projection import from_step_alternatives, has_explicit_from_step_alternative
+
+    entries = {_entry_name(entry): entry for entry in catalog or []}
+    steps = framework.steps
+    for action_id, source_id, source, target in _intent_source_links(framework, actions):
+        if source is None or target is None or source >= target:
+            log.info("[intent_sources] unresolved action link %d ← %d", action_id, source_id)
+            continue
+        step = steps[target - 1]
+        if _source_feeds(steps, source, target, entries):
+            continue
+        args = step.args or {}
+        schema = _entry_schema(entries.get(step.tool))
+        props = schema.get("properties") or {}
+        vector_inputs = _source_vector_inputs(schema)
+        if (has_explicit_from_step_alternative(args, schema)
+                or args.get("from_step") or args.get("from_steps")
+                or any(args.get(name) for name in vector_inputs)
+                or not ("from_step" in props or from_step_alternatives(schema) or vector_inputs)):
+            log.info("[intent_sources] unbound action link %d ← %d", action_id, source_id)
+            continue
+        step.args = {key: value for key, value in args.items()
+                     if key not in vector_inputs or value}
+        step.args["from_step"] = source
+    return framework
+
+
 def _entry_can_produce_object(entry, requested_obj: str) -> bool:
     """Prove object compatibility from naming grammar and typed schema.
 
@@ -2262,7 +2368,8 @@ def _reads_what_nothing_reads(framework: Framework, intent, catalog) -> str:
 
 
 def _dropped_required_verbs(framework: Framework, query: str, intent=None,
-                            catalog=None, *, weak_evidence: bool = True) -> set:
+                            catalog=None, *, weak_evidence: bool = True,
+                            require_source_links: bool = True) -> set:
     """Verbi RICHIESTI dalla query ma ASSENTI dal framework → decomposizione
     incompleta. Copre PRODUCER (find/read/get/list: senza i dati la pipeline è
     monca) + side-effecting espliciti (send/create/write/move/delete/share: «manda
@@ -2275,7 +2382,7 @@ def _dropped_required_verbs(framework: Framework, query: str, intent=None,
     """
     try:
         from prefilter import tokenize, detect_canonical_verbs_all
-        from vocab import COVERAGE_REQUIRED_VERBS, ACTIONS, PRODUCER_VERBS
+        from vocab import COVERAGE_REQUIRED_VERBS, ACTIONS, PROCESSOR_VERBS, PRODUCER_VERBS
     except Exception:
         return set()
     # Detect actions clause-by-clause before falling back to the historical
@@ -2325,6 +2432,7 @@ def _dropped_required_verbs(framework: Framework, query: str, intent=None,
         _a for _a in (getattr(intent, "actions", None) or [])
         if isinstance(_a, dict)
     ]
+    source_ids = {a["source_action"] for a in intent_actions if a.get("source_action")}
     for _a in intent_actions:
         _v = _a.get("verb") if isinstance(_a, dict) else None
         if _v:
@@ -2347,7 +2455,7 @@ def _dropped_required_verbs(framework: Framework, query: str, intent=None,
     # disappear just because the original guard was introduced for compound
     # requests.  That gap turned "install" into a read-only package lookup.
     required_effects = set(COVERAGE_REQUIRED_VERBS) - set(PRODUCER_VERBS)
-    if len(qverbs) < 2 and not (qverbs & required_effects):
+    if not source_ids and len(qverbs) < 2 and not (qverbs & required_effects):
         # Permissive on the verb, never on the object: see the helper.
         _unreadable = _reads_what_nothing_reads(framework, intent, catalog)
         return {_unreadable} if _unreadable else set()
@@ -2649,6 +2757,20 @@ def _dropped_required_verbs(framework: Framework, query: str, intent=None,
     _unreadable = _reads_what_nothing_reads(framework, intent, catalog)
     if _unreadable:
         dropped.add(_unreadable)
+    for action_id, source_id, source, target in _intent_source_links(framework, intent_actions):
+        verb = intent_actions[source_id - 1]["verb"]
+        if verb in prohibited:
+            continue
+        if source is None:
+            dropped.add(verb)
+        elif require_source_links:
+            folded_into_final = (target is None and action_id == len(intent_actions)
+                                 and intent_actions[-1]["verb"] in PROCESSOR_VERBS
+                                 and source < len(framework.steps)
+                                 and framework.steps[-1].tool == "final_answer")
+            if not folded_into_final and (target is None or source >= target or
+                                          not _source_feeds(framework.steps, source, target, by_name)):
+                dropped.add(verb)
     return dropped
 
 
@@ -7328,6 +7450,12 @@ GUARD_PIPELINE: tuple = (
           reads=frozenset({"query", "catalog"}),
           rationale="§7.9 move-enumeration: «sposta i file DA cartella X» (lessico fs.files_in_folder) con move_files(entries=[dir]) → find_files(base=X)→move(from_step). Solo move (mai delete); «sposta la cartella X» non matcha",
           adr="0177"),
+    Guard("bind_intent_sources",
+          _bind_intent_sources,
+          scope="cross-clause", writes=frozenset({"args.from_step", "args.*"}),
+          reads=frozenset({"intent.actions", "catalog", "step.tool", "args.*"}),
+          rationale="Le azioni sorgente alimentano il consumatore dichiarato, preservando eventuali trasformazioni in mezzo (S-111)",
+          adr="0177"),
     Guard("fill_clause_args",
           lambda fw, i, q, c: _fill_clause_args(fw, i, q, c),
           scope="per-clause", writes=frozenset({"args.*"}),
@@ -9197,7 +9325,8 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     # manda" → create-only (find+send droppati) o find→create senza send (niente
     # mail). Ri-propone UNA volta. Best-effort: se la ri-proposta è incompleta si
     # procede (esecuzione/terminator danno l'esito onesto).
-    _dropped = _dropped_required_verbs(framework, query, intent, catalog)
+    _dropped = _dropped_required_verbs(
+        framework, query, intent, catalog, require_source_links=False)
     if _dropped:
         if verbose:
             log.info("[guard] decomposizione incompleta: verbi mancanti %s "
@@ -9224,7 +9353,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         _measure("observe", "dropped_required_verbs:reproposal", _fw2)
         # Accetta la ri-proposta solo se copre PIÙ verbi (meno droppati).
         if _fw2 is not None and len(_dropped_required_verbs(
-                _fw2, query, intent, catalog)) < len(_dropped):
+                _fw2, query, intent, catalog, require_source_links=False)) < len(_dropped):
             framework = _fw2
             _turn_measure("selected")
         _measure("observe", "dropped_required_verbs:selection", framework)

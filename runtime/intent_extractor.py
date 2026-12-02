@@ -30,6 +30,7 @@ from typing import Optional
 from vocab import (
     ACTIONS as VOCAB_VERBS,
     OBJECTS as VOCAB_OBJECTS,
+    PRECURSOR_VERBS,
     render_actions_inline as _vocab_verbs_inline,
     render_objects_inline as _vocab_objects_inline,
     render_object_definitions as _vocab_object_definitions,
@@ -211,7 +212,51 @@ def _has_two_mutating_clauses(query: str) -> bool:
         return False
 
 
-def extract_intent(query: str, llm_call, *, device_named: bool = False) -> Optional[dict]:
+def _label_unbound_sources(query: str, actions: list[dict], lang: str, llm_call,
+                           catalog) -> list[dict]:
+    from executor_helpers import catalog_names
+    from intent_sources import compose_sources, missing_artifact_consumer, needs_source
+    from naming_grammar import parse_name
+
+    if catalog is None or not actions or any(not a["verb"] or not a["object"] for a in actions):
+        return actions
+    try:
+        missing_destination = missing_artifact_consumer(query, actions)
+        if not (missing_destination or needs_source(actions)):
+            return actions
+        pairs = {(name.verb, name.obj) for tool in catalog_names(catalog)
+                 if (name := parse_name(tool)) is not None and name.verb in PRECURSOR_VERBS}
+        words = re.findall(r"\S+", query)
+        prompt = prompt_loader.get(
+            "intent_source_roles", lang,
+            verbs_inline=_vocab_verbs_inline(), objects_inline=_vocab_objects_inline(),
+            numbered_words=json.dumps(dict(enumerate(words, 1)), ensure_ascii=False),
+            actions=json.dumps(dict(enumerate(actions, 1))),
+            missing_destination=missing_destination,
+            available_source_actions=", ".join(f"{verb}/{obj}" for verb, obj in sorted(pairs)),
+        )
+        options = {"max_tokens": 560}
+        if getattr(llm_call, "supports_grammar", False):
+            from tool_grammar import generate_intent_grammar
+            options["grammar"] = generate_intent_grammar(
+                VOCAB_VERBS, VOCAB_OBJECTS, INTENT_KINDS, roles_only=True)
+        response = llm_call(prompt, query, **options)
+        if isinstance(response, str):
+            text = response
+        elif hasattr(response, "text"):
+            text = response.text
+        else:
+            text = (response or {}).get("text")
+        roles = json.loads(text or "")
+        return compose_sources(actions, roles, len(words), available_pairs=pairs,
+                               missing_destination=missing_destination)
+    except Exception as exc:
+        log.warning("[intent_sources] could not label sources: %s", type(exc).__name__)
+        return actions
+
+
+def extract_intent(query: str, llm_call, *, device_named: bool = False,
+                   catalog=None) -> Optional[dict]:
     """Estrae verb+object dalla richiesta. Ritorna None se LLM o parsing fallisce.
 
     Bypass deterministico per query di UNDO (annulla/undo/ripristina): il
@@ -368,10 +413,12 @@ def extract_intent(query: str, llm_call, *, device_named: bool = False) -> Optio
         return None
     if kind != "action":
         return {"kind": kind}
-    # La sonda tocca solo l'ULTIMA clausola che legge, o quelle subito prima
-    # dell'azione finale che ne copiano l'oggetto o nominano un oggetto che la
-    # richiesta non nomina, da due in su: `verb`/`obj` restano.
-    actions = _bind_reads_to_open_source(query, actions, llm_call)
+    original_actions = actions
+    actions = _label_unbound_sources(query, actions, lang, llm_call, catalog)
+    if actions is original_actions:
+        actions = _bind_reads_to_open_source(query, actions, llm_call)
+    else:
+        verb, obj = actions[0]["verb"], actions[0]["object"]
     out = {"kind": "action", "verb": verb, "object": obj}
     # Esponi la decomposizione SOLO se compound reale (>=2 clausole distinte):
     # dispatch la usa per il ranking pool per-clausola. Mono-azione → assente

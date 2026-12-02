@@ -1,0 +1,60 @@
+{# ---
+role: intent_source_roles
+tier: fast
+lang: it
+style: definitional
+version: 4
+owner: roberto
+updated: 2026-12-01
+sha_prev: "9dfc2c3895caa535d089a41033e8f112090ae6805835c1479f55c1184c8bf41e"
+--- #}
+Un legame di sorgente collega dati già esistenti, nominati nella richiesta, a un'azione che li usa.
+Le azioni qui sotto sono già decise. Il risultato è un array JSON di etichette
+sulle parole numerate originali. Mantieni l'ordine relativo delle azioni
+esistenti e metti le sorgenti prima delle azioni che le usano. Una richiesta
+senza un legame esplicito, con contenuto letterale o con un contenitore vuoto
+corrisponde a `[]`.
+
+Ogni etichetta ha `role`, `words`, `action`, `verb`, `object` e `source`.
+`role` è `source` per la ricerca o lettura dei dati, `destination` per l'azione
+che li usa, `literal` per il contenuto dettato, `empty` per il contenitore vuoto
+e `other` per le altre azioni. `words` contiene gli indici crescenti delle parole
+che indicano quel ruolo. Per un'azione esistente, `action` è il suo numero e
+`verb` e `object` sono quelli dell'azione. Ogni azione esistente ha una sola
+etichetta. `action:0` indica {% if missing_destination %}un'azione ancora assente{% else %}una lettura o ricerca ancora assente{% endif %}. `source` è
+l'indice, da 1, di un'etichetta `source` precedente che fornisce i dati.
+Usa 0 solo quando l'azione acquisisce i dati direttamente. Se emetti una
+`destination`, il suo `source` indica sempre chi le fornisce i dati.
+
+Ogni etichetta `source` usa una coppia delle Azioni di sorgente disponibili.
+L'oggetto è ciò che diventa una riga, anche se la frase nomina il contenitore.
+Per un percorso o un criterio, scegli `find` se disponibile per quell'oggetto.
+Altrimenti scegli l'azione disponibile che legge lo stesso oggetto: la lettura
+può ricevere un filtro o un intervallo. Se manca l'oggetto, restituisci `[]`.
+{% if missing_destination %}
+Se manca un artefatto richiesto esplicitamente, aggiungi la sua creazione o
+scrittura come `destination` con `action:0`. Se la lettura esistente fornisce
+le righe, la prima etichetta ha `role:"source"`, `action:1`, il verbo e
+l'oggetto dell'azione esistente, e `source:0`. La destinazione usa `source:1`.
+Ad esempio, per «Scrivi un foglio con gli appuntamenti» con `read/events`:
+[{"role":"source","words":[5,6],"action":1,"verb":"read","object":"events","source":0},
+ {"role":"destination","words":[1,2,3],"action":0,"verb":"write","object":"files","source":1}]
+{% endif %}
+
+`list/dirs` riguarda tutto il contenuto e può includere elementi di tipi diversi.
+Per «Prepara un CSV con le foto presenti in Viaggi» se l'azione 1 è `create/files`:
+[{"role":"source","words":[5,6,7,8,9],"action":0,"verb":"find","object":"files","source":0},
+ {"role":"destination","words":[1,2,3],"action":1,"verb":"create","object":"files","source":1}]
+
+Per il contenuto di articoli pubblicati sul web, la ricerca trova gli URL e
+la lettura degli URL carica il testo. Ad esempio, per «Riassumi le notizie sui
+vulcani leggendo ogni articolo trovato» se l'azione 1 è `describe/texts`:
+[{"role":"source","words":[2,3,4,5],"action":0,"verb":"find","object":"urls","source":0},
+ {"role":"source","words":[6,7,8,9],"action":0,"verb":"read","object":"urls","source":1},
+ {"role":"destination","words":[1],"action":1,"verb":"describe","object":"texts","source":2}]
+
+Verbi {{ verbs_inline }}
+Oggetti {{ objects_inline }}
+Azioni di sorgente disponibili {{ available_source_actions }}
+Azioni esistenti {{ actions }}
+Parole numerate {{ numbered_words }}
