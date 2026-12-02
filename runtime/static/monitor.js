@@ -61,7 +61,7 @@
         if (preferenceFields.has(key) && typeof value === "string") target.searchParams.set(key, value);
       }
       const params = target.searchParams;
-      if (params.has("period") && !["today", "24h", "7d", "custom"].includes(params.get("period"))) throw new Error("invalid_period");
+      if (params.has("period") && !["today", "24h", "7d", "90d", "365d", "custom"].includes(params.get("period"))) throw new Error("invalid_period");
       if (params.has("model_grouping") && !["identity", "physical"].includes(params.get("model_grouping"))) throw new Error("invalid_grouping");
       if (params.has("limit") && !/^(?:[1-9]\d?|1\d\d|200)$/.test(params.get("limit"))) throw new Error("invalid_limit");
       if (params.has("series_keys")) {
@@ -73,7 +73,7 @@
         const [start, end] = dates.map(Date.parse);
         if (dates.some(value => !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) ||
             !Number.isFinite(start) || !Number.isFinite(end) || end <= start ||
-            end - start > 90 * 86400000) throw new Error("invalid_range");
+            end - start > 365 * 86400000) throw new Error("invalid_range");
       } else { params.delete("from"); params.delete("to"); }
       if (!params.size) return false;
       // Reload the rendered form too: option lists depend on the saved range.

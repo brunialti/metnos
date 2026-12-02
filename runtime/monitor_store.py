@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Archivio analitico Monitor in SQLite, conservazione ciclica di 90 giorni.
+"""Archivio analitico Monitor in SQLite con conservazione a più risoluzioni.
 
 Nessuna funzione di questo modulo va chiamata nel percorso di una query LLM.
 Il raccoglitore consegna qui gli eventi già fuori dal turno.
@@ -7,13 +7,18 @@ Il raccoglitore consegna qui gli eventi già fuori dal turno.
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import stat
+import time
 from collections.abc import Iterable, Mapping
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +26,19 @@ from audit_jsonl import append_bounded_jsonl
 from monitor_events import count, identifier, normalize_event, timestamp
 from monitor_metrics import METRIC_FIELDS
 from monitor_requests import derive_request, process_alive
+from monitor_rollups import (
+    DETAIL_DAYS, HOUR, RETENTION_DAYS, ROLLUP_SCHEMA, archive_expired, bucket_floor, detail_digest,
+)
 
-INDEX_VERSION = 2
-RETENTION_DAYS = 90
+INDEX_VERSION = 3
+LEGACY_INDEX_NAME = "index.sqlite3"
+INDEX_NAME = f"index-v{INDEX_VERSION}.sqlite3"
 MAX_LINE_BYTES = 4 * 1024 * 1024
 MAX_SCAN_BYTES = 16 * 1024 * 1024
+VACUUM_PAGES = 128
+PRUNE_BATCH = 512
+MIGRATION_TIMEOUT = 120
+log = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE meta (revision INTEGER NOT NULL, epoch TEXT NOT NULL);
 INSERT INTO meta VALUES (0, lower(hex(randomblob(16))));
@@ -53,8 +66,60 @@ CREATE TABLE ingest (device INTEGER NOT NULL, inode INTEGER NOT NULL,
 CREATE TABLE retention (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
   cutoff TEXT NOT NULL, pruned_at TEXT NOT NULL);
 INSERT INTO retention VALUES (1,'','');
-PRAGMA user_version = 2;
 """
+_EXPIRY_SCHEMA = """
+CREATE TABLE detail_expiry (request_id TEXT PRIMARY KEY, activity_at TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX detail_expiry_time ON detail_expiry(activity_at,request_id);
+CREATE TABLE schema2_migration (release_sequence INTEGER, migrated_at TEXT NOT NULL,
+  legacy_revision INTEGER NOT NULL);
+"""
+_EXPIRY_SELECT = """
+SELECT s.request_id,MAX(max(COALESCE(json_extract(s.payload,'$.started_at'),''),
+  COALESCE(json_extract(s.payload,'$.finished_at'),''),
+  COALESCE(json_extract(s.payload,'$.recorded_at'),''),COALESCE(c.started_at,'')))
+FROM segments s LEFT JOIN calls c ON c.segment_id=s.segment_id
+LEFT JOIN requests r ON r.request_id=s.request_id AND r.revision=
+  (SELECT MAX(v.revision) FROM requests v WHERE v.request_id=s.request_id)
+WHERE s.request_id IS NOT NULL {scope}
+GROUP BY s.request_id
+HAVING MAX(json_extract(s.payload,'$.finished_at') IS NULL
+  AND json_extract(s.payload,'$.event')<>'unattributed')=0
+  AND MAX(COALESCE(r.status IN ('in_progress','awaiting_input'),0))=0
+"""
+
+
+class _IndexPreparing(sqlite3.OperationalError):
+    sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+
+def index_busy(error: sqlite3.DatabaseError) -> bool:
+    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+    return code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+
+
+@lru_cache(maxsize=16)
+def _report_legacy_error(legacy: Path, error_type: str) -> None:
+    log.warning("Monitor schema 2 kept at %s after %s", legacy, error_type)
+
+
+@cache
+def _installed_release() -> int | None:
+    root = Path(__file__).resolve().parents[1]
+    if not root.name.isdecimal():
+        return None
+    from executor_birth_distribution_assembler import (
+        DEFAULT_RELEASE_ROOT_TEXT_V1, DEPLOYMENT_DESCRIPTOR_PATH_V1,
+        DistributionAssemblerError, decode_deployment_descriptor_v1,
+    )
+    if root.parent != Path(DEFAULT_RELEASE_ROOT_TEXT_V1):
+        return None
+    descriptor = root / DEPLOYMENT_DESCRIPTOR_PATH_V1
+    try:
+        deployment = decode_deployment_descriptor_v1(descriptor.read_bytes())
+    except (OSError, DistributionAssemblerError) as error:
+        _report_legacy_error(descriptor, type(error).__name__)
+        return None
+    return deployment.release_sequence if deployment.installation_root == str(root) else None
 
 
 def monitor_directory() -> Path:
@@ -93,39 +158,184 @@ class MonitorIndex:
     def __init__(self, directory: Path | None = None, *, alive=process_alive):
         self.directory = Path(directory) if directory is not None else monitor_directory()
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = self.directory / "index.sqlite3"
-        try:
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL |
-                         getattr(os, "O_NOFOLLOW", 0), 0o600)
-        except FileExistsError:
-            if not stat.S_ISREG(path.lstat().st_mode):
-                raise OSError("monitor_index_not_regular")
-        else:
-            # Closing a raw descriptor of an existing database drops the
-            # POSIX locks held by every SQLite connection in this process.
-            os.close(fd)
-        self.connection = sqlite3.connect(path, timeout=1.0)
-        self.connection.row_factory = sqlite3.Row
+        self.path = self.directory / INDEX_NAME
         self.alive = alive
+        if not self._index_exists(self.path):
+            self._prepare_index()
+        self.connection = sqlite3.connect(self.path, timeout=1.0)
+        self.connection.row_factory = sqlite3.Row
         try:
-            version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                self.connection.executescript("BEGIN;" + _SCHEMA + "COMMIT;")
-            elif version == 1:
-                self.connection.executescript(
-                    "BEGIN IMMEDIATE; CREATE INDEX IF NOT EXISTS call_time ON calls(started_at); "
-                    "CREATE TABLE IF NOT EXISTS retention (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
-                    "cutoff TEXT NOT NULL, pruned_at TEXT NOT NULL); "
-                    "INSERT OR IGNORE INTO retention VALUES (1,'',''); PRAGMA user_version=2; COMMIT;")
-            elif version != INDEX_VERSION:
+            if self.connection.execute("PRAGMA user_version").fetchone()[0] != INDEX_VERSION:
                 raise ValueError("unsupported_monitor_index_version")
-            self.connection.execute("PRAGMA journal_mode=WAL")
             # Ordinamenti dei percentili su disco, cache per connessione 4 MiB.
             self.connection.execute("PRAGMA temp_store=FILE")
             self.connection.execute("PRAGMA cache_size=-4096")
+            self._sync_schema2()
         except Exception:
             self.connection.close()
             raise
+
+    @staticmethod
+    def _index_exists(path):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(mode):
+            raise OSError("monitor_index_not_regular")
+        return True
+
+    @contextmanager
+    def _migration_lock(self):
+        lock_path = self.path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise _IndexPreparing("monitor_index_preparing") from None
+            yield
+        finally:
+            os.close(fd)
+
+    def _prepare_index(self):
+        with self._migration_lock():
+            if not self._index_exists(self.path):
+                self._build_index()
+
+    @staticmethod
+    def _open_legacy(path):
+        return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1))
+
+    def _build_index(self):
+        legacy = self.directory / LEGACY_INDEX_NAME
+        stage = self.path.with_suffix(".new")
+        staged_files = [stage, *(Path(str(stage) + suffix) for suffix in ("-journal", "-wal", "-shm"))]
+        for path in staged_files:
+            path.unlink(missing_ok=True)
+        os.close(os.open(stage, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
+        try:
+            self.connection = sqlite3.connect(stage, timeout=MIGRATION_TIMEOUT)
+            self.connection.row_factory = sqlite3.Row
+            try:
+                existing = self._index_exists(legacy)
+                if existing:
+                    # The predecessor opens the verified original at this name.
+                    deadline = time.monotonic() + MIGRATION_TIMEOUT
+
+                    def check_copy_deadline(*_):
+                        if time.monotonic() > deadline:
+                            raise sqlite3.OperationalError("monitor_index_copy_timeout")
+
+                    with self._open_legacy(legacy) as source:
+                        migrated_at = timestamp(datetime.now(timezone.utc).isoformat())
+                        source.backup(self.connection, pages=256, progress=check_copy_deadline)
+                    self._check_index()
+                self._migrate_schema()
+                if existing:
+                    with self.connection:
+                        self.connection.execute("BEGIN IMMEDIATE")
+                        revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0]
+                        self.connection.execute("INSERT INTO schema2_migration VALUES (?,?,?)",
+                                                (_installed_release(), migrated_at, revision))
+                        self._prune(force=True, initial=True)
+                    self.connection.execute("PRAGMA auto_vacuum=INCREMENTAL")
+                    self.connection.execute("VACUUM")
+                    self._check_index()
+                self.connection.execute("PRAGMA journal_mode=WAL")
+                if self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                    raise sqlite3.OperationalError("monitor_compaction_busy")
+            finally:
+                self.connection.close()
+            os.replace(stage, self.path)
+            fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            for path in staged_files:
+                path.unlink(missing_ok=True)
+
+    def _sync_schema2(self):
+        release = _installed_release()
+        if release is None:
+            return
+        legacy = self.directory / LEGACY_INDEX_NAME
+        try:
+            if not self._index_exists(legacy):
+                return
+            migration = self.connection.execute("SELECT * FROM schema2_migration").fetchone()
+            if not migration or migration["release_sequence"] is None:
+                return
+            retire = release > migration["release_sequence"]
+            if not retire:
+                with self._open_legacy(legacy) as source:
+                    if source.execute("SELECT revision FROM meta").fetchone()[0] == migration["legacy_revision"]:
+                        return
+            with self._migration_lock():
+                if self._index_exists(legacy):
+                    self._replay_legacy(legacy)
+                    if retire:
+                        companions = [Path(str(legacy) + suffix) for suffix in ("-journal", "-wal", "-shm")]
+                        for path in (*companions, legacy):
+                            if self._index_exists(path):
+                                path.unlink()
+        except (OSError, ValueError, sqlite3.DatabaseError) as error:
+            if isinstance(error, sqlite3.DatabaseError) and index_busy(error):
+                raise
+            if legacy.exists():
+                _report_legacy_error(legacy, type(error).__name__)
+
+    def _replay_legacy(self, legacy):
+        with self.connection, self._open_legacy(legacy) as source:
+            self.connection.execute("BEGIN IMMEDIATE")
+            source.execute("BEGIN")
+            migration = self.connection.execute("SELECT * FROM schema2_migration").fetchone()
+            revision = source.execute("SELECT revision FROM meta").fetchone()[0]
+            if revision <= migration["legacy_revision"]:
+                return
+            self._record_events(self._legacy_events(source, migration))
+            self.connection.execute("UPDATE schema2_migration SET legacy_revision=?", (revision,))
+
+    @staticmethod
+    def _legacy_events(source, migration):
+        for (request_id,) in source.execute(
+            "SELECT r.request_id FROM requests r WHERE r.started_at>? AND r.revision>? AND r.payload IS NOT NULL "
+            "AND r.revision=(SELECT MAX(v.revision) FROM requests v WHERE v.request_id=r.request_id)",
+            (migration["migrated_at"], migration["legacy_revision"]),
+        ):
+            for segment_id, payload in source.execute(
+                "SELECT segment_id,payload FROM segments WHERE request_id=?", (request_id,),
+            ):
+                event = json.loads(payload)
+                event["calls"] = [json.loads(row[0]) for row in source.execute(
+                    "SELECT payload FROM calls WHERE segment_id=?", (segment_id,),
+                )]
+                yield event
+
+    def _check_index(self):
+        if self.connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("monitor_index_check_failed")
+
+    def _migrate_schema(self):
+        version = self.connection.execute("PRAGMA user_version").fetchone()[0]
+        finish = ROLLUP_SCHEMA + _EXPIRY_SCHEMA + f"PRAGMA user_version={INDEX_VERSION}; COMMIT;"
+        if version == 0:
+            self.connection.executescript("PRAGMA auto_vacuum=INCREMENTAL; BEGIN;" + _SCHEMA + finish)
+            return
+        if version == 1:
+            self.connection.executescript(
+                "BEGIN IMMEDIATE; CREATE INDEX IF NOT EXISTS call_time ON calls(started_at); "
+                "CREATE TABLE IF NOT EXISTS retention (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                "cutoff TEXT NOT NULL, pruned_at TEXT NOT NULL); "
+                "INSERT OR IGNORE INTO retention VALUES (1,'',''); " + finish)
+        elif version == 2:
+            self.connection.executescript("BEGIN IMMEDIATE;" + finish)
+        else:
+            raise ValueError("unsupported_monitor_index_version")
+        with self.connection:
+            self.connection.execute("INSERT INTO detail_expiry " + _EXPIRY_SELECT.format(scope=""))
 
     def close(self) -> None:
         self.connection.close()
@@ -156,6 +366,8 @@ class MonitorIndex:
             return None
         segment_id = event["segment_id"]
         previous = self._segment(segment_id)
+        if previous is None and self._detail_expired(segment_id, "segment"):
+            return None
         if event["turn_id"]:
             duplicate = self.connection.execute(
                 "SELECT segment_id FROM segments WHERE turn_id=? AND segment_id<>?",
@@ -270,9 +482,9 @@ class MonitorIndex:
                     "SELECT segment_id FROM segments WHERE parent_turn_id=? AND owner_id IS ?",
                     (segment["turn_id"], segment["owner_id"])))
         for root in roots:
-            self._snapshot(root, revision)
+            self._snapshot(root, revision, activity_changed=True)
 
-    def _snapshot(self, root: str, revision: int) -> bool:
+    def _snapshot(self, root: str, revision: int, *, activity_changed=False) -> bool:
         rows = self.connection.execute("SELECT payload,chain_complete FROM segments WHERE request_id=?",
                                        (root,)).fetchall()
         if rows and any(json.loads(row[0])["event"] != "unattributed" for row in rows):
@@ -289,13 +501,17 @@ class MonitorIndex:
         payload = _json(view) if view else None
         previous = self.connection.execute("SELECT payload FROM requests WHERE request_id=? "
                                            "ORDER BY revision DESC LIMIT 1", (root,)).fetchone()
-        if previous and previous[0] == payload:
-            return False
-        self.connection.execute("INSERT OR REPLACE INTO requests VALUES (?,?,?,?,?,?,?,?)",
-                                (root, revision, view and view["started_at"], view and view["owner_id"],
-                                 view and view["channel"], view and view["origin"], view and view["status"],
-                                 payload))
-        return True
+        changed = previous is None or previous[0] != payload
+        if changed:
+            self.connection.execute("INSERT OR REPLACE INTO requests VALUES (?,?,?,?,?,?,?,?)",
+                                    (root, revision, view and view["started_at"], view and view["owner_id"],
+                                     view and view["channel"], view and view["origin"], view and view["status"],
+                                     payload))
+        if changed or activity_changed:
+            self.connection.execute("DELETE FROM detail_expiry WHERE request_id=?", (root,))
+            self.connection.execute(
+                "INSERT INTO detail_expiry " + _EXPIRY_SELECT.format(scope="AND s.request_id=?"), (root,))
+        return changed
 
     def _refresh_states(self) -> None:
         """Scadenze e processi morti possono cambiare senza una nuova riga JSONL."""
@@ -303,8 +519,11 @@ class MonitorIndex:
             "SELECT r.request_id FROM requests r WHERE r.revision=(SELECT MAX(s.revision) "
             "FROM requests s WHERE s.request_id=r.request_id) "
             "AND r.status IN ('in_progress','unknown','awaiting_input')").fetchall()
-        revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
+        if not roots:
+            return
         with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
             changed = [self._snapshot(row[0], revision) for row in roots]
             if any(changed):
                 self.connection.execute("UPDATE meta SET revision=?", (revision,))
@@ -314,48 +533,76 @@ class MonitorIndex:
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             self._prune(now=now)
-            changed = {segment for event in events if (segment := self._apply(event))}
-            if changed:
-                revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
-                self._refresh(changed, revision)
-                self.connection.execute("UPDATE meta SET revision=?", (revision,))
+            self._record_events(events)
+
+    def _record_events(self, events) -> None:
+        changed = {segment for event in events if (segment := self._apply(event))}
+        if changed:
+            revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
+            self._refresh(changed, revision)
+            self.connection.execute("UPDATE meta SET revision=?", (revision,))
 
     def prune(self, *, now=None) -> int:
-        """Manutenzione esplicita; DELETE libera pagine riutilizzate da SQLite."""
+        """Esegue al più un'ora di diradamento in una transazione."""
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             return self._prune(now=now, force=True)
 
-    def _prune(self, *, now=None, force=False) -> int:
+    def _prune(self, *, now=None, force=False, initial=False) -> int:
         now = now or datetime.now(timezone.utc)
         state = self.connection.execute("SELECT cutoff,pruned_at FROM retention").fetchone()
         if not force and state[1] and now - datetime.fromisoformat(state[1]) < timedelta(hours=1):
             return 0
-        cutoff = max(state[0], timestamp((now - timedelta(days=RETENTION_DAYS)).isoformat(), required=True))
+        if self._pending_import_bytes(self.legacy_paths()):
+            return 0
+        target = max(state[0], timestamp((now - timedelta(days=DETAIL_DAYS)).isoformat(), required=True))
+        first = self.connection.execute("SELECT activity_at FROM detail_expiry WHERE activity_at<? "
+                                        "ORDER BY activity_at LIMIT 1", (target,)).fetchone()
+        cutoff = target
+        if first and first[0] and not initial:
+            hour_end = bucket_floor(datetime.fromisoformat(first[0]), HOUR) + timedelta(hours=1)
+            cutoff = min(target, timestamp(hour_end.isoformat(), required=True))
         self.connection.execute("CREATE TEMP TABLE IF NOT EXISTS expired_requests (request_id TEXT PRIMARY KEY)")
         self.connection.execute("DELETE FROM expired_requests")
         self.connection.execute(
-            "INSERT INTO expired_requests SELECT s.request_id FROM segments s "
-            "LEFT JOIN calls c ON c.segment_id=s.segment_id "
-            "LEFT JOIN requests r ON r.request_id=s.request_id AND r.revision="
-            "(SELECT MAX(v.revision) FROM requests v WHERE v.request_id=s.request_id) "
-            "GROUP BY s.request_id HAVING MAX(max(COALESCE(json_extract(s.payload,'$.started_at'),''),"
-            "COALESCE(json_extract(s.payload,'$.finished_at'),''),"
-            "COALESCE(json_extract(s.payload,'$.recorded_at'),''),COALESCE(c.started_at,'')))<? "
-            "AND MAX(json_extract(s.payload,'$.finished_at') IS NULL)=0 "
-            "AND MAX(COALESCE(r.status IN ('in_progress','awaiting_input'),0))=0", (cutoff,))
+            "INSERT INTO expired_requests SELECT request_id FROM detail_expiry WHERE activity_at<? "
+            "ORDER BY activity_at,request_id LIMIT ?", (cutoff, -1 if initial else PRUNE_BATCH))
         removed = self.connection.execute("SELECT COUNT(*) FROM expired_requests").fetchone()[0]
+        history_changed = archive_expired(self.connection, target, has_detail=bool(removed))
         self.connection.execute("DELETE FROM calls WHERE segment_id IN (SELECT segment_id FROM segments "
                                 "WHERE request_id IN (SELECT request_id FROM expired_requests))")
-        self.connection.execute("DELETE FROM segments WHERE request_id IN (SELECT request_id FROM expired_requests)")
-        self.connection.execute("DELETE FROM requests WHERE request_id IN (SELECT request_id FROM expired_requests)")
+        for table in ("segments", "requests", "detail_expiry"):
+            self.connection.execute(f"DELETE FROM {table} WHERE request_id IN (SELECT request_id FROM expired_requests)")
+        pending = self.connection.execute("SELECT activity_at FROM detail_expiry WHERE activity_at<? "
+                                          "ORDER BY activity_at LIMIT 1", (target,)).fetchone()
+        cutoff = max(state[0], pending[0]) if pending else target
         self.connection.execute("DELETE FROM processes WHERE COALESCE(json_extract(payload,'$.started_at'),'')<?",
                                 (cutoff,))
         self.connection.execute("UPDATE retention SET cutoff=?,pruned_at=?",
-                                (cutoff, timestamp(now.isoformat(), required=True)))
-        if removed:
+                                (cutoff, "" if pending else timestamp(now.isoformat(), required=True)))
+        if history_changed:
             self.connection.execute("UPDATE meta SET revision=revision+1,epoch=lower(hex(randomblob(16)))")
+        if not initial:
+            self.connection.execute(f"PRAGMA incremental_vacuum({VACUUM_PAGES})").fetchall()
         return removed
+
+    def legacy_paths(self):
+        return sorted(self.directory.glob("events-*.jsonl*"))
+
+    def _pending_import_bytes(self, paths):
+        pending = 0
+        for path in paths:
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                # La rotazione può togliere il nome fra l'elenco e la lettura.
+                # Rimanda la soglia senza far fallire il lotto che sta scrivendo.
+                return pending + 1
+            cursor = self.connection.execute("SELECT position FROM ingest WHERE device=? AND inode=?",
+                                             (info.st_dev, info.st_ino)).fetchone()
+            consumed = cursor[0] if cursor and cursor[0] <= info.st_size else 0
+            pending += info.st_size - consumed
+        return pending
 
     def ingest(self, paths: Iterable[Path], *, max_events: int = 1000) -> dict[str, int]:
         """Legge solo righe complete. Posizione per inode: rinomina ≠ nuova acquisizione."""
@@ -420,14 +667,8 @@ class MonitorIndex:
                 revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
                 self._refresh(changed, revision)
                 self.connection.execute("UPDATE meta SET revision=?", (revision,))
-        pending_bytes = 0
-        for path in paths:
-            stat = path.stat()
-            cursor = self.connection.execute("SELECT position FROM ingest WHERE device=? AND inode=?",
-                                             (stat.st_dev, stat.st_ino)).fetchone()
-            pending_bytes += max(0, stat.st_size - (cursor[0] if cursor else 0))
         return {"lines_read": read, "invalid_lines": invalid, "segments_changed": len(changed),
-                "pending_bytes": pending_bytes}
+                "pending_bytes": self._pending_import_bytes(paths)}
 
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         request_id = identifier(request_id, required=True)
@@ -444,6 +685,13 @@ class MonitorIndex:
             "WHERE s.request_id=? ORDER BY c.started_at,c.call_id", (request_id,))]
         return view
 
+    def _detail_expired(self, value: str, kind: str) -> bool:
+        return self.connection.execute("SELECT 1 FROM expired_details WHERE digest=?",
+                                       (detail_digest(value, kind),)).fetchone() is not None
+
+    def request_detail_expired(self, request_id: str) -> bool:
+        return self._detail_expired(identifier(request_id, required=True), "request")
+
     def list_requests(self, filters: Mapping[str, Any], *, limit: int = 50,
                       cursor: str | None = None) -> dict[str, Any]:
         if type(limit) is not int or not 1 <= limit <= 200:
@@ -459,7 +707,7 @@ class MonitorIndex:
             raise ValueError("invalid_filter")
         values = {name: timestamp(filters.get(name), required=True) for name in ("from", "to")}
         delta = datetime.fromisoformat(values["to"]) - datetime.fromisoformat(values["from"])
-        if not timedelta(0) < delta <= timedelta(days=90):
+        if not timedelta(0) < delta <= timedelta(days=RETENTION_DAYS):
             raise ValueError("invalid_period")
         values.update({name: identifier(filters[name], required=True) for name in allowed - {"from", "to"}
                        if filters.get(name) is not None})

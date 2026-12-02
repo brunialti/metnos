@@ -14,6 +14,7 @@ from aiohttp import web
 from http_render import _error, render_template, wants_html
 from monitor_metrics import call_rates
 from monitor_requests import derive_request
+from monitor_rollups import HOURLY_DAYS, RETENTION_DAYS
 from monitor_store import MonitorIndex
 from monitor_sql import StatisticalReader
 from monitor_views import adapt_request, build_timeline, build_view
@@ -21,6 +22,7 @@ from monitor_views import adapt_request, build_timeline, build_view
 log = logging.getLogger(__name__)
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 FILTERS = ("channel", "origin", "status", "provider", "level", "physical_model_key", "owner_id")
+PERIOD_DAYS = {"24h": 1, "7d": 7, "90d": HOURLY_DAYS, "365d": RETENTION_DAYS}
 
 
 def _iso(instant):
@@ -32,9 +34,9 @@ def _filters(query, *, now=None):
     period = query.get("period", "custom" if query.get("from") or query.get("to") else "24h")
     if period == "custom":
         start, end = query.get("from"), query.get("to")
-    elif period in {"today", "24h", "7d"}:
+    elif period == "today" or period in PERIOD_DAYS:
         start = _iso(now.replace(hour=0, minute=0, second=0, microsecond=0)
-                     if period == "today" else now - timedelta(days=7 if period == "7d" else 1))
+                     if period == "today" else now - timedelta(days=PERIOD_DAYS[period]))
         end = _iso(now)
     else:
         raise ValueError("invalid_period")
@@ -74,15 +76,18 @@ def _read(query, view, request_id=None):
                 not all(isinstance(key, str) and len(key) <= 1024 for key in selected)):
             raise ValueError("invalid_series_selection")
     with MonitorIndex() as index:
-        files = sorted(index.directory.glob("events-*.jsonl*"))
-        ingest = index.ingest(files)
+        ingest = index.ingest(index.legacy_paths())
+        detail = index.get_request(request_id) if request_id else None
+        if request_id and detail is None:
+            return {"detail_expired": True} if index.request_detail_expired(request_id) else None
         page = index.list_requests(filters, limit=limit, cursor=query.get("cursor"))
-        reader = StatisticalReader(index.connection, page["filters"], page["revision"], model_grouping=grouping)
         # Una fotografia SQLite per tutte le SELECT, senza caricare lo storico.
         with index.connection:
             index.connection.execute("BEGIN")
+            reader = StatisticalReader(index.connection, page["filters"], page["revision"], model_grouping=grouping)
             result = reader.build(selected)
             result["filter_options"] = _options(reader.options())
+            result["historical_resolution"] = reader.history_resolution
         result["filters"] = {**page["filters"], "period": period,
                              "origin": page["filters"].get("origin", ""),
                              "model_grouping": grouping}
@@ -99,10 +104,7 @@ def _read(query, view, request_id=None):
             result["items"] = result["model_items"]
             for field in ("input_tokens", "output_tokens"):
                 result["summary"][field] = result["summary"][f"call_{field}"]
-        if request_id:
-            detail = index.get_request(request_id)
-            if detail is None:
-                return None
+        if detail is not None:
             result["request"] = build_view([detail], detail["calls"], filters["from"], filters["to"])["items"][0]
             result["calls"] = [{**call, **call_rates(call)} for call in detail["calls"]]
             result["timeline"] = build_timeline(detail["calls"])
@@ -137,6 +139,13 @@ async def _serve(request, *, data=False, export=False):
         return _error(503, "monitor_unavailable", messages.get("UI_MONITOR_READ_ERROR"))
     if payload is None:
         return _error(404, "monitor_request_not_found", messages.get("UI_MONITOR_NO_REQUESTS"))
+    if payload.get("detail_expired"):
+        if not (data or export) and wants_html(request):
+            return web.Response(text=render_template("monitor.html", view="detail", detail_expired=True),
+                                status=410, content_type="text/html", headers=HEADERS)
+        response = _error(410, "monitor_request_detail_expired", messages.get("UI_MONITOR_DETAIL_EXPIRED"))
+        response.headers.update(HEADERS)
+        return response
     generated = _iso(datetime.now(timezone.utc))
     parameters = {**payload["filters"], "period": "custom", "limit": request.query.get("limit", "50")}
     page_path = "/admin/monitor/requests" if view == "requests" else "/admin/monitor"

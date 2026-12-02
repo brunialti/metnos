@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import queue
+import sqlite3
 import subprocess
 import threading
 import time
@@ -136,6 +137,7 @@ class Collector:
 
     def _run(self):
         from monitor_events import normalize_event
+        from monitor_store import INDEX_NAME, index_busy
         last_health = 0.0
         while not self.stopping.is_set() or not self.queue.empty():
             batch = []
@@ -166,7 +168,15 @@ class Collector:
                         # Cede il GIL fra piccoli gruppi; mai nel chiamante.
                         time.sleep(0)
                 if valid:
-                    self.writer(self.directory / "index.sqlite3", valid)
+                    while True:
+                        try:
+                            self.writer(self.directory / INDEX_NAME, valid)
+                        except sqlite3.OperationalError as exc:
+                            if not index_busy(exc):
+                                raise
+                            time.sleep(self.interval)
+                        else:
+                            break
                     unwritten = 0
                     self.persisted += len(valid)
                     self.persisted_at = utc_now()

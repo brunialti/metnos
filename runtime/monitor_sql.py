@@ -11,6 +11,7 @@ import json
 import math
 from datetime import datetime, timedelta
 
+from monitor_rollups import CALL_FIELDS, CALL_MODEL, DAY, HOUR, REQUEST_SCOPE, bucket_floor, history_cutoffs
 from monitor_views import MAX_BUCKETS, MAX_SERIES, _BUCKET_SECONDS, _identity
 
 
@@ -50,15 +51,28 @@ def _request_cells(row):
 
 def _percentiles(field, rank, count, prefix):
     # Rango più vicino: ceil(n * p). I nulli sono ordinati dopo i valori.
-    return (f"MAX(CASE WHEN {rank}=({count}+1)/2 THEN {field} END) AS {prefix}_p50_ms, "
-            f"MAX(CASE WHEN {rank}=({count}*95+99)/100 THEN {field} END) AS {prefix}_p95_ms")
+    ranks = ((50, f"({count}+1)/2"), (95, f"({count}*95+99)/100"))
+    return ",".join(f"MAX(CASE WHEN {rank}>=({target}) AND {rank}-weight<({target}) "
+                    f"THEN {field} END) AS {prefix}_p{pct}_ms" for pct, target in ranks)
+
+
+def _rank(field, partition, identity):
+    return (f"SUM(weight) OVER (PARTITION BY {partition} ORDER BY {field} IS NULL,{field},{identity} "
+            "ROWS UNBOUNDED PRECEDING)")
 
 
 def _rate_columns(tokens, duration, name, condition="1"):
     valid = f"({condition}) AND {tokens} IS NOT NULL AND {duration}>0"
-    return (f"COALESCE(SUM(CASE WHEN {valid} THEN {tokens} END),0) AS {name}_tokens, "
-            f"COALESCE(SUM(CASE WHEN {valid} THEN {duration} END),0) AS {name}_ms, "
-            f"COUNT(CASE WHEN {valid} THEN 1 END) AS {name}_known")
+    return (f"COALESCE(SUM(CASE WHEN {valid} THEN weight*{tokens} END),0) AS {name}_tokens, "
+            f"COALESCE(SUM(CASE WHEN {valid} THEN weight*{duration} END),0) AS {name}_ms, "
+            f"COALESCE(SUM(CASE WHEN {valid} THEN weight END),0) AS {name}_known")
+
+
+def _rollup_source(table, dimensions):
+    fields = ",".join(f"json_extract(scope,'$[{i}]') AS {name}" for i, name in enumerate(dimensions))
+    return (f"(SELECT started_at,weight,payload,{fields} FROM {table} "
+            f"WHERE :history_resolution>0 AND started_at<:to AND ((grain={HOUR} AND started_at>=:hour_from) "
+            f"OR (grain={DAY} AND started_at>=:day_from)))")
 
 
 class StatisticalReader:
@@ -66,20 +80,34 @@ class StatisticalReader:
         self.connection, self.filters = connection, filters
         self.grouping = model_grouping
         self.start, self.end = (datetime.fromisoformat(filters[name]) for name in ("from", "to"))
+        cutoff = connection.execute("SELECT cutoff FROM retention").fetchone()[0]
+        self.history_resolution = 0
+        if cutoff and filters["from"] < cutoff:
+            hourly, _ = history_cutoffs(cutoff)
+            self.history_resolution = DAY if filters["from"] < hourly else HOUR
+        archive_starts = {name: bucket_floor(self.start, grain).isoformat(timespec="microseconds")
+                          .replace("+00:00", "Z") for name, grain in (("hour_from", HOUR), ("day_from", DAY))}
+        if self.history_resolution:
+            self.start = bucket_floor(self.start, self.history_resolution)
         seconds = (self.end - self.start).total_seconds()
-        self.bucket_seconds = next((size for size in _BUCKET_SECONDS if seconds / size <= MAX_BUCKETS),
+        self.bucket_seconds = next((size for size in _BUCKET_SECONDS if size >= self.history_resolution
+                                    and seconds / size <= MAX_BUCKETS),
                                    math.ceil(seconds / MAX_BUCKETS))
         self.bucket_count = math.ceil(seconds / self.bucket_seconds)
-        self.params = {**filters, "revision": revision, "bucket_seconds": self.bucket_seconds}
+        self.params = {**filters, **archive_starts, "revision": revision, "bucket_seconds": self.bucket_seconds,
+                       "history_resolution": self.history_resolution,
+                       "bucket_from": self.start.isoformat(timespec="microseconds").replace("+00:00", "Z")}
 
     def _scope(self):
-        model = {"provider": 0, "level": 1, "physical_model_key": 2}
-        requests = ["r.started_at>=:from", "r.started_at<:to", "r.payload IS NOT NULL"]
+        model = dict(zip(CALL_MODEL, range(len(CALL_MODEL))))
+        requests = ["r.payload IS NOT NULL"]
         calls = ["c.started_at>=:from", "c.started_at<:to"]
-        scope = [name for name in ("owner_id", "channel", "origin", "status") if name in self.filters]
+        archived_calls = ["1"]
+        scope = [name for name in REQUEST_SCOPE if name in self.filters]
         for name in scope:
             requests.append(f"r.{name}=:{name}")
             calls.append(f"r.{name}=:{name}")
+            archived_calls.append(f"c.{name}=:{name}")
         calls.append("r.payload IS NOT NULL" if scope else
                      "(r.payload IS NOT NULL OR json_extract(s.payload,'$.event')='unattributed')")
         selected = [name for name in model if name in self.filters]
@@ -88,16 +116,25 @@ class StatisticalReader:
                             " AND ".join(f"json_extract(m.value,'$[{model[name]}]')=:{name}"
                                          for name in selected) + ")")
             calls.extend(f"c.{name}=:{name}" for name in selected)
+            archived_calls.extend(f"c.{name}=:{name}" for name in selected)
+        request_fields = "r.started_at,r.channel,r.status,r.payload"
+        call_fields = "c.started_at,c.provider,c.level,c.physical_model_key,c.payload"
+        request_filter = " AND ".join(requests)
         return ("WITH latest AS (SELECT r.* FROM requests r WHERE r.revision="
                 "(SELECT MAX(v.revision) FROM requests v WHERE v.request_id=r.request_id "
                 "AND v.revision<=:revision)), "
-                "scoped_requests AS (SELECT r.* FROM latest r WHERE " + " AND ".join(requests) + "), "
-                "scoped_calls AS (SELECT c.*,s.request_id, "
+                f"scoped_requests AS (SELECT r.request_id,{request_fields},1 AS weight FROM latest r "
+                f"WHERE r.started_at>=:from AND r.started_at<:to AND {request_filter} UNION ALL "
+                f"SELECT '',{request_fields},r.weight FROM {_rollup_source('request_rollups', REQUEST_SCOPE)} r "
+                f"WHERE {request_filter}), scoped_calls AS (SELECT c.call_id,{call_fields},1 AS weight,"
                 "json_extract(s.payload,'$.event')='unattributed' AS unattributed "
                 "FROM calls c JOIN segments s ON s.segment_id=c.segment_id "
                 "LEFT JOIN requests r ON r.request_id=s.request_id AND r.revision="
                 "(SELECT MAX(v.revision) FROM requests v WHERE v.request_id=s.request_id "
-                "AND v.revision<=:revision) WHERE " + " AND ".join(calls) + ") ")
+                "AND v.revision<=:revision) WHERE " + " AND ".join(calls) + " UNION ALL " +
+                f"SELECT '',{call_fields},c.weight,c.unattributed FROM "
+                f"{_rollup_source('call_rollups', REQUEST_SCOPE + CALL_MODEL + ('unattributed',))} c "
+                f"WHERE {' AND '.join(archived_calls)}) ")
 
     def _rows(self, sql, **params):
         return [dict(row) for row in self.connection.execute(self._scope() + sql,
@@ -109,15 +146,12 @@ class StatisticalReader:
         def micros(value):
             return (f"(CAST(strftime('%s',substr({value},1,19)||'Z') AS INTEGER)*1000000 + "
                     f"CAST(substr({value},21,6) AS INTEGER))")
-        return f"CAST(({micros(column)}-{micros(':from')})/(:bucket_seconds*1000000) AS INTEGER)"
+        return f"CAST(({micros(column)}-{micros(':bucket_from')})/(:bucket_seconds*1000000) AS INTEGER)"
 
     def _calls(self, selected, *, buckets=False):
         identity = "json_array(provider,level,physical_model_key)" if self.grouping == "identity" else (
             "json_array(provider,physical_model_key)")
-        fields = ("input_tokens", "output_tokens", "call_wall_ms", "prefill_tokens", "prefill_ms",
-                  "generation_tokens", "generation_ms", "status", "physical_model_requested",
-                  "physical_model_reported", "physical_model_attested", "binding_revision")
-        projections = ",".join(f"json_extract(payload,'$.{name}') AS {name}" for name in fields)
+        projections = ",".join(f"json_extract(payload,'$.{name}') AS {name}" for name in CALL_FIELDS)
         rates = ",".join(_rate_columns(tokens, duration, name) for tokens, duration, name in (
             ("prefill_tokens", "prefill_ms", "prefill_tps"),
             ("generation_tokens", "generation_ms", "generation_tps"),
@@ -132,18 +166,19 @@ class StatisticalReader:
             "analytical AS (SELECT *, (status IN ('error','timeout','cancelled') "
             "AND COALESCE(physical_model_reported,'')='') AS unattested_error FROM projected), "
             "grouped AS (" + groups + "), "
-            "ranked AS (SELECT *,ROW_NUMBER() OVER (PARTITION BY scope,series,slot "
-            "ORDER BY call_wall_ms IS NULL,call_wall_ms,call_id) AS duration_rank, "
-            "COUNT(call_wall_ms) OVER (PARTITION BY scope,series,slot) AS duration_count, "
+            "ranked AS (SELECT *," + _rank("call_wall_ms", "scope,series,slot", "call_id") + " AS duration_rank, "
+            "SUM(weight*(call_wall_ms IS NOT NULL)) OVER (PARTITION BY scope,series,slot) AS duration_count, "
             "ROW_NUMBER() OVER (PARTITION BY scope,series,slot ORDER BY started_at,call_id) AS identity_rank "
-            "FROM grouped) SELECT scope,series,slot,COUNT(*) AS total, "
-            "COUNT(input_tokens) AS input_tokens_known,SUM(input_tokens) AS input_tokens, "
-            "COUNT(output_tokens) AS output_tokens_known,SUM(output_tokens) AS output_tokens, "
-            "COUNT(call_wall_ms) AS duration_known,AVG(call_wall_ms) AS call_mean_ms, " +
+            "FROM grouped) SELECT scope,series,slot,SUM(weight) AS total, "
+            "SUM(weight*(input_tokens IS NOT NULL)) AS input_tokens_known,SUM(weight*input_tokens) AS input_tokens, "
+            "SUM(weight*(output_tokens IS NOT NULL)) AS output_tokens_known,SUM(weight*output_tokens) AS output_tokens, "
+            "SUM(weight*(call_wall_ms IS NOT NULL)) AS duration_known,"
+            "TOTAL(weight*call_wall_ms)/SUM(weight*(call_wall_ms IS NOT NULL)) AS call_mean_ms, " +
             _percentiles("call_wall_ms", "duration_rank", "duration_count", "call") + "," + rates + ","
-            "SUM(input_tokens IS NOT NULL AND output_tokens IS NOT NULL AND call_wall_ms IS NOT NULL) AS complete, "
-            "SUM(status IN ('error','timeout','cancelled')) AS errors,SUM(unattributed) AS unattributed, "
-            "SUM(unattested_error) AS unattested_errors, "
+            "SUM(weight*(input_tokens IS NOT NULL AND output_tokens IS NOT NULL "
+            "AND call_wall_ms IS NOT NULL)) AS complete, "
+            "SUM(weight*(status IN ('error','timeout','cancelled'))) AS errors,"
+            "SUM(weight*unattributed) AS unattributed,SUM(weight*unattested_error) AS unattested_errors, "
             "MAX(CASE WHEN identity_rank=1 THEN payload END) AS identity_payload, "
             "json_group_array(DISTINCT physical_model_requested) FILTER (WHERE scope='model' "
             "AND COALESCE(physical_model_requested,'')<>'') AS physical_models_requested, "
@@ -167,8 +202,9 @@ class StatisticalReader:
         complete = " AND ".join(f"{name}_complete" for name in ("input_tokens", "output_tokens"))
         counter_columns = []
         for name in ("input_tokens", "output_tokens"):
-            counter_columns.extend((f"SUM({name}) AS {name}", f"SUM({name}_known) AS {name}_known",
-                f"CASE WHEN COUNT({name}_expected)=COUNT(*) THEN SUM({name}_expected) END AS {name}_expected",
+            counter_columns.extend((f"SUM(weight*{name}) AS {name}", f"SUM(weight*{name}_known) AS {name}_known",
+                f"CASE WHEN COUNT({name}_expected)=COUNT(*) "
+                f"THEN SUM(weight*{name}_expected) END AS {name}_expected",
                 f"MIN({name}_complete) AS {name}_complete"))
         return self._rows(
             ", projected AS (SELECT *," + ",".join(projections) + "," + self._bucket("started_at") +
@@ -177,14 +213,15 @@ class StatisticalReader:
                      f"AND {name}_known={name}_expected,0) AS {name}_complete"
                      for name in ("input_tokens", "output_tokens")) + " FROM projected), "
             "grouped AS (SELECT *,-1 AS slot FROM counters UNION ALL SELECT *,bucket FROM counters), "
-            "ranked AS (SELECT *,ROW_NUMBER() OVER (PARTITION BY slot ORDER BY wall IS NULL,wall,request_id) "
-            "AS wall_rank,COUNT(wall) OVER (PARTITION BY slot) AS wall_count, "
-            "ROW_NUMBER() OVER (PARTITION BY slot ORDER BY active IS NULL,active,request_id) AS active_rank, "
-            "COUNT(active) OVER (PARTITION BY slot) AS active_count FROM grouped) "
-            "SELECT slot,COUNT(*) AS total,SUM(status='completed') AS completed, "
-            f"SUM(status='completed' AND chain_complete AND calls_complete AND {complete} "
-            "AND active IS NOT NULL AND wall IS NOT NULL) AS complete, "
-            "SUM(drops) AS drops,COUNT(drops) AS drops_known,COUNT(wall) AS wall_known," +
+            "ranked AS (SELECT *," + _rank("wall", "slot", "request_id") + " AS wall_rank, "
+            "SUM(weight*(wall IS NOT NULL)) OVER (PARTITION BY slot) AS wall_count, " +
+            _rank("active", "slot", "request_id") + " AS active_rank, "
+            "SUM(weight*(active IS NOT NULL)) OVER (PARTITION BY slot) AS active_count FROM grouped) "
+            "SELECT slot,SUM(weight) AS total,SUM(weight*(status='completed')) AS completed, "
+            f"SUM(weight*(status='completed' AND chain_complete AND calls_complete AND {complete} "
+            "AND active IS NOT NULL AND wall IS NOT NULL)) AS complete, "
+            "SUM(weight*drops) AS drops,SUM(weight*(drops IS NOT NULL)) AS drops_known,"
+            "SUM(weight*(wall IS NOT NULL)) AS wall_known," +
             _percentiles("wall", "wall_rank", "wall_count", "wall") + "," +
             _percentiles("active", "active_rank", "active_count", "active") + "," +
             _rate_columns("output_tokens", "wall", "request_output_tps",

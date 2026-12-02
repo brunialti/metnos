@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% import '_monitor_macros.html' as m with context %}
+{% set detail_expired = detail_expired|default(false) %}
 {% set view_keys = {'overview':'UI_MONITOR_OVERVIEW','requests':'UI_MONITOR_REQUESTS','models':'UI_MONITOR_MODELS','detail':'UI_MONITOR_REQUEST_DETAIL'} %}
 {% set subtitle_keys = {'overview':'UI_MONITOR_OVERVIEW_HELP','models':'UI_MONITOR_MODELS_HELP'} %}
 {% block title %}{{ msg(view_keys.get(view, 'UI_MONITOR_OVERVIEW')) }} · {{ msg('UI_MONITOR_TITLE') }} · Metnos{% endblock %}
@@ -7,9 +8,14 @@
 {% if view in ['overview','models'] %}<script src="/static/uplot-1.6.30.min.js"></script>
 <link rel="stylesheet" href="/static/uplot-1.6.30.min.css">{% endif %}
 {% include '_monitor_styles.html' %}
-<script src="/static/monitor.js?v=20261011-preferences" defer></script>
+{% if not detail_expired %}<script src="/static/monitor.js?v=20261201-retention" defer></script>{% endif %}
 {% endblock %}
 {% block body %}
+{% if detail_expired %}
+<h1>{{ msg('UI_MONITOR_TITLE') }} · {{ msg('UI_MONITOR_REQUEST_DETAIL') }}</h1>
+<p>{{ msg('UI_MONITOR_DETAIL_EXPIRED') }}</p>
+<p><a href="/admin/monitor/requests">{{ msg('UI_MONITOR_BACK_REQUESTS') }}</a></p>
+{% else %}
 <div id="monitor-root" data-endpoint="/admin/monitor/data" data-view="{{ view }}"{% if view == 'detail' %} data-request-id="{{ monitor.request.request_id }}"{% endif %}>
   <header class="monitor-header"><div><h1>{{ msg('UI_MONITOR_TITLE') }} · {{ msg(view_keys.get(view, 'UI_MONITOR_OVERVIEW')) }}</h1><p class="page-sub">{{ msg(subtitle_keys.get(view, 'UI_MONITOR_SUBTITLE')) }}</p></div><div class="monitor-actions">{% if monitor.export_url|default('') %}<a id="monitor-export" class="btn secondary" href="{{ monitor.export_url }}">{{ msg('UI_MONITOR_EXPORT') }}</a>{% endif %}<button id="monitor-pause" class="btn secondary" type="button" aria-pressed="false">{{ msg('UI_MONITOR_PAUSE') }}</button></div></header>
   {% if view != 'detail' %}{% include '_monitor_filters.html' %}{% else %}<p><a href="/admin/monitor/requests">{{ msg('UI_MONITOR_BACK_REQUESTS') }}</a></p>{% endif %}
@@ -40,4 +46,5 @@
   'interval':msg('UI_MONITOR_BUCKET_INTERVAL'),'formula':msg('UI_MONITOR_OBSERVED_FORMULA'),'tokenUnit':msg('UI_MONITOR_TOKEN_UNIT'),'seconds':msg('UI_MONITOR_SECONDS'),'preferencesError':msg('UI_MONITOR_PREFERENCES_ERROR'),
   'updated':msg('UI_MONITOR_LAST_ACQUISITION'),'stale':msg('UI_MONITOR_STALE'),'error':msg('UI_MONITOR_READ_ERROR'),'noData':msg('UI_MONITOR_NO_CHART_DATA'),'unknownModel':msg('UI_MONITOR_UNKNOWN_MODEL'),'unknownProvider':msg('UI_MONITOR_UNKNOWN_PROVIDER'),'configured':msg('UI_MONITOR_CONFIGURED'),'unavailable':msg('UI_MONITOR_UNAVAILABLE'),'seriesLimit':msg('UI_MONITOR_SERIES_LIMIT'),'samples':msg('UI_MONITOR_SAMPLES'),'coverage':msg('UI_MONITOR_COVERAGE'),'pause':msg('UI_MONITOR_PAUSE'),'resume':msg('UI_MONITOR_RESUME')}} %}
 <script id="monitor-config" type="application/json">{{ monitor_config|tojson }}</script>
+{% endif %}
 {% endblock %}

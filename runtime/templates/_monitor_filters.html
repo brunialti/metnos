@@ -13,7 +13,7 @@
   <div class="monitor-field monitor-period">
     <label for="monitor-period">{{ msg('UI_MONITOR_PERIOD') }}</label>
     <select id="monitor-period" name="period">
-      {% for value,key in [('today','UI_MONITOR_PERIOD_TODAY'),('24h','UI_MONITOR_PERIOD_24H'),('7d','UI_MONITOR_PERIOD_7D'),('custom','UI_MONITOR_PERIOD_CUSTOM')] %}<option value="{{ value }}"{% if filters.period|default('24h', true) == value %} selected{% endif %}>{{ msg(key) }}</option>{% endfor %}
+      {% for value,key in [('today','UI_MONITOR_PERIOD_TODAY'),('24h','UI_MONITOR_PERIOD_24H'),('7d','UI_MONITOR_PERIOD_7D'),('90d','UI_MONITOR_PERIOD_90D'),('365d','UI_MONITOR_PERIOD_365D'),('custom','UI_MONITOR_PERIOD_CUSTOM')] %}<option value="{{ value }}"{% if filters.period|default('24h', true) == value %} selected{% endif %}>{{ msg(key) }}</option>{% endfor %}
     </select>
   </div>
   {{ select_filter('origin', 'UI_MONITOR_ORIGIN', filter_options.origins, filters.origin) }}

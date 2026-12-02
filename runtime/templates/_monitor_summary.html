@@ -1,5 +1,6 @@
 {% import '_monitor_macros.html' as m with context %}
 {% set summary = monitor.summary %}
+{% if monitor.historical_resolution|default(0) %}<p class="monitor-note">{{ msg('UI_MONITOR_HISTORICAL_RESOLUTION') }}</p>{% endif %}
 {% if monitor.health.get('ingest', {}).get('pending_bytes', 0) > 0 %}<p class="callout warn" role="status">{{ msg('UI_MONITOR_IMPORT_PENDING') }}</p>{% endif %}
 {% if monitor.health.available is defined and not monitor.health.available %}<p class="callout warn" role="status">{{ msg('UI_MONITOR_COLLECTOR_UNAVAILABLE') }}</p>{% endif %}
 <div class="kpi-grid" aria-label="{{ msg('UI_MONITOR_SUMMARY') }}">
