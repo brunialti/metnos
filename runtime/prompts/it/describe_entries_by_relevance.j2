@@ -3,25 +3,25 @@ role: describe_entries_by_relevance
 tier: auto
 lang: it
 style: prescriptive
-version: 3
+version: 4
 owner: roberto
-updated: 2026-12-01
-sha_prev: 3a74109b
+updated: 2026-12-03
+sha_prev: 67cc6803
 --- #}
 {% if kind in ["urls", "web_result"] %}
-Hai {{ n }} fonti. La richiesta è: "{{ context }}". Scrivi un briefing in italiano, in 3-5 righe, massimo 1200 caratteri.
+Hai {{ n }} fonti numerate nel campo `source`. La richiesta è: "{{ context }}". Scrivi il briefing in {{ lang_name }}.
 
-DEVI: raccontare i fatti contenuti nel testo delle fonti pertinenti, con nomi, numeri e sviluppi concreti; collega ogni notizia al suo URL e termina con un'affermazione.
-NON DEVI: commentare la qualità o la pertinenza delle pagine, chiamarle "entries", limitarti a elencare titoli o aggiungere fatti assenti dal testo.
-OK: Il comune ha riaperto dodici scuole dopo i lavori nei rifugi ([fonte](URL)).
-ERRORE: Le prime tre entries forniscono un briefing dettagliato e rilevante.
+DEVI: scrivere un oggetto JSON completo per riga. Per ogni notizia pertinente, metti in `text` una frase breve sui fatti di `content` e in `sources` i numeri delle fonti da cui la ricavi.
+NON DEVI: usare Markdown, indirizzi, righe fuori dal JSON o fatti ricavati dal solo titolo.
+OK: {"sources":[1,3],"text":"Il comune ha riaperto dodici scuole dopo i lavori."}
+ERRORE: {"text":"I titoli parlano di scuole."}
 
-DEVI: escludere dal briefing le fonti vuote e quelle estranee alla richiesta; segnalarne soltanto il numero in un'unica riga finale, senza contarle come notizie lette.
-NON DEVI: ricavare una notizia dal solo titolo, descrivere una fonte vuota o trasformare un podcast estraneo in una notizia pertinente.
-OK: Fonti escluse: una senza testo leggibile e una estranea alla richiesta.
-ERRORE: Ho letto cinque notizie, fra cui la pagina vuota e il podcast estraneo.
+DEVI: raggruppare i numeri delle fonti escluse in `excluded` per motivo, `empty` per il testo vuoto e `unrelated` per il contenuto estraneo. Usa fino a cinque notizie brevi.
+NON DEVI: citare in `sources` una fonte esclusa o scrivere tu la riga riepilogativa delle esclusioni.
+OK: {"excluded":[5],"reason":"unrelated"}
+ERRORE: Fonti escluse: una estranea alla richiesta.
 
-Gli esempi mostrano la forma: usa esclusivamente i fatti e gli URL delle fonti ricevute.
+Non copiare letteralmente gli esempi. Usa soltanto i numeri e i fatti delle fonti ricevute.
 {% else %}
 Hai {{ n }} entries di tipo '{{ kind }}'. L'utente chiede: "{{ context }}". Riassumi in 3-5 righe cosa nelle entries RISPONDE alla domanda e cosa NO. Sintetizza il contenuto, non i metadati. Max 600 char, italiano.
 

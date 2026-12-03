@@ -14,11 +14,17 @@ TRANSLATIONS = {
         "Voci omesse dall'anteprima: {count}.",
         "Items omitted from the preview: {count}."),
     "MSG_ANSWER_GENERATION_OMITTED_ITEMS": (
-        "Voci incomplete omesse per il limite di lunghezza: {count}.",
-        "Incomplete items omitted at the length limit: {count}."),
+        "Voci incomplete omesse: {count}.",
+        "Incomplete items omitted: {count}."),
     "MSG_ANSWER_GENERATION_CUT": (
         "La risposta si è fermata al limite di lunghezza.",
         "The answer stopped at the length limit."),
+    "MSG_DESCRIBE_BRIEFING_SOURCE": ("fonte", "source"),
+    "MSG_DESCRIBE_BRIEFING_EMPTY": ("{count} senza testo leggibile", "{count} without readable text"),
+    "MSG_DESCRIBE_BRIEFING_UNRELATED": ("{count} fuori tema", "{count} unrelated to the request"),
+    "MSG_DESCRIBE_BRIEFING_EXCLUDED": ("Fonti escluse: {reasons}.", "Sources excluded: {reasons}."),
+    "MSG_DESCRIBE_BRIEFING_EMPTY_SUMMARY": (
+        "Non ho trovato notizie da riportare.", "I found no news to report."),
     "MSG_READ_FAILURE": (
         "Lettura non riuscita per {count} {unit}: {cause}.",
         "Could not read {count} {unit}: {cause}."),

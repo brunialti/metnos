@@ -176,7 +176,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'credentials.py': ('b347a5ab857a40a8cfd7bd1822dfac23c5fe8150e615d0a065919c4e0d284d58', (('comparison', 1), ('iteration', 2), ('prefix-suffix', 1))),
     'credentials_migrate.py': ('e0dbf9d6693b9b6559e9eb988607e76f6bbb74621a368915537c3393958238e4', (('comparison', 2), ('helper-argument', 1))),
     'deferred_turns.py': ('4f32fb819e7988eb527b319c06d484031e4997cb99ef2aa2bc6440bce7baec07', (('comparison', 1),)),
-    'describe_entries.py': ('edfc59fa3d28cb4a026d54510c1ffcd179122522bca2bcf32766b43a74c02ec7', (('comparison', 23), ('helper-argument', 3), ('iteration', 1), ('literal-lookup', 1), ('membership', 2), ('prefix-suffix', 1))),
+    'describe_entries.py': ('e8715bcefcef9f6f7b10308ea909f9f526defd7161a256f04f88aed1cb7a71ee', (('comparison', 29), ('helper-argument', 3), ('iteration', 3), ('literal-lookup', 1), ('membership', 7), ('prefix-suffix', 1), ('regex', 2))),
     'device_shim/gen_i18n.py': ('ebbc85788a89f4b6dc303c3c468b626778ae5ece17a7f8ce96c8a855fbfd8a48', (('comparison', 1),)),
     'devices.py': ('f6da756628309ed59ceb5987c0757d3398d5fb1c90ba01712cc9b5900257253a', (('comparison', 18), ('helper-argument', 1))),
     'dialog_pending.py': ('ee692f8b84f5541d0dd60d991eb562b1f7240725ba2b600db497a75d9174f035', (('comparison', 21), ('membership', 7), ('prefix-suffix', 1))),

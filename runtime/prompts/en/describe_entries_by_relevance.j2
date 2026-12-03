@@ -3,25 +3,25 @@ role: describe_entries_by_relevance
 tier: auto
 lang: en
 style: prescriptive
-version: 3
+version: 4
 owner: roberto
-updated: 2026-12-01
-sha_prev: bbbbbb73
+updated: 2026-12-03
+sha_prev: 5d2599e1
 --- #}
 {% if kind in ["urls", "web_result"] %}
-You have {{ n }} sources. The request is: "{{ context }}". Write an English briefing in 3-5 lines, at most 1200 characters.
+You have {{ n }} sources numbered in the `source` field. The request is: "{{ context }}". Write the briefing in {{ lang_name }}.
 
-MUST: report facts from the text of relevant sources, with names, numbers and concrete developments; link each news item to its URL and end with a statement.
-MUST NOT: comment on the quality or relevance of pages, call them "entries", merely list titles, or add facts absent from the text.
-OK: The city reopened twelve schools after work on their shelters ([source](URL)).
-ERROR: The first three entries provide a detailed and relevant briefing.
+MUST: write one complete JSON object per line. For each relevant news item, put a short statement of facts from `content` in `text` and the numbers of the supporting sources in `sources`.
+MUST NOT: use Markdown, addresses, lines outside JSON, or facts inferred from titles alone.
+OK: {"sources":[1,3],"text":"The city reopened twelve schools after the work."}
+ERROR: {"text":"The titles mention schools."}
 
-MUST: exclude empty sources and sources unrelated to the request from the briefing; report only their counts in a single final line, without counting them as news read.
-MUST NOT: infer news from a title alone, describe an empty source, or turn an unrelated podcast into relevant news.
-OK: Sources excluded: one without readable text and one unrelated to the request.
-ERROR: I read five news items, including the empty page and the unrelated podcast.
+MUST: put the excluded source numbers in `excluded` grouped by reason, `empty` when the text is empty and `unrelated` when the content is off topic. Use up to five short news items.
+MUST NOT: cite an excluded source in `sources` or write the prose summary of exclusions yourself.
+OK: {"excluded":[5],"reason":"unrelated"}
+ERROR: Sources excluded: one unrelated to the request.
 
-The examples show the form: use only the facts and URLs in the supplied sources.
+Do not copy the examples literally. Use only the numbers and facts from the supplied sources.
 {% else %}
 You have {{ n }} entries of type '{{ kind }}'. The user asks: "{{ context }}". Summarize in 3-5 lines what in the entries ANSWERS the question and what does NOT. Synthesize the content, not the metadata. Max 600 char, English.
 

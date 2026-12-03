@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 import hashlib
+from html import escape
 import json
 import os
 import re
@@ -277,7 +278,7 @@ def _pre_aggregate(entries: list, cap: int):
 
 def _describe_map_reduce(entries: list, *, style: str, context: str,
                          data_kind, fmt: str, group_by, max_tokens: int,
-                         health_context, mr_depth: int) -> dict:
+                         health_context, mr_depth: int, sourced: bool = False) -> dict:
     """Over-budget describe via map-reduce (§7.3, vedi blocco costanti).
     MAP per-elemento (resume + salienza) sulle PRIME `_MR_MAX_ENTRIES` entries
     (cap anti-runaway; 0 = tutte), ordina per salienza; ricorsione gerarchica
@@ -285,7 +286,7 @@ def _describe_map_reduce(entries: list, *, style: str, context: str,
     campi §2.7. NON byte-determ."""
     total = len(entries)
     capped = 0 < _MR_MAX_ENTRIES < total
-    if capped:
+    if capped and not sourced:
         # Pre-aggregazione deterministica (10/7): se le entries sono OMOGENEE,
         # il group-by copre TUTTE le righe (516 processi → gruppi per nome con
         # count+somme) e il describe vede il quadro INTERO — niente coda
@@ -319,12 +320,17 @@ def _describe_map_reduce(entries: list, *, style: str, context: str,
                                    context=context or "")
     digests: list = []
     for e in mapped_entries:
-        score, resume = _map_one(e, map_prompt)
+        # A title alone must not become readable source content in REDUCE.
+        score, resume = ((0, "") if sourced and _entry_text(e) is None
+                         else _map_one(e, map_prompt))
         d = {}
         if isinstance(e, dict):
             for k in _DIGEST_ID_FIELDS:
                 if e.get(k) is not None:
                     d[k] = e[k]
+            if sourced:
+                d["url"] = e.get("url") or e.get("_source_url")
+                d["title"] = e.get("title") or e.get("_source_title")
         d["content"] = resume
         d["_salience"] = score
         digests.append(d)
@@ -572,6 +578,118 @@ def _maybe_append_link_section(text: str, entries: list,
         block = f"**{title}**:\n" + "\n".join(items)
 
     return text.rstrip() + "\n\n" + block
+
+
+_BRIEFING_ADDRESS = re.compile(
+    r"[\[\]<>]|\b[a-z][a-z0-9+.-]*://|\bmailto:|"
+    r"\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b", re.IGNORECASE,
+)
+
+
+def _entry_text(entry, minimum: int = 1) -> str | None:
+    if isinstance(entry, dict):
+        for field in ("content", "body", "text", "body_text"):
+            value = entry.get(field)
+            if isinstance(value, str):
+                body = value.strip()
+                if len(body) >= minimum:
+                    return body
+    return None
+
+
+def _numbered_web_sources(entries: list) -> tuple[list[dict], dict[int, tuple[str, str]]]:
+    """The model receives source numbers. Link destinations stay in code."""
+    query = []
+    links = {}
+    for number, entry in enumerate(entries, 1):
+        entry = entry if isinstance(entry, dict) else {}
+        url = entry.get("url") or entry.get("_source_url")
+        title = entry.get("title") or entry.get("_source_title") or entry.get("name") or ""
+        title = " ".join(str(title).split())
+        query.append({"source": number, "title": title, "content": _entry_text(entry) or ""})
+        if isinstance(url, str) and re.fullmatch(r"https?://[^\s<>\"'`\\]+", url):
+            links[number] = (url, title or url)
+    return query, links
+
+
+def _render_web_briefing(text: str, query: list[dict], links: dict[int, tuple[str, str]],
+                         fmt: str, *, limited: bool) -> str:
+    """Validate complete records before rendering any voice or direct link."""
+    excluded = {row["source"]: "empty" for row in query if not row["content"]}
+    records = []
+    omitted = 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        if not isinstance(record, dict):
+            omitted += 1
+            continue
+        reason = record.get("reason")
+        if reason in ("empty", "unrelated") and isinstance(record.get("excluded"), list):
+            for number in record["excluded"]:
+                if type(number) is int and 1 <= number <= len(query):
+                    excluded.setdefault(number, reason)
+        else:
+            records.append(record)
+
+    def link(label: str, url: str) -> str:
+        if fmt == "html":
+            return f'<a href="{escape(url)}">{escape(label)}</a>'
+        if fmt in ("plain", "json"):
+            return f"{label}: {url}"
+        label = label.replace("\\", "\\\\").replace("[", "(").replace("]", ")")
+        url = url.replace("(", "%28").replace(")", "%29")
+        return f"[{label}]({url})"
+
+    voices = []
+    used = set()
+    for record in records:
+        raw = record.get("text")
+        body = " ".join(raw.split()) if isinstance(raw, str) else ""
+        numbers = record.get("sources")
+        if not isinstance(numbers, list):
+            numbers = []
+        cited = dict.fromkeys(number for number in numbers
+                              if type(number) is int and number in links and number not in excluded)
+        if not body or not cited or _BRIEFING_ADDRESS.search(body):
+            omitted += 1
+            continue
+        used.update(cited)
+        citations = ", ".join(link(_msg("MSG_DESCRIBE_BRIEFING_SOURCE"), links[number][0])
+                              for number in cited)
+        voices.append(f"{escape(body) if fmt == 'html' else body} ({citations})")
+
+    marker = "• " if fmt == "html" else "" if fmt in ("plain", "json") else "* "
+    sections = ["\n".join(marker + voice for voice in voices)]
+    reasons = [_msg(key, count=count) for reason, key in (
+        ("empty", "MSG_DESCRIBE_BRIEFING_EMPTY"),
+        ("unrelated", "MSG_DESCRIBE_BRIEFING_UNRELATED"),
+    ) if (count := sum(value == reason for value in excluded.values()))]
+    if reasons:
+        sections.append(_msg("MSG_DESCRIBE_BRIEFING_EXCLUDED", reasons=", ".join(reasons)))
+    if used:
+        direct_links = dict(links[number] for number in sorted(used))
+        heading = _msg("MSG_DESCRIBE_DIRECT_LINKS")
+        if fmt == "html":
+            heading = f"<b>{escape(heading)}</b>"
+        elif fmt in ("markdown", "bullet_list"):
+            heading = f"**{heading}**"
+        sections.append("\n".join([heading + ":"] + [
+            marker + link(title, url) for url, title in direct_links.items()
+        ]))
+    if omitted:
+        sections.append(_msg("MSG_ANSWER_GENERATION_OMITTED_ITEMS", count=omitted))
+    elif limited:
+        sections.append(_msg("MSG_ANSWER_GENERATION_CUT"))
+    summary = "\n\n".join(filter(None, sections)) or _msg("MSG_DESCRIBE_BRIEFING_EMPTY_SUMMARY")
+    if fmt == "json":
+        return json.dumps({"summary": summary, "highlights": voices,
+                           "total": len(query), "noise_filtered": len(excluded)}, ensure_ascii=False)
+    return summary
 
 
 # Direttiva di raggruppamento ESPLICITO (12/6/2026, clausola «ordina/
@@ -1655,7 +1773,6 @@ def handle_describe_entries(args, *, verbose: bool = False,
     # Snippet ESCLUSO: i find_urls snippets sono preview SEO 100-200 char,
     # non sintetizzabili a riassunto informativo. La presenza di soli
     # snippet trigger needs_content_fetch -> read_urls_html sui top URL.
-    _CONTENT_FIELDS = ("content", "body", "text", "body_text")
     # Soglia minima di contenuto sintetizzabile (caratteri):
     # - snippet di search (100-200 char) → NON sufficiente
     # - paragrafo singolo (~300 char) → marginale
@@ -1664,14 +1781,8 @@ def handle_describe_entries(args, *, verbose: bool = False,
     _CONTENT_MIN_CHARS = int(
         os.environ.get("METNOS_DESCRIBE_MIN_CHARS", "500")
     )
-    def _has_content(e: dict) -> bool:
-        for k in _CONTENT_FIELDS:
-            v = e.get(k)
-            if isinstance(v, str) and len(v.strip()) >= _CONTENT_MIN_CHARS:
-                return True
-        return False
     _has_textual_content = any(
-        _has_content(e) for e in entries if isinstance(e, dict)
+        _entry_text(e, _CONTENT_MIN_CHARS) is not None for e in entries
     )
     # Dominio `sites` (regressione turn 4769cf88): le entries vengono da una
     # sessione autenticata (read_sites), il loro `url` punta a pagine dietro
@@ -1701,6 +1812,8 @@ def handle_describe_entries(args, *, verbose: bool = False,
     total_entries = len(entries)
     visible_entries, truncated_describe = _pack_entries(entries)
     hidden_count = total_entries - len(visible_entries)
+    kind = _detect_kind(visible_entries, data_kind)
+    sourced = style == "by_relevance" and kind in ("urls", "web_result") and not prompt_override
 
     # Over-budget → map-reduce (§7.3, copre TUTTE le entries invece di
     # troncare la coda). Scatta solo se abilitato e sotto il tetto di
@@ -1708,20 +1821,19 @@ def handle_describe_entries(args, *, verbose: bool = False,
     if (truncated_describe and _DESCRIBE_MAPREDUCE
             and _mr_depth < _MR_MAX_DEPTH):
         return finish(_describe_map_reduce(
-            entries, style=style, context=context, data_kind=data_kind,
+            entries, style=style, context=context, data_kind=kind if sourced else data_kind,
             fmt=fmt, group_by=group_by, max_tokens=max_tokens,
-            health_context=health_context, mr_depth=_mr_depth))
+            health_context=health_context, mr_depth=_mr_depth, sourced=sourced))
 
     if tier == "auto":
         tier = _auto_tier(visible_entries)
 
-    kind = _detect_kind(visible_entries, data_kind)
     base_prompt = (prompt_override
                    if prompt_override
                    else prompt_loader.get(f"describe_entries_{style}",
                                           _i18n.current_lang(),
                                           n=len(visible_entries), context=context, kind=kind))
-    fmt_directive = _format_directive(fmt)
+    fmt_directive = "" if sourced else _format_directive(fmt)
     # Level 2 (ADR 0111): pre-pend `health_context` quando presente. Il LLM
     # vede un blocco "STATO SERVER GIA' RIASSUNTO" con load/RAM/dischi/
     # servizi formattati e l'istruzione esplicita di non ripeterli ne'
@@ -1752,6 +1864,7 @@ def handle_describe_entries(args, *, verbose: bool = False,
         if group_directive:
             prompt = prompt + "\n\n" + group_directive
 
+    query, source_links = _numbered_web_sources(visible_entries) if sourced else (visible_entries, {})
     try:
         # max_query_chars: il budget di pack (_DESCRIBE_MAX_CHARS) deve
         # passare INTERO a call_llm — il default 12000 di _serialize_query
@@ -1759,7 +1872,7 @@ def handle_describe_entries(args, *, verbose: bool = False,
         # conteggi visible/hidden dichiarati (§2.7/§2.8).
         _det = (_DESCRIBE_DETERMINISTIC if _deterministic is None
                 else _deterministic)
-        text, meta = call_llm(visible_entries, prompt, tier=tier,
+        text, meta = call_llm(query, prompt, tier=tier,
                               max_tokens=max_tokens,
                               deterministic=_det,
                               max_query_chars=_DESCRIBE_MAX_CHARS + 2048)
@@ -1774,15 +1887,18 @@ def handle_describe_entries(args, *, verbose: bool = False,
     # Generale (qualsiasi `kind` con campo url/path), deterministico (regex),
     # rispetta le regole di prompt che vietano elenco letterale (il LLM
     # produce sintesi pulita, il post-process aggiunge i link sotto).
-    generation_notice = ""
-    if fmt in ("markdown", "bullet_list", "plain"):
-        from markdown_limits import completed_generation
+    limited = (meta.get("out_tokens") or 0) >= max_tokens
+    if sourced:
+        text = _render_web_briefing(text, query, source_links, fmt, limited=limited)
+    else:
+        generation_notice = ""
+        if fmt in ("markdown", "bullet_list", "plain"):
+            from markdown_limits import completed_generation
 
-        text, generation_notice = completed_generation(
-            text, limited=(meta.get("out_tokens") or 0) >= max_tokens)
-    text = _maybe_append_link_section(text, visible_entries, fmt, kind)
-    if generation_notice:
-        text = "\n\n".join(filter(None, (text.rstrip(), generation_notice)))
+            text, generation_notice = completed_generation(text, limited=limited)
+        text = _maybe_append_link_section(text, visible_entries, fmt, kind)
+        if generation_notice:
+            text = "\n\n".join(filter(None, (text.rstrip(), generation_notice)))
 
     # Patch 3 (8/5/2026): se truncated, append nota localizzata al summary
     # cosi' l'utente vede subito il cap (UX onesto §2.8) e il PLANNER
