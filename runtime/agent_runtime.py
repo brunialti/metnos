@@ -2990,8 +2990,10 @@ def _invoke_executor_impl_optional_context(
                                      channel=kwargs.get("channel") or "")
             return admitted
     observation = _invoke_executor_impl(executor, args, **kwargs)
-    from list_outcomes import normalize as normalize_list_outcome
-    observation = normalize_list_outcome(observation)
+    from execution_effects import resolve_execution_effect
+    from list_outcomes import is_read_receipt, normalize as normalize_list_outcome
+    observation = normalize_list_outcome(
+        observation, read_only=is_read_receipt(executor, resolve_execution_effect(executor, args)))
     if isinstance(observation, dict) and observation.get("details") and any(
             (cap.get("name") if isinstance(cap, dict) else str(cap)) == "system:undo"
             for cap in getattr(executor, "capabilities", None) or ()):
@@ -3758,6 +3760,12 @@ class TurnLog:
                 if notice not in seen:
                     seen.add(notice)
                     notices.append(notice)
+            read_notice = res.get("_read_failure_notice")
+            if isinstance(read_notice, str) and read_notice:
+                if read_notice not in seen:
+                    seen.add(read_notice)
+                    notices.append(read_notice)
+                continue
             failed = res.get("failed")
             if not (isinstance(failed, list) and failed):
                 continue
@@ -4885,6 +4893,12 @@ class TurnLog:
                 sheet_source._rows_summarized = True
         except Exception as _long_exc:  # noqa: BLE001 - the turn is written anyway
             log.warning("long answer not moved to a file: %r", _long_exc)
+        if self.origin == "scheduler" and self.final_message:
+            from treated_issues_guard import scheduled_result_heading
+
+            heading = scheduled_result_heading()
+            if heading and not self.final_message.startswith(heading + "\n\n"):
+                self.final_message = heading + "\n\n" + self.final_message
         # Footer "elapsed: Xs · chiuso HH:MM:SS" rimosso 7/5/2026 notte
         # (Roberto: ridondante con il badge meta della UI HTTP, valore
         # gia' presente nel jsonl come ts_end-ts_start per telemetria).

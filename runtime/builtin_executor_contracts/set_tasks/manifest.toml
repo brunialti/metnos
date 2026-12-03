@@ -15,7 +15,7 @@ en = "SCOPO: Updates state or performs a controlled fire of a scheduled task. PA
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:8682e491365bbb564b0aebee1ab5d4f001adcd7e0ff1fd3722368edc94b494e5"
+digest = "sha256:52fc6e052fd35cdc841cf3d419dede13f80e92d4c5d02d42523ef021e75340b4"
 
 [args]
 type = "object"

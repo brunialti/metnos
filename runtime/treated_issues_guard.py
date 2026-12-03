@@ -46,6 +46,8 @@ _SCHEDULED_TURN: ContextVar[bool] = ContextVar(
     "metnos_scheduled_turn", default=False)
 _SCHEDULED_TASK_NAME: ContextVar[str] = ContextVar(
     "metnos_scheduled_task_name", default="")
+_SCHEDULED_RESULT_HEADING: ContextVar[str] = ContextVar(
+    "metnos_scheduled_result_heading", default="")
 
 # Builtin in-process LLM-augmented: gli step "costosi" da proteggere.
 LLM_COSTLY_BUILTINS = frozenset(
@@ -59,14 +61,16 @@ _ISSUE_URL_RE = re.compile(r"github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)")
 
 
 @contextmanager
-def scheduled_turn_scope(*, task_name: str = ""):
+def scheduled_turn_scope(*, task_name: str = "", result_heading: str = ""):
     """Marca il blocco corrente come turno schedulato (con reset garantito:
     i worker thread sono riusati, niente flag residua sui turni interattivi)."""
     token = _SCHEDULED_TURN.set(True)
     task_token = _SCHEDULED_TASK_NAME.set(str(task_name or ""))
+    heading_token = _SCHEDULED_RESULT_HEADING.set(result_heading)
     try:
         yield
     finally:
+        _SCHEDULED_RESULT_HEADING.reset(heading_token)
         _SCHEDULED_TASK_NAME.reset(task_token)
         _SCHEDULED_TURN.reset(token)
 
@@ -78,6 +82,10 @@ def is_scheduled_turn() -> bool:
 def scheduled_task_name() -> str:
     """Return the owner-scoped scheduler identity propagated to executors."""
     return str(_SCHEDULED_TASK_NAME.get() or "")
+
+
+def scheduled_result_heading() -> str:
+    return _SCHEDULED_RESULT_HEADING.get()
 
 
 # Prefissi dei tool di NOTIFICA/INVIO outbound verso l'utente. Una notifica

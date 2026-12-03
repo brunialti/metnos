@@ -241,9 +241,11 @@ messages, or ordinary records.</p>
 
 <p>A timer created from the page delivers its result to the conversation
 where it was created and also to Telegram, when paired, even while the page
-is open. Older timers without a conversation reuse the latest page conversation
-at their next run. A briefing reads the web search results, up to five pages by default,
-and states how many it read.</p>
+is open. The heading with the timer name is the same in both channels. Older
+timers without a conversation reuse the latest page conversation at their next
+run. A briefing reads up to five results by default. If any pages could not be
+read, the answer states how many and why in one notice. Source links open in a
+new browser tab.</p>
 
 <p>A very long answer is not written whole in the conversation, whatever the
  request and the channel. It arrives as a file to download: a spreadsheet when
@@ -252,8 +254,9 @@ and states how many it read.</p>
  stopped at its own cap, the search is repeated without asking, up to 256,000
  results, even beyond the internal chat budget. A count requested by the
  person remains the search limit. The message says the outcome in short: how many there are and in
- which file. For a text the
- message shows its beginning and says where the rest is. In the web chat the
+ which file. For a text the message shows its beginning and says where the rest
+ is. The preview keeps links and whole list items and counts the omitted items.
+ In the web chat the
  file is a link to download, on Telegram it arrives as a document. An answer
  that fits the conversation is shown there.</p>
 

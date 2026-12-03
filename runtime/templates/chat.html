@@ -1784,10 +1784,9 @@ async function fetchServerHistory(){
     const queryId = i => i && i.cls === 'me' && i.meta && typeof i.meta === 'object'
       ? (i.meta.query_turn_id || i.meta.turn_id || '') : '';
     const knownQueryIds = new Set(items.map(queryId).filter(Boolean));
-    const knownTurnIds = new Set(items
-      .filter(i => i && (i.cls === 'bot' || i.cls === 'err'))
-      .map(i => i.meta && typeof i.meta === 'object' ? i.meta.turn_id : '')
-      .filter(Boolean));
+    const knownAnswers = new Map(items
+      .filter(i => i && (i.cls === 'bot' || i.cls === 'err') && historyRecordTurnId(i))
+      .map(i => [historyRecordTurnId(i), i]));
     // Senza ID persistito una domanda legacy resta distinta: il testo non prova identita'.
     // Cache and server turns are merged chronologically; provenance no longer
     // describes a contiguous block. Keep the cache boundary only without a merge.
@@ -1795,8 +1794,24 @@ async function fetchServerHistory(){
     for(const t of turns){
       if(t.turn_id && liveTurns.has(t.turn_id)) continue;
       // La sola domanda persistita non dimostra che la risposta sia gia' visibile.
-      if(t.turn_id && knownTurnIds.has(t.turn_id)) continue;
-      if(t.turn_id) knownTurnIds.add(t.turn_id);
+      if(knownAnswers.has(t.turn_id)){
+        const cached = knownAnswers.get(t.turn_id);
+        if(cached.htmlMode || t.in_flight || !t.final_message_html || liveIds.has(t.turn_id)) continue;
+        const bubble = log.querySelector('.msg:is(.bot,.err)[data-turn-id="'
+          + CSS.escape(t.turn_id) + '"]:not([data-in-flight])');
+        if(!bubble || bubble.dataset.htmlMode) continue;
+        // Upgrade a restored plain-text answer using the server's sanitized HTML.
+        // The completed-turn renderer also restores its attachment and decision controls.
+        let next = bubble.nextElementSibling;
+        while(next && nodeTurnId(next) === t.turn_id && !next.classList.contains('msg')){
+          const current = next;
+          next = next.nextElementSibling;
+          current.remove();
+        }
+        bubble.remove();
+        recoveredHistory.splice(recoveredHistory.indexOf(cached), 1);
+      }
+      if(t.turn_id) knownAnswers.set(t.turn_id, {htmlMode: true});
       // User input come messaggio "me"
       // A continuation (a resumed dialog, the answer of a long job) carries
       // the question of the turn it continues: that turn already shows it.

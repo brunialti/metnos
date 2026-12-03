@@ -140,13 +140,14 @@ def largest_table(text: str) -> tuple[int, int] | None:
 
 
 def _bounded(text: str, limit: int) -> str:
-    """The beginning of a prose block, cut at a line or a word."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    head = text[:limit]
-    cut = max(head.rfind("\n"), head.rfind(" "))
-    return (head[:cut] if cut > limit // 2 else head).rstrip() + " …"
+    from markdown_limits import omitted_items_notice, prefix
+
+    head, omitted = prefix(text, limit)
+    if omitted:
+        return "\n\n".join(filter(None, (head, omitted_items_notice(omitted))))
+    if len(head) < len(text.strip()):
+        return (head + " …").lstrip()
+    return head
 
 
 # ---- writing the file ---------------------------------------------------------
@@ -455,14 +456,15 @@ def _as_sheet(text: str, span: tuple[int, int], token: str, texts: dict, turn=No
 
 
 def _as_text(text: str, token: str, texts: dict):
+    from markdown_limits import omitted_items_notice, prefix
     from messages import get as message
 
     name = f"{texts['stem']}-{token}.txt"
     path = _store(name, lambda staged: staged.write_text(text, encoding="utf-8"))
-    head = text[:SHORT_ANSWER_CHARS]
-    head = (head[:head.rfind("\n")] if "\n" in head[SHORT_ANSWER_CHARS // 2:] else head).rstrip()
+    head, omitted = prefix(text, SHORT_ANSWER_CHARS)
     notice = message("MSG_LONG_ANSWER_TEXT", shown=len(head), total=len(text), name=name)
-    return path, "text/plain", "\n\n".join((head, notice)), None
+    return path, "text/plain", "\n\n".join(
+        filter(None, (head, omitted_items_notice(omitted), notice))), None
 
 
 def _complete_results(turn):
@@ -561,10 +563,13 @@ def deliver_as_file(turn) -> bool:
                 log.warning("long_answers: sheet not written (%r), text instead", exc)
         path, mime, short, sheet_source = made or _as_text(text, token, texts)
     except Exception as exc:  # noqa: BLE001 - never the reason a turn is lost
+        from markdown_limits import omitted_items_notice, prefix
+
         log.warning("long_answers: answer file not written: %r", exc)
-        head = _bounded(text, SHORT_ANSWER_CHARS)
-        turn.final_message = "\n\n".join((head, message(
-            "MSG_LONG_ANSWER_NO_FILE", shown=len(head), total=len(text))))
+        head, omitted = prefix(text, SHORT_ANSWER_CHARS)
+        turn.final_message = "\n\n".join(filter(None, (
+            head, omitted_items_notice(omitted),
+            message("MSG_LONG_ANSWER_NO_FILE", shown=len(head), total=len(text)))))
         return False
     turn.final_message = short
     turn.attachments = list(getattr(turn, "attachments", None) or []) + [{

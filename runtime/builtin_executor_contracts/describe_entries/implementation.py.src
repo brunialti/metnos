@@ -1774,7 +1774,15 @@ def handle_describe_entries(args, *, verbose: bool = False,
     # Generale (qualsiasi `kind` con campo url/path), deterministico (regex),
     # rispetta le regole di prompt che vietano elenco letterale (il LLM
     # produce sintesi pulita, il post-process aggiunge i link sotto).
+    generation_notice = ""
+    if fmt in ("markdown", "bullet_list", "plain"):
+        from markdown_limits import completed_generation
+
+        text, generation_notice = completed_generation(
+            text, limited=(meta.get("out_tokens") or 0) >= max_tokens)
     text = _maybe_append_link_section(text, visible_entries, fmt, kind)
+    if generation_notice:
+        text = "\n\n".join(filter(None, (text.rstrip(), generation_notice)))
 
     # Patch 3 (8/5/2026): se truncated, append nota localizzata al summary
     # cosi' l'utente vede subito il cap (UX onesto §2.8) e il PLANNER

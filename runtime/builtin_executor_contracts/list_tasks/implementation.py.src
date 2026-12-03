@@ -1114,8 +1114,15 @@ def _run_user_query_callback_scoped(record: dict):
         # describe/extract → frontier). Solo run ricorrenti: i turni
         # interattivi restano intoccati. Reset garantito dal context manager.
         from treated_issues_guard import scheduled_turn_scope
+        from messages import get as message
+        label = record.get("label") or record["name"]
+        query = record["query"]
+        # Older timers could keep only the initial words as their label.
+        if len(query) > 60 and label == query[:60].rsplit(" ", 1)[0]:
+            label = label + "…" if query[len(label)].isspace() else query
         with scheduled_turn_scope(
-                task_name=record.get("scheduler_name") or ""):
+                task_name=record.get("scheduler_name") or "",
+                result_heading=message("MSG_SCHEDULED_RESULT", name=" ".join(label.split()))):
             log = run_turn(
                 record["query"],
                 actor=record["actor"],
@@ -1178,10 +1185,6 @@ def _run_user_query_callback_scoped(record: dict):
                 delivery_error="scheduled delivery authority revoked",
             )
     if record["channel"] == "telegram" and delivery_recipient:
-        prefix = (
-            f"[task: {record['label'] or record['name']}]\n"
-            if record.get("label") else ""
-        )
         # Proposta interattiva lasciata dal turno schedulato (dialog
         # get_inputs di autorizzazione — es. approva/edita/rifiuta bozza
         # del flusso manutenzione — oppure admin_approval): senza daemon
@@ -1227,7 +1230,7 @@ def _run_user_query_callback_scoped(record: dict):
                 from channels import OutboundMessage
                 ch = TelegramChannel()
                 resp = ch.send(delivery_recipient,
-                                OutboundMessage(text=prefix + msg,
+                                 OutboundMessage(text=msg,
                                                  buttons=buttons))
                 if isinstance(resp, dict) and not resp.get("ok", True):
                     raise RuntimeError(resp.get("error") or "send returned ok:false")
@@ -1244,12 +1247,10 @@ def _run_user_query_callback_scoped(record: dict):
                 time.sleep(2)
     if record["channel"] == "http":
         from lre_answers import _push
-        from messages import get as message
         entry = {**record, **conversation,
                  "workload_id": record["scheduler_name"], "tool": ""}
         try:
-            delivered = _push(entry, log, also_telegram=True, title=message(
-                "MSG_SCHEDULED_RESULT", name=record.get("label") or record["name"]))
+            delivered = _push(entry, log, also_telegram=True)
             log_msg.append(f"conversation={conversation['conversation_id']} push={delivered}")
         except Exception:
             # run_turn already persisted the answer. A notification failure

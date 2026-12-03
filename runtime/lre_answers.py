@@ -917,15 +917,15 @@ def resume_after_consent(on_complete: dict, values: dict):
 
 
 def _bounded_for_chat(text: str) -> str:
-    """The beginning of a long answer, cut at a line, with the cut declared."""
+    """The beginning of a long answer, with the cut declared."""
     if len(text) <= _MAX_PUSHED_CHAT_CHARS:
         return text
+    from markdown_limits import omitted_items_notice, prefix
     from messages import get as message
 
-    head = text[:_MAX_PUSHED_CHAT_CHARS]
-    head = head[:head.rfind("\n")] if "\n" in head else head
-    return "\n\n".join((head.rstrip(), message(
-        "MSG_LRE_ANSWER_CUT", shown=len(head.rstrip()), total=len(text))))
+    head, omitted = prefix(text, _MAX_PUSHED_CHAT_CHARS)
+    return "\n\n".join(filter(None, (head, omitted_items_notice(omitted),
+        message("MSG_LRE_ANSWER_CUT", shown=len(head), total=len(text)))))
 
 
 def _show_in_open_pages(entry: dict, completion) -> bool:

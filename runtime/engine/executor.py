@@ -3510,13 +3510,14 @@ class Executor:
                 except Exception as ex:
                     log.warning("remediate_args_cb raised %r", ex)
 
-            from list_outcomes import normalize as _normalize_list_outcome
+            from list_outcomes import is_read_receipt, normalize as _normalize_list_outcome
             _read_only_tail = _execution_effect == "read_only" and all(
                 tail.tool == "final_answer" or resolve_execution_effect(
                     self._catalog_map.get(tail.tool), tail.args or {}) == "read_only"
                 for tail in framework.steps[i + 1:])
             r = _normalize_list_outcome(
-                r, continuing=_read_only_tail and bool(r.get("ok")))
+                r, continuing=_read_only_tail and bool(r.get("ok")),
+                read_only=is_read_receipt(self._catalog_map.get(_exec_tool), _execution_effect))
             # Cattura scope-arg: ultimo valore usato → default per il giro dopo
             # (§7.9, no LLM). Vedi args_resolver.remember_scope_args.
             if isinstance(r, dict) and r.get("ok"):
@@ -3638,10 +3639,10 @@ class Executor:
                 empty_mutation_skipped=empty_mutation_skipped,
                 reference_steps=reference_steps)
         if result.final_kind == "answer":
-            notices = list(dict.fromkeys(
-                row.result["_list_partial_notice"] for row in result.steps
-                if isinstance(row.result, dict) and row.result.get("_list_partial_notice")))
-            for notice in reversed(notices):
-                if not result.final_text.startswith(notice):
+            notices = {row.result["_list_partial_notice"]: bool(row.result.get("_read_failure_notice"))
+                       for row in result.steps if isinstance(row.result, dict)
+                       and row.result.get("_list_partial_notice")}
+            for notice, is_read in reversed(notices.items()):
+                if not (result.final_text.startswith(notice) or (is_read and notice in result.final_text)):
                     result.final_text = notice + "\n\n" + result.final_text
         return result
