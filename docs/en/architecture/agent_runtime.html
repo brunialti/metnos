@@ -226,8 +226,9 @@ messages, or ordinary records.</p>
  offer to try again when the device becomes available.</li>
  <li><strong>Long-running work:</strong> when a plan satisfies the LRE contract,
  the runtime may submit it automatically to the long-running engine. The user
- does not need to choose a technical profile. The turn ends at once saying that
- the job is registered; when the job ends, its answer is written in the same
+ does not need to choose a technical profile. The turn ends with a short message
+ from the catalog confirming that the job has started. The administrative receipt
+ carries the job identifier and status link. When the job ends, its answer is written in the same
  conversation that asked for it, as a new message, and reaches the person
  where they are. A request made in the web chat appears in the open page; if
  the person is not using the page at that moment (it is closed, or it is open

@@ -3593,8 +3593,12 @@ class Executor:
             if (r.get("decision") == "accepted" and sr.ok
                     and isinstance(_receipt, str) and _receipt.strip()
                     and not _receipt.lstrip().startswith("<missing:")):
+                from lre_answers import describe_admission_start
+                context = runtime_ctx or {}
+                describe_admission_start(r, owner_user_id=context.get("owner_user_id") or "",
+                                         channel=context.get("channel") or "")
                 result.final_kind = "answer"
-                result.final_text = _receipt.strip()
+                result.final_text = r["final_message_hint"].strip()
                 break
 
             # Stop on hard error (no recovery attempted)

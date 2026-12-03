@@ -86,6 +86,11 @@ Ignora invece i valori di campi dichiaratamente testuali, come
 <code>message</code>: un documento che cita <code>~/.ssh</code> non sta
 necessariamente tentando di leggerla.</p>
 
+<p>Il vaglio risolve sul disco i percorsi prima di controllare le cartelle
+private del servizio. Quando il manifesto firmato dichiara solo calcolo puro,
+le righe sono dati e basta il controllo testuale. Gli strumenti che accedono
+ai file verificano ogni percorso, anche nelle righe di un passo precedente.</p>
+
 <table>
 <thead><tr><th>Controllo</th><th>Che cosa blocca</th></tr></thead>
 <tbody>

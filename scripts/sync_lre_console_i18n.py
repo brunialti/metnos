@@ -149,8 +149,8 @@ TRANSLATIONS = {
         "Ti scrivo qui la risposta quando finisce.",
         "I will write the answer here when it ends."),
     "MSG_LRE_REGISTERED_ON_CHAT": (
-        "LRE ha registrato il lavoro {workload_id}.",
-        "LRE registered work {workload_id}."),
+        "Ho avviato il lavoro.",
+        "I started the job."),
     "UI_DURABLE_DISMISS_SELECTED_FAILED": (
         "Non è stato possibile cancellare {count} log: restano selezionati.",
         "Could not delete {count} logs: they remain selected."),

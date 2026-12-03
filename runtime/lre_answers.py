@@ -163,6 +163,19 @@ def rest_can_follow(*, owner_user_id: str, channel: str) -> bool:
     return bool(owner_user_id) and channel in {"http", "telegram"}
 
 
+def describe_admission_start(admitted, *, owner_user_id: str, channel: str) -> bool:
+    """Use the conversational text for a durable workload receipt."""
+    if (not isinstance(admitted, dict) or admitted.get("ok") is not True
+            or admitted.get("decision") != "accepted" or not admitted.get("workload_id")
+            or "revision_id" not in admitted
+            or not rest_can_follow(owner_user_id=owner_user_id, channel=channel)):
+        return False
+    from messages import get as message
+
+    admitted["final_message_hint"] = message("MSG_LRE_REGISTERED_ON_CHAT")
+    return True
+
+
 def remember_request(
         admitted, framework, *, catalog_by_name, owner_user_id: str, channel: str,
         actor: str, conversation_id: str, turn_id: str, query: str,
@@ -176,9 +189,7 @@ def remember_request(
     answer: it is remembered for its notice only, and nothing is promised. A
     scheduled job has no conversation.
     """
-    if (not isinstance(admitted, dict) or admitted.get("ok") is not True
-            or not admitted.get("workload_id")
-            or not rest_can_follow(owner_user_id=owner_user_id, channel=channel)):
+    if not describe_admission_start(admitted, owner_user_id=owner_user_id, channel=channel):
         return
     from durable_workloads.direct_invocation import is_intrinsically_long
 
@@ -222,12 +233,8 @@ def remember_request(
             said = message("MSG_LRE_REST_NOT_KEPT")
     elif recorded and plain_tool:
         said = message("MSG_LRE_ANSWER_WILL_FOLLOW")
-    if channel == "telegram" and plain_tool:
-        admitted["final_message_hint"] = message(
-            "MSG_LRE_REGISTERED_ON_CHAT", workload_id=workload_id)
     if said:
-        admitted["final_message_hint"] = " ".join(part for part in (
-            str(admitted.get("final_message_hint") or ""), said) if part)
+        admitted["final_message_hint"] += " " + said
 
 
 def origin(workload_id: str, *, owner_user_id: str) -> dict | None:

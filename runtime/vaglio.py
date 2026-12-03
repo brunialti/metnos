@@ -130,7 +130,7 @@ def _path_hint_arguments(hints, properties: dict) -> set[str] | None:
 
 
 def _filesystem_guard_scope(executor_name: str, args: dict, executor):
-    """Derive read-only argument identities from a verified catalog entry.
+    """Derive path authority and pure computation from a verified entry.
 
     The caller supplies the catalog entry separately from invocation data.
     Signer/lifecycle checks reject unverified catalog modes; signature checking
@@ -139,7 +139,7 @@ def _filesystem_guard_scope(executor_name: str, args: dict, executor):
     """
     capabilities = getattr(executor, "capabilities", None)
     if not isinstance(capabilities, (list, tuple)):
-        return set(), {}, False
+        return set(), {}, False, False
     may_write = any(
         isinstance(cap, dict) and cap.get("name") in ("fs:write", "code:exec")
         for cap in capabilities
@@ -153,18 +153,27 @@ def _filesystem_guard_scope(executor_name: str, args: dict, executor):
             or getattr(executor, "lifecycle", None) != "active"
             or bool(getattr(executor, "dormant", False))
             or not isinstance(properties, dict)):
-        return set(), {}, may_write
+        return set(), {}, may_write, False
 
     from capabilities import effective_capabilities, parse_condition
     try:
         # A malformed write condition must not disappear and thereby widen reads.
         for cap in capabilities:
             if not isinstance(cap, dict):
-                return set(), {}, may_write
+                return set(), {}, may_write, False
             parse_condition(cap, schema)
         effective = effective_capabilities(capabilities, schema, args)
     except (ValueError, TypeError):
-        return set(), {}, may_write
+        return set(), {}, may_write, False
+
+    # Require positive, exclusive authority for computation. A missing or
+    # mixed declaration keeps path checks, even if a conditional grant is off.
+    pure_compute = (
+        bool(effective) and all(cap.get("name") == "compute:pure" for cap in capabilities)
+        and not any(getattr(executor, field, None) for field in (
+            "filesystem", "filesystem_search", "filesystem_server", "sandbox_profile", "lre_plan",
+        ))
+    )
 
     read_args, write_args, path_values = set(), set(), {}
     writes, unbounded_write = False, False
@@ -189,7 +198,8 @@ def _filesystem_guard_scope(executor_name: str, args: dict, executor):
                     continue
                 path_values[arg] = value
                 (read_args if name == "fs:read" else write_args).add(arg)
-    return (set() if unbounded_write else read_args - write_args), path_values, writes
+    readonly_args = set() if unbounded_write else read_args - write_args
+    return readonly_args, path_values, writes, pure_compute
 
 
 def _among_peoples_files(path: str, is_system_tree) -> bool:
@@ -242,7 +252,7 @@ def guard_check(executor_name: str, args: dict, context: dict | None = None,
                 *, executor=None) -> tuple[bool, str | None]:
     """Check access safety; ``executor`` must come from the verified catalog."""
     args = args or {}
-    readonly_args, path_values, writes = _filesystem_guard_scope(
+    readonly_args, path_values, writes, pure_compute = _filesystem_guard_scope(
         executor_name, args, executor)
     strs = _flatten_path_candidate_values(args)
     expanded = [_expand_user(s) for s in strs]
@@ -261,19 +271,20 @@ def guard_check(executor_name: str, args: dict, context: dict | None = None,
 
     # The service's own configuration and state are never reached through a
     # path argument, for reading either; the roots come from the configuration.
-    try:
-        from sandbox import inside_private_root, private_roots
-        roots = None
-        for s in expanded:
-            if not os.path.isabs(s):
-                continue
-            if roots is None:
-                roots = private_roots()
-            if inside_private_root(s, roots=roots):
-                from messages import get as _msg
-                return False, _msg("ERR_VAGLIO_PRIVATE_ROOT")
-    except ImportError:
-        return False, "private_root_policy_unavailable"
+    if not pure_compute:
+        try:
+            from sandbox import inside_private_root, private_roots
+            roots = None
+            for s in expanded:
+                if not os.path.isabs(s):
+                    continue
+                if roots is None:
+                    roots = private_roots()
+                if inside_private_root(s, roots=roots):
+                    from messages import get as _msg
+                    return False, _msg("ERR_VAGLIO_PRIVATE_ROOT")
+        except ImportError:
+            return False, "private_root_policy_unavailable"
 
     # Keep the conservative name-based fallback. Signed read-only bindings may
     # exclude only their own argument, never another destination with the same

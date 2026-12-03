@@ -2985,6 +2985,9 @@ def _invoke_executor_impl_optional_context(
             target_device=kwargs.get("target_device"),
         )
         if admitted is not None:
+            from lre_answers import describe_admission_start
+            describe_admission_start(admitted, owner_user_id=kwargs.get("owner_user_id") or "",
+                                     channel=kwargs.get("channel") or "")
             return admitted
     observation = _invoke_executor_impl(executor, args, **kwargs)
     from list_outcomes import normalize as normalize_list_outcome
@@ -3008,13 +3011,16 @@ def _invoke_executor_impl_optional_context(
             observation = _truthful
     if execution_context is None and getattr(executor, "prerequisites", ()):
         from executor_prerequisites import admit_prerequisite
-        return admit_prerequisite(
+        from lre_answers import describe_admission_start
+        observation = admit_prerequisite(
             executor, args, observation, catalog_loader=load_catalog,
             validate_args=validate_args, guard=guard_check,
             owner_user_id=kwargs.get("owner_user_id") or kwargs.get("actor") or "host",
             turn_id=kwargs.get("turn_id") or "",
             target_device=kwargs.get("target_device"),
         )
+        describe_admission_start(observation, owner_user_id=kwargs.get("owner_user_id") or "",
+                                 channel=kwargs.get("channel") or "")
     return observation
 
 
@@ -5317,7 +5323,10 @@ def _invoke_builtin_handler(tool_name: str, args: dict, *,
         from executor_workers import worker_budget
         with worker_budget(assigned_worker_budget(executor)):
             result = invoke_scheduled(executor, _call_handler)
-        return _normalize_builtin_result(tool_name, result)
+        result = _normalize_builtin_result(tool_name, result)
+        from lre_answers import describe_admission_start
+        describe_admission_start(result, owner_user_id=owner_user_id or "", channel=channel or "")
+        return result
     except (OSError, ValueError) as contract_error:
         log.error("Builtin %s execution contract rejected: %s",
                   tool_name, contract_error)

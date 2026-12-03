@@ -85,6 +85,11 @@ values under fields that explicitly carry text, such as <code>content</code>,
 <code>body</code>, <code>comment</code>, and <code>message</code>: a document that
 mentions <code>~/.ssh</code> is not necessarily trying to read it.</p>
 
+<p>Vaglio resolves paths on disk when checking the service's private directories.
+When a signed manifest declares pure computation alone, input rows only need
+the string scan. Tools that access files check every path, including paths in
+rows from an earlier step.</p>
+
 <table>
 <thead><tr><th>Check</th><th>What it blocks</th></tr></thead>
 <tbody>
