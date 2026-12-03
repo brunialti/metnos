@@ -53,6 +53,7 @@ log = logging.getLogger(__name__)
 
 _PLANNING_MEASURE = ContextVar("planning_measure_scope", default=None)
 _PARTITION_LOCAL_OWNER = ContextVar("partition_local_owner", default="")
+_SITE_INVOCATION_URL = ContextVar("site_invocation_url", default="")
 
 
 class _MeasureObserverFailed(BaseException):
@@ -4824,6 +4825,72 @@ def _ensure_site_goal_read(framework: Framework, intent,
         return framework
 
 
+def _site_request_clauses(text: str) -> list[str]:
+    try:
+        from compound_decomposer import split_query_chunks
+        return split_query_chunks(text or "") or [text or ""]
+    except Exception:  # noqa: BLE001 -- preserve the original request
+        return [text or ""]
+
+
+def _site_clause_phrases(clause: str) -> list[str]:
+    # Phrase boundaries as the scope binding reads them: a registered list
+    # connector, or punctuation of any script followed by a space or the
+    # end (a decimal point is not a boundary).
+    import unicodedata
+    try:
+        import detection_lexicon as _dl
+        forms = [form for form in _dl.native_ready_forms(
+            "parser.compound.list_connector",
+            include_reviewed_baselines=True) if form.strip()]
+    except Exception:  # noqa: BLE001 -- punctuation still separates
+        forms = []
+    connector = "|".join(re.escape(form) for form in
+                         sorted(forms, key=len, reverse=True))
+    text = clause or ""
+    if connector:
+        text = re.sub(rf"(?<!\w)(?:{connector})(?!\w)", "\n", text,
+                      flags=re.IGNORECASE)
+    chars = list(text)
+    for index, char in enumerate(chars):
+        if unicodedata.category(char).startswith("P") and (
+                index + 1 == len(chars) or chars[index + 1].isspace()
+                or unicodedata.east_asian_width(char) in "FW"):
+            chars[index] = "\n"
+    return [phrase.strip() for phrase in "".join(chars).split("\n")
+            if phrase.strip()]
+
+
+def _site_collection_requested(text: str) -> bool:
+    """Does this text ask for a SET of records rather than one thing?
+
+    A request verb plus a scope quantifier asks for the set, and so does a
+    request verb plus a plural determiner: the flat lexicon forms bind the
+    verb to the article, so anything between the two breaks the form, and
+    composing registered concepts covers the word order without adding a
+    single surface form. Italian marks the plural on the determiner,
+    English on the noun, and the concept reads each accordingly.
+    A destination verb ("put ... in a sheet") asks for the set when the
+    quantifier is bound to the phrase naming a tabular destination, as a
+    planner goal would be: negations and quantifiers on another phrase do
+    not count, and without a destination "accept all cookies" stays an
+    action.
+    """
+    from playwright_sidecar.action_resolver import goal_scope_qualifier
+
+    return bool(
+        _dl_match("sites.structured_record_request", text)
+        or _dl_match("sites.collection_search_request", text)
+        or (_dl_match("sites.search_action_verb", text)
+            and _dl_match("sites.goal_scope_quantifier", text))
+        or (_dl_match("text.request_verb", text)
+            and (_dl_match("sites.goal_scope_quantifier", text)
+                 or _dl_match("text.plural_determiner", text)))
+        or any(goal_scope_qualifier(clause, phrase)
+               for clause in _site_request_clauses(text) for phrase in _site_clause_phrases(clause)
+               if _dl_match("parser.compound.tabular_noun", phrase)))
+
+
 def _ensure_site_session_precursor(framework: Framework, intent, query: str,
                                    catalog: Optional[list]) -> Framework:
     """Spec sites F1/F2: un consumer (login/read/act_sites)
@@ -4856,71 +4923,10 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
         _dl_match("sites.login_intent", query)
         or _dl_match("sites.session_entry_intent", query))
     from playwright_sidecar.action_resolver import (
-        goal_scope_qualifier, goal_scope_sources, is_goal_navigation_request,
+        goal_scope_sources, is_goal_navigation_request,
     )
 
-    def _clausole(text: str) -> list[str]:
-        try:
-            from compound_decomposer import split_query_chunks
-            return split_query_chunks(text or "") or [text or ""]
-        except Exception:  # noqa: BLE001 -- preserve the original request
-            return [text or ""]
-
-    def _frasi(clause: str) -> list[str]:
-        # Phrase boundaries as the scope binding reads them: a registered list
-        # connector, or punctuation of any script followed by a space or the
-        # end (a decimal point is not a boundary).
-        import unicodedata
-        try:
-            import detection_lexicon as _dl
-            forms = [form for form in _dl.native_ready_forms(
-                "parser.compound.list_connector",
-                include_reviewed_baselines=True) if form.strip()]
-        except Exception:  # noqa: BLE001 -- punctuation still separates
-            forms = []
-        connector = "|".join(re.escape(form) for form in
-                             sorted(forms, key=len, reverse=True))
-        text = clause or ""
-        if connector:
-            text = re.sub(rf"(?<!\w)(?:{connector})(?!\w)", "\n", text,
-                          flags=re.IGNORECASE)
-        chars = list(text)
-        for index, char in enumerate(chars):
-            if unicodedata.category(char).startswith("P") and (
-                    index + 1 == len(chars) or chars[index + 1].isspace()
-                    or unicodedata.east_asian_width(char) in "FW"):
-                chars[index] = "\n"
-        return [phrase.strip() for phrase in "".join(chars).split("\n")
-                if phrase.strip()]
-
-    def _chiede_una_collezione(text: str) -> bool:
-        """Does this text ask for a SET of records rather than one thing?
-
-        A request verb plus a scope quantifier asks for the set, and so does a
-        request verb plus a plural determiner: the flat lexicon forms bind the
-        verb to the article, so anything between the two breaks the form, and
-        composing registered concepts covers the word order without adding a
-        single surface form. Italian marks the plural on the determiner,
-        English on the noun, and the concept reads each accordingly.
-        A destination verb ("put ... in a sheet") asks for the set when the
-        quantifier is bound to the phrase naming a tabular destination, as a
-        planner goal would be: negations and quantifiers on another phrase do
-        not count, and without a destination "accept all cookies" stays an
-        action.
-        """
-        return bool(
-            _dl_match("sites.structured_record_request", text)
-            or _dl_match("sites.collection_search_request", text)
-            or (_dl_match("sites.search_action_verb", text)
-                and _dl_match("sites.goal_scope_quantifier", text))
-            or (_dl_match("text.request_verb", text)
-                and (_dl_match("sites.goal_scope_quantifier", text)
-                     or _dl_match("text.plural_determiner", text)))
-            or any(goal_scope_qualifier(clause, phrase)
-                   for clause in _clausole(text) for phrase in _frasi(clause)
-                   if _dl_match("parser.compound.tabular_noun", phrase)))
-
-    scope_clauses = _clausole(query)
+    scope_clauses = _site_request_clauses(query)
 
     def _scope_for_action(args: dict) -> str:
         action = str(args.get("action") or "")
@@ -4932,7 +4938,7 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
 
     # A destination verb can ask for a whole set too. Bind its quantifier to
     # an existing navigation goal before treating it as a collection request.
-    structured_record_request = (_chiede_una_collezione(query) or any(
+    structured_record_request = (_site_collection_requested(query) or any(
         _scope_for_action(dict(getattr(step, "args", {}) or {}))
         for step in consumers if getattr(step, "tool", "") == "act_sites"))
     has_site_context = ("open_sites" in tools_present
@@ -4943,10 +4949,9 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
             and has_site_context):
         return framework  # nessun consumer sites → non ci riguarda
 
-    # Deriva l'URL della sessione: da un open_sites già presente, poi dalla
-    # query (esplicito), infine da un arg URL-shaped di un consumer (il planner
-    # a volte mette l'URL in `domain`).
+    # Prefer the bound address, then an opener, the request, or a consumer.
     import re as _re
+    site_url = _SITE_INVOCATION_URL.get()
     url = None
     original_open = None
     for s in steps:
@@ -4959,6 +4964,7 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
             if isinstance(u, str) and u:
                 url = u
                 break
+    url = site_url or url
     if not url:
         m = _re.search(r"https?://[^\s'\"<>]+", query or "")
         if m:
@@ -5030,7 +5036,7 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
                  dict(getattr(original_open, "args", {}) or {}).items()
                  if k in ("urls", "allowlist", "session_label", "max_total")}
     existing_urls = open_args.get("urls")
-    if not (isinstance(existing_urls, list) and existing_urls):
+    if site_url or not (isinstance(existing_urls, list) and existing_urls):
         open_args["urls"] = [url]
     new_steps = [StepSpec(tool="open_sites", args=open_args)]
 
@@ -5286,10 +5292,9 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
         except Exception:  # noqa: BLE001 -- senza split resta la frase intera
             clausole = []
         chiedenti = [chunk for chunk in clausole
-                     if chunk and _chiede_una_collezione(chunk)]
+                     if chunk and _site_collection_requested(chunk)]
         post_login_acts.append(StepSpec(tool="act_sites", args={
             "action": recovery_goal or (chiedenti[-1] if chiedenti else query),
-            **({"_goal_mode": True} if not recovery_goal else {}),
             **({"ambito": "personale"} if want_login else {}),
         }))
 
@@ -6991,13 +6996,13 @@ def _propagate_sink_schema_to_extract(framework: Framework, query: str = "", cat
     """Propagate declared column sources, keeping display headers separate.
 
     Explicit extract fields are record keys, while legacy ``columns`` are
-    presentation labels.  Only ``column_specs.source`` can extend an explicit
-    schema. Calculated keys belong to the branch that adds them. Legacy
-    headers may bootstrap a missing or empty schema.
+    presentation labels. ``column_specs.source`` declares exact keys. A
+    legacy header extends an existing schema only if the writer cannot find
+    its key. Calculated keys belong to the branch that adds them.
     """
     from compound_decomposer import scoped_column_owners
     from from_step_projection import has_explicit_from_step_alternative
-    from tabular_projection import scope_sheet_columns
+    from tabular_projection import scope_sheet_columns, unproduced_headers
 
     contracts = {executor.name: executor for executor in catalog or () if getattr(executor, "name", None)}
     steps = list(getattr(framework, "steps", None) or [])
@@ -7057,8 +7062,11 @@ def _propagate_sink_schema_to_extract(framework: Framework, query: str = "", cat
                     required.extend((spec["source"].strip(), True) for spec in specs
                                     if isinstance(spec, dict) and isinstance(spec.get("source"), str)
                                     and spec["source"].strip())
-            elif not fields and isinstance(args.get("columns"), list):
-                required.extend((column, False) for column in args["columns"]
+            elif isinstance(args.get("columns"), list):
+                columns = args["columns"]
+                if fields:
+                    columns = unproduced_headers(base | branch, columns)
+                required.extend((column, False) for column in columns
                                 if isinstance(column, str) and column.strip())
         if not required:
             continue
@@ -7881,13 +7889,14 @@ def _partition_plan_to_served_form(framework: Framework,
 
 
 def _partition_destination_boundary(run):
-    """Keep a typed pre-execution refusal outside proposal/recovery retries."""
+    """Scope request bindings and keep typed refusals outside planning retries."""
     @wraps(run)
     def guarded(*args, **kwargs):
         started_at = time.time()
         context = kwargs.get("runtime_ctx") or {}
         owner = "" if context.get("target_device") else str(context.get("owner_user_id") or "")
         token = _PARTITION_LOCAL_OWNER.set(owner)
+        site_token = _SITE_INVOCATION_URL.set(context.get("site_invocation_url") or "")
         try:
             return run(*args, **kwargs)
         except PartitionDestinationError as exc:
@@ -7903,6 +7912,7 @@ def _partition_destination_boundary(run):
                 elapsed_ms=int((time.time() - started_at) * 1000),
                 error_class="wrong_args")
         finally:
+            _SITE_INVOCATION_URL.reset(site_token)
             _PARTITION_LOCAL_OWNER.reset(token)
     return guarded
 
@@ -8962,9 +8972,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     # De-contaminazione oggetti-clausola (v3, 19/6): a 7-8 clausole l'LLM ancora
     # una clausola all'oggetto di una vicina (foto→files dopo «file»). Corregge
     # via object_hint_mapping (funzione canonica) PRIMA di tutto.
-    # Clauses are the person's words: a site address the runtime appended
-    # to the planner's text is no clause of theirs (live Fineco 38ebbe35,
-    # 4/11/2026: its "https" turned «crea un foglio» into create urls).
+    # Derive clauses from the person's words before planning enrichments.
     clause_text = str((runtime_ctx or {}).get("user_query_raw") or query)
     _decontaminate_clause_objects(intent, clause_text, catalog)
     _measure("observe", "_decontaminate_clause_objects", intent)
@@ -9023,15 +9031,19 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         catalog=catalog,
     )
 
-    def _column_errors(plan):
-        from .validator import Validator
-        return [error for error in Validator(catalog).check(plan).errors
-                if error.code == "column_not_produced"]
+    def _invalid_plan(plan, errors):
+        return DispatchResult(
+            final_text="\n".join(error.detail for error in errors),
+            final_kind="error", match_source="validator",
+            framework_hash=compute_framework_hash(plan),
+            elapsed_ms=int((time.time() - t_start) * 1000),
+            framework=plan, error_class="invalid_args"), None
 
     def _execute_with_lre_boundary(
         framework_to_run: Framework,
     ) -> tuple[Optional[DispatchResult], Optional[RunResult]]:
         """Use the single durable boundary before every inline execution."""
+        from .validator import Validator
 
         # Also covers direct technical/upload routes which skip finalization.
         # A typed refusal escapes to run_turn's terminal boundary, before any
@@ -9043,14 +9055,11 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
 
         # All routes (including cached plans and recovery) meet this boundary
         # before any executor or durable admission can leave a partial result.
-        column_errors = _column_errors(framework_to_run)
+        validator = Validator(catalog)
+        column_errors = [error for error in validator.check(framework_to_run).errors
+                         if error.code == "column_not_produced"]
         if column_errors:
-            return DispatchResult(
-                final_text="\n".join(error.detail for error in column_errors),
-                final_kind="error", match_source="validator",
-                framework_hash=compute_framework_hash(framework_to_run),
-                elapsed_ms=int((time.time() - t_start) * 1000),
-                framework=framework_to_run, error_class="invalid_args"), None
+            return _invalid_plan(framework_to_run, column_errors)
 
         prohibited = _prohibited_plan_verbs(framework_to_run, query)
         if prohibited:
@@ -9076,6 +9085,19 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 framework=framework_to_run,
                 error_class="capability_missing"), None
 
+        if (any(navigation is None for _, _, navigation, _ in
+                _site_record_routes(framework_to_run.steps))
+                and _site_collection_requested(clause_text)):
+            from messages import get as _msg_get
+            log.info("[site_collection] collection refused without goal navigation")
+            return DispatchResult(
+                final_text=_msg_get("MSG_SITES_COLLECTION_NOT_NAVIGATED"),
+                final_kind="error", match_source="site_collection",
+                framework_hash=compute_framework_hash(framework_to_run),
+                elapsed_ms=int((time.time() - t_start) * 1000),
+                framework=framework_to_run, error_class="navigation_missing"), None
+
+        before_selection = len(framework_to_run.steps)
         record_kind = _record_kind_form(framework_to_run, query, llm_call_fast, runtime_ctx)
         if record_kind is not None:
             return DispatchResult(
@@ -9085,6 +9107,10 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 elapsed_ms=int((time.time() - t_start) * 1000),
                 framework=framework_to_run, error_class="missing_input",
                 needs_inputs_obs=record_kind), None
+        if len(framework_to_run.steps) != before_selection:
+            errors = validator.check(framework_to_run).errors
+            if errors:
+                return _invalid_plan(framework_to_run, errors)
 
         _measure("finish", framework_to_run, intent, catalog)
         durable = _admit_finalized_long_work(
@@ -9613,12 +9639,16 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 # → «Nessun risultato trovato». Stesso criterio del re-propose
                 # dei verbi scoperti qui sopra, che accetta solo se copre di piu'.
                 _errs2 = Validator(catalog).check(framework2).errors
-                if len(_errs2) < len(vres.errors):
+                if (len(_errs2) < len(vres.errors)
+                        and len(_dropped_required_verbs(
+                            framework2, query, intent, catalog, require_source_links=False))
+                        <= len(_dropped_required_verbs(
+                            framework, query, intent, catalog, require_source_links=False))):
                     framework = framework2
                     _turn_measure("selected")
                 else:
                     log.info("[L2 validator] ri-proposta SCARTATA: %d errori "
-                             "contro %d del piano originale",
+                             "contro %d o azioni richieste perse",
                              len(_errs2), len(vres.errors))
             _measure("observe", "validator:selection", framework)
 

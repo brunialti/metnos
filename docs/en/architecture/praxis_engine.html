@@ -193,8 +193,10 @@ anti-autopath; later positive feedback can remove the corresponding exclusion.</
 
 <p>If it finds an error, the proposal component may be called once with the
 invalid plan's fingerprint excluded and the concrete errors supplied.
-The new candidate then crosses the deterministic guards again and is accepted
-only if its error count decreases. A column proved absent stops the plan before
+The new candidate crosses the deterministic guards again. It is accepted
+if it has fewer errors and leaves no more requested actions uncovered.
+For a spreadsheet linked to an extraction, the engine also requests any fields
+the projector identifies as missing. A column proved absent stops the plan before
 any step, including plans retrieved from a cache. For a field that a
 transformation adds conditionally, the validator uses the conditions of
 the transformation. Output examples leave the list of fields open.

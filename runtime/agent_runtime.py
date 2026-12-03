@@ -35,6 +35,7 @@ from copy import deepcopy
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import unicodedata
 import uuid
 from loader import load_catalog, filter_for_visibility, VISIBILITY_COMPOSER
 from messages import get as msg
@@ -5822,6 +5823,9 @@ def _run_engine(
             }
             if kw.get("grammar") is not None:
                 ck["grammar"] = kw["grammar"]
+            if _site_invocation_url:
+                # The address is planner context, never part of the request.
+                sys_msg += "\n\n" + json.dumps({"site_invocation_url": _site_invocation_url})
             res = provider.chat(sys_msg, user_msg, **ck)
             return (getattr(res, "text", res) or "").strip()
         except Exception as ex:
@@ -6089,9 +6093,6 @@ def _run_engine(
             "elapsed_ms": 0, "error_class": "", "needs_inputs_obs": None,
             "gate_obs": None,
         }
-    _site_query = (query + "\n" + _site_invocation_url
-                   if _site_invocation_url else query)
-
     _catalog_by_name = {
         e.name: e for e in catalog if getattr(e, "name", None)
     }
@@ -6421,7 +6422,8 @@ def _run_engine(
 
     # A pure request to save credentials for one explicit site only needs the
     # protected form. No planner call or secret value is needed to open it.
-    _site_binding = _site_credential_target(_site_query)
+    _site_binding = (_site_credential_binding_from_url(_site_invocation_url)
+                     if _site_invocation_url else _site_credential_target(query))
     if (_dispatch._PLANNING_MEASURE.get() is None
             and _is_credentials_store_only_intent(intent) and _site_binding
             and "set_credentials" in _catalog_by_name
@@ -6453,7 +6455,7 @@ def _run_engine(
     _diagnostics["dispatch_intent"] = asdict(intent)
     try:
         result = _dispatch.run_turn(
-            query=_site_query, intent=intent, catalog=catalog_v2,
+            query=query, intent=intent, catalog=catalog_v2,
             invoke_executor_cb=_invoke,
             submit_executor_cb=_submit,
             can_parallelize_cb=_can_parallelize,
@@ -7056,6 +7058,13 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
         redacted_query, extracted_meta, prepared_count = (
             prepare_credentials_for_routing(user_query))
     user_query_for_run = redacted_query
+    enclosed = redacted_query.strip()
+    if len(enclosed) > 2 and enclosed[0] not in enclosed[1:-1]:
+        opening = unicodedata.category(enclosed[0])
+        closing = unicodedata.category(enclosed[-1])
+        if ((opening, closing) in {("Pi", "Pf"), ("Ps", "Pe")}
+                or opening == "Po" and enclosed[0] == enclosed[-1]):
+            user_query_for_run = enclosed[1:-1].strip()
     if prepared_count or redacted_query != user_query:
         log.user_query = redacted_query  # niente plaintext nel log
         log.redacted = True

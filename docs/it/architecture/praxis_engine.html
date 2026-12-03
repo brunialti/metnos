@@ -203,8 +203,10 @@ Controlla:</p>
 
 <p>Se trova un errore, il componente di proposta pu&ograve; essere invocato una volta
 escludendo l'impronta del piano non valido e indicando gli errori concreti.
-Il nuovo candidato viene poi sottoposto di nuovo alle guardie deterministiche
-ed &egrave; accettato solo se gli errori diminuiscono. Una colonna dimostrata assente
+Il nuovo candidato passa di nuovo per le guardie deterministiche. Viene
+accettato se gli errori diminuiscono e le azioni richieste scoperte non
+aumentano. Per un foglio collegato a un'estrazione, il motore chiede anche i
+campi che il proiettore riconosce come mancanti. Una colonna dimostrata assente
 ferma il piano prima di qualunque passo, anche quando proviene dalla cache.
 Per i campi aggiunti solo in certi casi il validatore usa le condizioni
 della trasformazione. Gli esempi di uscita descrivono record possibili
