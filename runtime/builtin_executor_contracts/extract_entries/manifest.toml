@@ -2,7 +2,7 @@
 manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 name = "extract_entries"
-version = "1.0.0"
+version = "1.0.1"
 intelligence = "agentic"
 author = "Metnos builtin maintainers"
 affinity = []
@@ -16,7 +16,7 @@ en = "SCOPO: Extracts structured records from already observed entries. PATTERN:
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:59d6373eef7bdae52094d84dd6ab44d4544fc5598ae5a82efe12948192bdbbee"
+digest = "sha256:43198d38053f371520fc1bfbb94b104e4c3061f11b8711f74cee654b5bd6b71c"
 
 [args]
 type = "object"
@@ -24,7 +24,7 @@ required = ["from_step"]
 
 [args.record_schema]
 fields_arg = "fields"
-extra_fields_args = ["audit_fields"]
+extra_fields_args = ["audit_fields", "required_fields"]
 mapping_args = ["structured_map", "structured_defaults"]
 additional_fields = ["_source_path", "_source_name", "_source_mtime", "_source_sha256", "_source_content_sha256", "_source_readable", "_source_file_type", "_source_domain", "_duplicate_paths", "_parse_diagnostic", "_source_scope_label", "_relevance_anchors", "_source_time_mentions", "_record_rejected"]
 
@@ -65,6 +65,17 @@ it = "Campi di OGNI record da estrarre. Se omesso, viene inferito un set bounded
 en = "Fields to expose or extract from each entry."
 
 [args.properties.fields.items]
+type = "string"
+
+[args.properties.required_fields]
+type = "array"
+runtime_resolved = true
+
+[args.properties.required_fields.description]
+it = "Campi necessari a un passo successivo, aggiunti anche allo schema inferito."
+en = "Fields required by a later step, appended to explicit or inferred fields."
+
+[args.properties.required_fields.items]
 type = "string"
 
 [args.properties.audit_fields]

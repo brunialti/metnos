@@ -3011,10 +3011,12 @@ def _fix_unroutable_verbs(intent, query: str, catalog: Optional[list]) -> None:
 
 # ${stepN.field} ref (P2 reorder: rimappa N dopo il riordino degli step).
 _STEPREF_RE = re.compile(r"(\$\{step)(\d+)")
+_COLLECTION_STEPREF_RE = re.compile(
+    r"(\$\{step)(\d+)(?=\.(?:entries|@count|used|source_metadata)(?:\.|\}))")
 
 
-def _remap_step_refs(obj, idx_map: dict):
-    """Riscrive from_step:int e ${stepN...} secondo idx_map (old→new 1-based).
+def _remap_step_refs(obj, idx_map: dict, *, pattern=_STEPREF_RE):
+    """Riscrive from_step(s) e ${stepN...} secondo idx_map (old→new 1-based).
     Ricorsivo su dict/list/str; ritorna NUOVE strutture (non muta l'input).
     Identita' per indici non in idx_map. §7.9 deterministico."""
     if isinstance(obj, dict):
@@ -3022,13 +3024,15 @@ def _remap_step_refs(obj, idx_map: dict):
         for k, v in obj.items():
             if k == "from_step" and isinstance(v, int):
                 out[k] = idx_map.get(v, v)
+            elif k == "from_steps" and isinstance(v, list):
+                out[k] = [idx_map.get(i, i) if type(i) is int else i for i in v]
             else:
-                out[k] = _remap_step_refs(v, idx_map)
+                out[k] = _remap_step_refs(v, idx_map, pattern=pattern)
         return out
     if isinstance(obj, list):
-        return [_remap_step_refs(x, idx_map) for x in obj]
+        return [_remap_step_refs(x, idx_map, pattern=pattern) for x in obj]
     if isinstance(obj, str):
-        return _STEPREF_RE.sub(
+        return pattern.sub(
             lambda m: m.group(1) + str(idx_map.get(int(m.group(2)), int(m.group(2)))),
             obj)
     return obj
@@ -7359,19 +7363,9 @@ def _copy_instead_of_invented_write(framework: Framework, query: str, catalog) -
     return framework
 
 
-def _bind_site_record_navigation(framework: Framework) -> Framework:
-    """Bind record observation to its explicit read/extract lineage.
-
-    A record consumer is evidence for content observation, never evidence of
-    completeness. Preserve the action and its quantifiers. Ambiguous, cyclic
-    and unbound sources cannot lend their intent to another browser action.
-    """
+def _site_record_routes(steps: list):
+    """Follow explicit extraction, read and navigation links (1-based)."""
     from playwright_sidecar.action_resolver import is_goal_navigation_request
-
-    steps = framework.steps
-    for step in steps:
-        if step.tool == "act_sites":
-            step.args.pop("_record_mode", None)
 
     def source(position: int, fields: tuple[str, ...]) -> int | None:
         args = steps[position - 1].args
@@ -7414,8 +7408,10 @@ def _bind_site_record_navigation(framework: Framework) -> Framework:
         parent = source(position, ("entries", "text", "texts", "data"))
         if parent is None or steps[parent - 1].tool != "read_sites":
             continue
-        steps[parent - 1].args["include_screenshot"] = False
-        parent = source(parent, ("session_ids",))
+        read_position = parent
+        parent = source(read_position, ("session_ids",))
+        navigation = None
+        extra_steps = 0
         while parent is not None:
             ancestor = steps[parent - 1]
             if ancestor.tool not in {"act_sites", "login_sites"}:
@@ -7427,19 +7423,86 @@ def _bind_site_record_navigation(framework: Framework) -> Framework:
                     and not ancestor.args.get("value_ref")
                     and not ancestor.args.get("dst_dir")
                     and is_goal_navigation_request(action)):
-                ancestor.args["_record_mode"] = True
-                # Account for the linked session prerequisites. Navigation and
-                # every operation on the records still share the ordinary budget.
                 opener = source(parent, ("session_ids",))
                 has_login = opener is not None and steps[opener - 1].tool == "login_sites"
                 if has_login:
                     opener = source(opener, ("session_ids",))
+                navigation = parent
                 if opener is not None and steps[opener - 1].tool == "open_sites":
-                    framework.runtime_step_cap = max(
-                        framework.runtime_step_cap, DEFAULT_MAX_STEPS + 2 + int(has_login))
+                    extra_steps = 2 + int(has_login)
                 break
             parent = source(parent, ("session_ids",))
+        yield position, read_position, navigation, extra_steps
+
+
+def _bind_site_record_navigation(framework: Framework) -> Framework:
+    """Require content observation on the linked navigation, preserving its goal."""
+    steps = framework.steps
+    for step in steps:
+        if step.tool == "act_sites":
+            step.args.pop("_record_mode", None)
+    for _, read_position, navigation, extra_steps in _site_record_routes(steps):
+        steps[read_position - 1].args["include_screenshot"] = False
+        if navigation is not None:
+            steps[navigation - 1].args["_record_mode"] = True
+        if extra_steps:
+            framework.runtime_step_cap = max(
+                framework.runtime_step_cap, DEFAULT_MAX_STEPS + extra_steps)
     return framework
+
+
+def _apply_site_person_selection(framework: Framework, query: str, label: dict) -> None:
+    """Use a quoted selector to keep the person separate from the extraction."""
+    name = label.get("person")
+    restriction = label.get("restriction")
+    field = label.get("field")
+    if (field not in ("counterparty", "sender", "originator", "beneficiary")
+            or not isinstance(name, str) or not name.strip()
+            or not isinstance(restriction, str) or not restriction.strip()):
+        return
+    name = name.strip()
+    person = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)", re.I)
+    selector = re.compile(r"(?<!\w)" + re.escape(restriction.strip()) + r"(?!\w)", re.I)
+    if not person.search(restriction) or not selector.search(query):
+        return
+    instruction = selector.sub("", query).strip()
+    if not instruction or person.search(instruction):
+        return
+
+    steps = framework.steps
+    routes = [(pos, nav) for pos, _, nav, _ in _site_record_routes(steps)
+              if nav is not None]
+    single_collection = len(routes) == 1
+    if not single_collection:
+        # A qualifier in a compound request belongs only to its collection.
+        routes = [(pos, nav) for pos, nav in routes
+                  if person.search(str(steps[pos - 1].args.get("instruction") or ""))
+                  or person.search(steps[nav - 1].args["action"])]
+
+    for position, navigation in reversed(routes):
+        extraction = steps[position - 1]
+        nav_args = steps[navigation - 1].args
+        if single_collection:
+            extraction.args["instruction"] = instruction
+        for args, key in ((extraction.args, "instruction"),
+                          (nav_args, "action"), (nav_args, "done_when")):
+            value = args.get(key)
+            if isinstance(value, str) and person.search(value):
+                remainder = selector.sub("", value).strip()
+                args[key] = remainder if remainder and not person.search(remainder) else instruction
+        extraction.args.setdefault("instruction", instruction)
+        extraction.args["required_fields"] = [field]
+        filtered_position = position + 1
+        insert_steps(framework, position, [StepSpec(tool="filter_entries", args={
+            "from_step": position, "where_field": field, "where_name": name,
+        })])
+        redirect = {position: filtered_position}
+        for downstream in steps[filtered_position:]:
+            downstream.args = _remap_step_refs(
+                downstream.args, redirect, pattern=_COLLECTION_STEPREF_RE)
+        framework.final_message = _remap_step_refs(
+            framework.final_message, redirect, pattern=_COLLECTION_STEPREF_RE)
+        framework.runtime_step_cap = max(DEFAULT_MAX_STEPS, framework.runtime_step_cap) + 1
 
 
 def _record_kind_form(framework: Framework, query: str,
@@ -7457,27 +7520,32 @@ def _record_kind_form(framework: Framework, query: str,
     import json
     import i18n
     import prompt_loader
+    request = str((runtime_ctx or {}).get("user_query_raw") or query)
     try:
         raw = llm_call_fast(prompt_loader.get("sites_record_kind", i18n.current_lang()),
-                            json.dumps({"request": query}, ensure_ascii=False),
-                            max_tokens=16)
+                            json.dumps({"request": request}, ensure_ascii=False),
+                            max_tokens=112)
         found = re.search(r"\{.*\}", str(raw or ""), re.S)
-        kind = json.loads(found.group()).get("kind") if found else None
+        label = json.loads(found.group()) if found else {}
     except Exception as exc:  # noqa: BLE001 -- a failed label asks nothing
         log.debug("record kind label unavailable: %r", exc)
         return None
-    if kind != "missing":
+    if not isinstance(label, dict):
+        return None
+    if label.get("kind") == "named":
+        _apply_site_person_selection(framework, request, label)
+    if label.get("kind") != "missing":
         return None
     from messages import get as _msg_get
     return {"decision": "needs_inputs", "needs_inputs": {
         "title": _msg_get("MSG_RECORD_KIND_TITLE"),
         "dialog": [{"var": "record_kind", "prompt": _msg_get("MSG_RECORD_KIND_PROMPT"),
                     "schema": {"kind": "text"}, "optional": False}],
-        "fmt": "auto",
+        "fmt": "form",
         # The redacted request, whole: the answer is added to it and the
         # request is planned again.
         "on_complete": {"type": "rerun_query_with_record_kind",
-                        "query": str((runtime_ctx or {}).get("user_query_raw") or query)},
+                        "query": request},
         "timeout_s": 3600,
     }}
 

@@ -289,9 +289,8 @@ def invoke_get_inputs_internal(*,
         "timeout_s": int(timeout_s),
         "completed": False,
         "cancelled": False,
-        # Security-sensitive continuations may be completed only by the
-        # authenticated HTTP form.  Telegram presents that same form as an
-        # HTTPS URL; neither typed chat nor callback_data can approve it.
+        # Form-only questions use the authenticated HTTP form. Telegram
+        # presents that same form as an HTTPS URL.
         "form_only": bool(form_only),
         # ADR 0091: callback dichiarativo. Persiste insieme allo stato
         # cosi' il completamento (sequenziale o form) puo' processarlo
@@ -502,6 +501,7 @@ def _completion_from_turnlog(new_log) -> CompletionResult:
         n_total_matches=n_total,
         path=path_summary,
         inline_dialog_ids=dialog_ids_from_turn(new_log),
+        conversation_id=getattr(new_log, "conversation_id", "") or "",
     )
 
 
@@ -756,8 +756,14 @@ def _dispatch_completion(sender_id: str, dialog_id: str,
         )
 
     if callback_type == "resume_executor_values_tail":
+        # A browser form polls its own callback receipt until completion.
+        # Keep a further challenge in that receipt instead of ending it early.
+        browser_form = bool(host_override) and any(
+            (step.get("schema") or {}).get("kind") == "browser_session"
+            for step in state.get("dialog") or ())
         return _process_resume_executor_values_tail(
             on_complete, values, actor=actor, channel=channel,
+            wait_for_result=browser_form,
         )
 
     if callback_type == "start_oauth_redirect_flow":
@@ -1964,7 +1970,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
     # The resumed branch, already recorded as step 1 of this continuation.
     seeds = []
 
-    def complete(text, *, run=None, failure=None):
+    def complete(text, *, run=None, failure=None, expandable_caps=None):
         # The HTTP photo resolver and history both read TurnLog. A result
         # returned only to the dialog iframe has no durable attachment target
         # and loses every observation made after the pause (turn 7e430871).
@@ -2010,6 +2016,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
             mode="continuation", steps=observed,
             final_kind=kind, final_message=str(text or ""),
             error_class=str(last.get("error_class") or ""),
+            expandable_caps=expandable_caps or [],
         )
         _apply_device_tag(turn)
         turn.write()
@@ -2063,7 +2070,8 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                             failure=dialog or {"ok": False})
         return complete(dialog.get("final_message_hint")
                         or branch_result.get("final_message_hint")
-                        or _msg("MSG_ORCH_DIALOG_DONE"))
+                        or _msg("MSG_ORCH_DIALOG_DONE"),
+                        expandable_caps=dialog.get("expandable_caps"))
     if (branch_result.get("decision") == "input_required"
             and branch_result.get("dialog_id")):
         if not raw_tail:
@@ -2168,7 +2176,8 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                 return complete(_shape_result_for_chat(dialog), run=run,
                                 failure=dialog or {"ok": False})
             return complete(dialog.get("final_message_hint")
-                            or _msg("MSG_ORCH_DIALOG_DONE"), run=run)
+                            or _msg("MSG_ORCH_DIALOG_DONE"), run=run,
+                            expandable_caps=dialog.get("expandable_caps"))
         # La presentazione dichiarata dall'executor e' piu' informativa del
         # bullet generico di una entry tecnica sites (solo session_id/stato).
         if last_result.get("final_message_hint"):
@@ -2359,7 +2368,8 @@ def _apply_dialog_values(on_complete: dict, values: dict | None) -> dict:
 
 def _process_resume_executor_values_tail(on_complete: dict, values: dict, *,
                                          actor: str = "host",
-                                         channel: str | None = None):
+                                         channel: str | None = None,
+                                         wait_for_result: bool = False):
     """Rilancia un executor con input raccolti e continua la coda stateful.
 
     Riusa lo stesso motore delle approvazioni executor: cambia soltanto il modo
@@ -2384,6 +2394,9 @@ def _process_resume_executor_values_tail(on_complete: dict, values: dict, *,
         "request_turn_id": on_complete.get("request_turn_id") or "",
         "source_request_id": on_complete.get("source_request_id") or "",
     }
+    if wait_for_result:
+        return _resume_executor_gate_tail(
+            callback, {"decision": "approve"}, actor=actor, channel=channel, wait=False)
     return _process_resume_executor_gate_tail(
         callback, {"decision": "approve"},
         actor=actor, channel=channel)
@@ -3349,7 +3362,8 @@ def orchestrate_needs_inputs(obs: dict, *,
                               actor: str = "host",
                               owner_user_id: str,
                               channel: Optional[str] = None,
-                              origin_turn_id: str = "") -> dict:
+                              origin_turn_id: str = "",
+                              conversation_id: str = "") -> dict:
     """Helper di alto livello: dato l'observation di un tool che ha emesso
     `decision="needs_inputs"`, costruisce il payload e chiama
     `invoke_get_inputs_internal`. Ritorna il dict di get_inputs.
@@ -3372,9 +3386,11 @@ def orchestrate_needs_inputs(obs: dict, *,
     fmt = payload.get("fmt") or "auto"
     on_complete = payload.get("on_complete")
     # Runtime-owned callback types are capabilities, not executor output.
-    if (isinstance(on_complete, dict)
-            and on_complete.get("type") == "resume_frozen_plan"):
-        return {"ok": False, "error": "reserved_callback_type"}
+    if isinstance(on_complete, dict):
+        if on_complete.get("type") == "resume_frozen_plan":
+            return {"ok": False, "error": "reserved_callback_type"}
+        if on_complete.get("type") == "rerun_query_with_record_kind":
+            on_complete = dict(on_complete, conversation_id=conversation_id)
     timeout_s = int(payload.get("timeout_s") or 3600)
 
     return invoke_get_inputs_internal(
@@ -3389,6 +3405,7 @@ def orchestrate_needs_inputs(obs: dict, *,
         channel=channel,
         timeout_s=timeout_s,
         origin_turn_id=origin_turn_id,
-        form_only=any((s.get("schema") or {}).get("kind") == "browser_session"
-                      for s in dialog if isinstance(s, dict)),
+        form_only=(not dialog_pending.routes_chat_text(payload)
+                   or any((s.get("schema") or {}).get("kind") == "browser_session"
+                          for s in dialog if isinstance(s, dict))),
     )

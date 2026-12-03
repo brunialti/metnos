@@ -744,6 +744,7 @@ class ChannelDaemon:
         if kind != "get_inputs_response":
             return None
         try:
+            from dialog_pending import routes_chat_text
             from .inline_ui import sender_state_candidates, load_pending_state
             candidates = sender_state_candidates(
                 self.channel.name, msg.sender_id, actor=actor,
@@ -753,7 +754,8 @@ class ChannelDaemon:
                 str(proposal.get("dialog_id") or ""), candidates,
                 owner_user_id=owner_user_id)
             if (state is None
-                    or str(state.get("owner_user_id") or "") != owner_user_id):
+                    or str(state.get("owner_user_id") or "") != owner_user_id
+                    or not routes_chat_text(state)):
                 return None
             dialog = state.get("dialog") or []
             index = int(state.get("step_index") or 0)
@@ -982,6 +984,8 @@ class ChannelDaemon:
         state, hit_key = load_pending_state(
             dialog_id, candidates, owner_user_id=owner_user_id)
 
+        if state is not None and not _dp.routes_chat_text(state):
+            return None, False, None
         if state is not None and state.get("form_only"):
             return (_msg("MSG_FROZEN_PLAN_FORM_ONLY"), False, None)
 
@@ -2453,14 +2457,12 @@ class ChannelDaemon:
                     return {"ok": True, "get_inputs_completed": True}
                 else:
                     # Caso passthrough (6/5/2026): consumer ha tornato
-                    # (None, False, None) e ha gia' cancellato il dialog
-                    # → l'utente ha scritto una query nuova invece di
-                    # sì/no. Cancella cap_pending e LASCIA PROSEGUIRE il
+                    # (None, False, None) → l'utente ha scritto una query nuova.
+                    # Cancella cap_pending e LASCIA PROSEGUIRE il
                     # flow normale (run_turn sotto) anziche' return early.
                     if reply is None and summary is None:
                         _cap_pending_clear(msg.sender_id)
-                        log.info("get_inputs: passthrough (long input), cancellato dialog "
-                                  "+ procedo come query nuova")
+                        log.info("get_inputs: procedo come query nuova")
                         # FALL THROUGH al run_turn standard
                     else:
                         if reply is None:

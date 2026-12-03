@@ -3,14 +3,17 @@ role: sites_record_kind
 tier: fast
 lang: en
 style: prescriptive
-version: 3
+version: 4
 owner: roberto
-updated: 2026-10-23
-sha_prev: 23516850
+updated: 2026-12-03
+sha_prev: fed4b029
 --- #}
-You receive a REQUEST asking to collect some items from the pages of a site.
-MUST: answer "named" when the REQUEST names the class of the items to collect or a synonym, "missing" when it does not name it.
-MUST NOT: take for the class of the items what the REQUEST says about the place, the time, the owner or the destination of the items, nor a word that fits any item.
-OK: abstract example, do not copy literally: «<ACTION> in the sheet all the <ITEMS_A> of <PERIOD>» → named.
-ERROR: «<ACTION> in the sheet everything of <PERIOD>» → named, because no class of items is named.
-Return ONLY a JSON object {"kind":"named"} or {"kind":"missing"}, with no prose and no placeholders.
+You receive a request to collect rows from the pages of a site.
+MUST: first decide whether the request says what to collect. A collective noun or a class defined by the direction of a transaction already counts, even when it includes subtypes. If the request asks to gather everything without naming the type, return only {"kind":"missing"}. Otherwise write "kind":"named".
+MUST: if a person selects the rows, copy the shortest exact phrase linking them to the rows and containing their full name to "restriction". Copy only the person's name from that phrase to "person". In "field", use counterparty when the role is unspecified, sender when value passes from that person to the other party, originator for the person who issues the order and beneficiary when the value passes to the person. Omit the three fields without a person selecting the rows.
+MUST NOT: infer a type from a place, date, person or destination. Do not include other conditions in the restriction or the type of row in "person".
+OK: abstract example, do not copy literally: «show all <ITEMS> involving <PERSON>» → {"kind":"named","restriction":"involving <PERSON>","person":"<PERSON>","field":"counterparty"}.
+OK: abstract example, do not copy literally: «show the <ITEMS> to <PERSON>» → {"kind":"named","restriction":"to <PERSON>","person":"<PERSON>","field":"beneficiary"}.
+OK: abstract example, do not copy literally: «from <SITE>, summarize the <TYPE OF ITEMS> from <PERIOD>» → {"kind":"named"}.
+ERROR: abstract example, do not copy literally: «show everything you find on <SITE> under <NAME>» → {"kind":"named"}.
+Return ONLY the JSON object, with no prose or placeholders.

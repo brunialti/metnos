@@ -316,12 +316,19 @@
  class; a detail opened from a row inherits it. No word list decides what an
  invoice is.</p>
  <p>When the request does not say which items to collect, Metnos asks with a
- form ("Which items?", for example invoices or bills) and then resumes the
- request with the answer. After a verified login the session is saved encrypted
- and reused while the private page opens without signing in; a restored session
- that reaches no item is not used again.</p>
+ form ("Which items?", for example invoices or bills) on the page or through
+ a link on Telegram. Submitting the form resumes the request. Messages sent
+ in chat start independent turns.</p>
+ <p>When the request names a person, Metnos collects the rows of the requested
+ class and applies the filter to the role column, such as counterparty.
+ The name must contain the same words, in any order and letter case.</p>
+ <p>After a verified login the session is saved encrypted and reused while
+ the private page opens without signing in; a restored session that reaches
+ no item is not used again.</p>
  <p>Pauses for human input preserve the remaining steps, including in a
- recovery plan or when another intervention is needed. On resumption Metnos
+ recovery plan or when another intervention is needed. The form on the page
+ waits for the result of resumption and displays any further intervention.
+ On resumption Metnos
  continues to the requested documents; intermediate page text does not
  replace them in the answer.</p>
  <p>When a step is skipped because its branch is empty, later steps still

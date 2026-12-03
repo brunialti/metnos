@@ -740,20 +740,22 @@ def _apply_dialog_pending(sender_id: str, query: str,
     """
     try:
         from dialog_pending import (
-            cancel_pending, consume_pending_step, list_pending,
+            cancel_pending, consume_pending_step, list_pending, routes_chat_text,
         )
     except ImportError:
         return None
     # Universal §7.9: prova multipli sender_id formats per backward compat.
     # HTTP nuovo: _http_sender_id(actor, conv_id) = "http:host:xyz"
     # Strato3 legacy: "channel:actor" = "http:host"
-    pending = list_pending(sender_id, owner_user_id=owner_user_id)
+    pending = [state for state in list_pending(sender_id, owner_user_id=owner_user_id)
+               if routes_chat_text(state)]
     sender_id_used = sender_id
     if not pending:
         alt_sender = f"{channel}:{actor}" if channel else actor
         if alt_sender != sender_id:
-            pending = _same_conversation(list_pending(
+            pending = [state for state in _same_conversation(list_pending(
                 alt_sender, owner_user_id=owner_user_id), conversation_id)
+                       if routes_chat_text(state)]
             if pending:
                 sender_id_used = alt_sender
     if not pending:
@@ -1054,8 +1056,8 @@ def _consume_http_get_inputs_response(
 
     state = _dp.load_pending(
         sender_for_state, dialog_id, owner_user_id=owner_user_id)
-    if state is None:
-        # Dialog scaduto/cancellato/sconosciuto → tratta la query nuova
+    if state is None or not _dp.routes_chat_text(state):
+        # Dialog separato dalla chat o indisponibile → tratta la query nuova
         # come turno fresco (no immediate_msg). 10/5/2026 fix: prima
         # ritornavamo un messaggio di errore che bloccava il PLANNER.
         _cap_pending_clear(sender_id)

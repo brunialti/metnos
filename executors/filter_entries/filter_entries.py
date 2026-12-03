@@ -284,6 +284,15 @@ def _invoke(args):
     where_ends_with = args.get("where_ends_with")
     where_contains = args.get("where_contains")
     where_glob = args.get("where_glob")
+    where_name = args.get("where_name")
+    where_name_words = sorted(where_name.casefold().split()) if isinstance(where_name, str) else []
+    if where_name is not None and not where_name_words:
+        return {
+            "ok": False,
+            "error_class": "invalid_input",
+            "error_code": "invalid_where_name",
+            "error": _msg("ERR_ARG_MISSING", arg="where_name"),
+        }
     where_regex_str = args.get("where_regex")
     where_regex_re = None
     if where_regex_str:
@@ -337,7 +346,7 @@ def _invoke(args):
             where_max = _number
     _has_where_str_op = any(x is not None for x in (
         where_starts_with, where_ends_with, where_contains, where_glob,
-        where_regex_str, where_min, where_max))
+        where_regex_str, where_min, where_max, where_name))
     # A test on a text with no field named is a test on the name of the
     # record, when the records carry exactly one field that names them.
     if not where_field and any(x is not None for x in (
@@ -435,6 +444,9 @@ def _invoke(args):
             return False
         if where_field is not None:
             v = e.get(where_field)
+            if where_name is not None and (
+                    not isinstance(v, str) or sorted(v.casefold().split()) != where_name_words):
+                return False
             if where_present is not None:
                 is_present = v is not None and v != ""
                 if isinstance(v, (list, tuple, set, dict)):
@@ -580,6 +592,8 @@ def _invoke(args):
             },
         },
     }
+    if where_name is not None:
+        result["used"] = len(filtered)
     if period_unreadable:
         result.update(
             partial=True, truncated=True, truncated_what=_msg("MSG_OBJECT_ENTRIES"),

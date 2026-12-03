@@ -5,7 +5,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "filter_entries"
-version     = "0.4.2"
+version     = "0.4.3"
 author      = "Roberto Brunialti"
 affinity    = ["filter", "filtra", "select", "where", "criterio", "subset", "match", "partiziona", "scarta", "tieni", "solo"]
 
@@ -22,7 +22,7 @@ en = "SCOPO: filter entries by criteria. PATTERN: filter_entries(from_step=1, ki
 
 [code]
 files  = ["filter_entries.py"]
-digest = "sha256:09b4c74583da0654d3766af61d505ca7ff00aa9be7dce47dde2ce69e43cfdd4a"
+digest = "sha256:926fbdc0ba159134f20e90e904f3ea028c2f9537c9b1a0e156e6661ee5f94a20"
 
 [args]
 type     = "object"
@@ -196,6 +196,14 @@ type        = "string"
 [args.properties.where_contains.description]
 it = "Sottostringa case-insensitive in where_field. Esempio: summary contiene 'dentista'. Richiede where_field."
 en = "Case-insensitive substring in where_field. Example: summary contains 'dentist'. Requires where_field."
+
+[args.properties.where_name]
+type        = "string"
+runtime_resolved = true
+
+[args.properties.where_name.description]
+it = "Nome completo della persona da confrontare con il campo del suo ruolo. Richiede where_field e confronta tutte le parole del nome ignorando maiuscole e ordine."
+en = "Full name of the person to match against their role field. Requires where_field and compares every word of the name regardless of case or order."
 
 [args.properties.where_glob]
 type        = "string"

@@ -3,14 +3,18 @@ role: sites_record_kind
 tier: fast
 lang: it
 style: prescriptive
-version: 3
+version: 4
 owner: roberto
-updated: 2026-10-23
-sha_prev: 6d37c409
+updated: 2026-12-03
+sha_prev: ac354fac
 --- #}
-Ricevi una RICHIESTA che chiede di raccogliere degli elementi dalle pagine di un sito.
-DEVI: rispondere "named" se la RICHIESTA nomina la classe degli elementi da raccogliere o un suo sinonimo, "missing" se non la nomina.
-NON DEVI: prendere per classe degli elementi ciò che la RICHIESTA dice del luogo, del tempo, del proprietario o della destinazione degli elementi, né una parola che vale per qualunque elemento.
-OK: esempio astratto, non copiare letteralmente: «<AZIONE> nel foglio tutti gli <ELEMENTI_A> del <PERIODO>» → named.
-E' UN ERRORE: «<AZIONE> nel foglio tutto del <PERIODO>» → named, perché nessuna classe di elementi è nominata.
-Restituisci SOLO un oggetto JSON {"kind":"named"} oppure {"kind":"missing"}, senza prosa e senza segnaposto.
+Ricevi la richiesta di raccogliere righe dalle pagine di un sito.
+DEVI: prima decidi se la richiesta dice che cosa raccogliere. Un nome collettivo o una classe definita dalla direzione del movimento è già un tipo, anche se include sottotipi. Se chiede tutto senza nominare il tipo, restituisci solo {"kind":"missing"}. Altrimenti scrivi "kind":"named".
+DEVI: se una persona seleziona le righe, copia in "restriction" il frammento letterale più breve che esprime quel legame e include il nome completo. Copia da quel frammento solo il nome della persona in "person". In "field", usa counterparty se il ruolo non è specificato, sender se il valore passa da quella persona alla parte opposta, originator per chi dà l'ordine e beneficiary se il valore passa alla persona. Senza una persona che seleziona le righe, ometti i tre campi.
+NON DEVI: dedurre il tipo da luogo, data, persona o destinazione. Non includere altre condizioni nella restrizione né il tipo di riga in "person".
+OK: esempio astratto, non copiare letteralmente: «mostra tutte le <RIGHE> di <PERSONA>» → {"kind":"named","restriction":"di <PERSONA>","person":"<PERSONA>","field":"counterparty"}.
+OK: esempio astratto, non copiare letteralmente: «mostra le <RIGHE> trasmesse da <PERSONA>» → {"kind":"named","restriction":"trasmesse da <PERSONA>","person":"<PERSONA>","field":"sender"}.
+OK: esempio astratto, non copiare letteralmente: «mostra le <RIGHE> a <PERSONA>» → {"kind":"named","restriction":"a <PERSONA>","person":"<PERSONA>","field":"beneficiary"}.
+OK: esempio astratto, non copiare letteralmente: «da <SITO> riassumi i <TIPO DI OGGETTI> del <PERIODO>» → {"kind":"named"}.
+ERRORE: esempio astratto, non copiare letteralmente: «mostra tutto ciò che trovi su <SITO> a nome di <NOME>» → {"kind":"named"}.
+Restituisci SOLO l'oggetto JSON, senza prosa e senza segnaposto.

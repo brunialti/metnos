@@ -1491,6 +1491,14 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                 "error_class": "invalid_args", "entries": []}
     if not infer_fields:
         fields = [field.strip() for field in fields]
+    required_fields = a.get("required_fields", [])
+    if not (isinstance(required_fields, list)
+            and all(isinstance(field, str) and field.strip()
+                    for field in required_fields)):
+        return {"ok": False, "entries": [],
+                "error": _msg("ERR_ARG_INVALID", arg="required_fields",
+                              reason="list[str]"),
+                "error_class": "invalid_args"}
 
     # This executor builds one structured artefact from several linguistic
     # resources.  Freeze one complete, native-ready family before doing any
@@ -1587,6 +1595,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                 "out_tokens": int(schema_meta.get("out_tokens") or 0),
                 "latency_ms": int(schema_meta.get("latency_ms") or 0),
             }
+    if required_fields:
+        fields = list(dict.fromkeys(fields + [f.strip() for f in required_fields]))
 
     # list[list] (righe di read_spreadsheet §2.6) → list[dict] header-aware, cosi'
     # la proiezione deterministica e l'LLM vedono i `fields` (no ripple su read).
@@ -2640,6 +2650,12 @@ EXTRACT_ENTRIES_TOOL = {
                     "description": "Campi di OGNI record da estrarre. Se "
                                    "omesso, viene inferito un set bounded dallo "
                                    "scopo e dal testo osservato.",
+                },
+                "required_fields": {
+                    "type": "array", "items": {"type": "string"},
+                    "runtime_resolved": True,
+                    "description": "Campi necessari a un passo successivo, aggiunti "
+                                   "anche allo schema inferito.",
                 },
                 "audit_fields": {
                     "type": "array",

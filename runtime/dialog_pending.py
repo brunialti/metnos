@@ -344,6 +344,13 @@ def _load_raw(sender_id: str, dialog_id: str) -> dict | None:
         return None
 
 
+def routes_chat_text(state: dict) -> bool:
+    """Keep record-kind questions separate from chat, including old states."""
+    callback = state.get("on_complete")
+    return not (isinstance(callback, dict)
+                and callback.get("type") == "rerun_query_with_record_kind")
+
+
 def load_pending(sender_id: str, dialog_id: str, *,
                  owner_user_id: str) -> dict | None:
     """Carica soltanto uno stato attribuito a un owner immutabile."""

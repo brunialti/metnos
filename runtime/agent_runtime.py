@@ -6623,6 +6623,7 @@ def _finalize_engine_result(log, _engine_v2_res, *, actor, channel,
                 actor=actor or "host", channel=channel or "http",
                 owner_user_id=log.owner_user_id,
                 origin_turn_id=turn_id or log.turn_id or "",
+                conversation_id=conversation_id or "",
             )
             if isinstance(_dlg, dict) and _dlg.get("ok"):
                 _hint = (_dlg.get("final_message_hint")
