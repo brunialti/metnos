@@ -132,6 +132,15 @@ def output_schema(manifest: dict | None = None) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def retained_path_field(manifest: dict) -> str:
+    output = manifest.get("output")
+    value = output.get("retained_path_field") if isinstance(output, dict) else None
+    if not isinstance(value, str) or not value.isidentifier():
+        return ""
+    _, row_fields = output_record(output_schema(manifest))
+    return value if value in row_fields else ""
+
+
 _RECORD_KEYS = ("entries", "results")
 
 

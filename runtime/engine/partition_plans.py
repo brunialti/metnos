@@ -25,6 +25,8 @@ from typing import Optional
 import partitioned_runs
 import detection_lexicon as _lexicon
 import detection_lexicon_seed_parsers as _parser_lexicons
+from capabilities import effective_capabilities
+from from_step_projection import has_explicit_from_step_alternative, without_restated_rows
 
 from .types import Framework, StepSpec
 
@@ -44,6 +46,7 @@ _ROW_TEMPLATES = ("dst_template", "path_template")
 # A source leaf under its own partition keeps its relative subtree, whether
 # the planner writes the source name or its absolute path.
 _INSIDE_PARTITION_SOURCE = re.compile(r"^(.*\{partition\}.*[\\/])\{(?:name|path)\}$")
+_RETAINED_PATH_DESTINATION = re.compile(r"(\{partition\}[\\/](?:[^\\/]+[\\/])+)\{([^{}]+)\}")
 _DESTINATION_REFERENCE = re.compile(
     r"^\$\{\s*step(\d+)\.(entries|results)(\.\*)?\.(path|partition)\s*\}([\\/].*)?$")
 _DIAGNOSTIC_NAME = r"[A-Za-z_][A-Za-z0-9_]{0,63}"
@@ -359,6 +362,23 @@ def _lift_traversal(args: dict, policy: dict) -> Optional[dict]:
     return {depth_arg: depth + 1} if depth > 0 else {}
 
 
+def _uses_from_step(executor: object, args: dict) -> bool:
+    return not has_explicit_from_step_alternative(
+        without_restated_rows(args), getattr(executor, "args_schema", None))
+
+
+def _retained_path_destination(template, path_field, executor, args):
+    match = _RETAINED_PATH_DESTINATION.fullmatch(template)
+    if (executor is None or not match or match[2] != path_field
+            or not _uses_from_step(executor, args)):
+        return template
+    shared = getattr(executor, "filesystem", {})
+    server = getattr(executor, "filesystem_server", {})
+    operations = effective_capabilities([shared] if shared else [], executor.args_schema, args)
+    operation = operations[0] if operations else server
+    return match[1] + "{rel_path}" if operation.get("operation") == "move" else template
+
+
 def normalize_partition_plan(framework: Framework,
                              catalog: Optional[list], *, query: str = "",
                              owner: str = "") -> Framework:
@@ -373,9 +393,11 @@ def normalize_partition_plan(framework: Framework,
     changed = False
     # Partitioned step -> the listing step it took its folders from, if any.
     partitioned: dict[int, Optional[int]] = {}
+    retained_paths: dict[int, str] = {}
     comparisons: set[int] = set()
     for index, step in enumerate(steps, 1):
-        policy = partitioned_runs.policy_of(by_name.get(step.tool))
+        executor = by_name.get(step.tool)
+        policy = partitioned_runs.policy_of(executor)
         args = step.args if isinstance(step.args, dict) else None
         if policy is None or args is None:
             continue
@@ -429,6 +451,9 @@ def normalize_partition_plan(framework: Framework,
         elif (policy["kind"] == "directory" and isinstance(args.get(arg), str)
               and "${" not in args[arg] and _a_parent(args[arg].strip(), owner=literal_owner)):
             partitioned[index] = None
+        path_field = getattr(executor, "retained_path_field", "")
+        if index in partitioned and policy["kind"] == "directory" and path_field:
+            retained_paths[index] = path_field
     if not partitioned:
         return framework
     fed = {source for source in partitioned.values() if source is not None}
@@ -453,6 +478,14 @@ def normalize_partition_plan(framework: Framework,
             partitioned[index] = partitioned[args["from_step"]]
             if args["from_step"] in comparison_rows:
                 comparison_rows.add(index)
+            source = args["from_step"]
+            if type(source) is int and source < index and source in retained_paths:
+                executor = by_name.get(step.tool)
+                schema = getattr(executor, "args_schema", {})
+                record = schema.get("record_schema") if isinstance(schema, dict) else None
+                if (isinstance(record, dict) and record.get("preserves_input") is True
+                        and _uses_from_step(executor, args)):
+                    retained_paths[index] = retained_paths[source]
 
     for index, step in enumerate(steps, 1):
         args = step.args if isinstance(step.args, dict) else None
@@ -526,6 +559,9 @@ def normalize_partition_plan(framework: Framework,
             served = _row_destination(steps, index, source, template, by_name, argument=field)
             if field == "dst_template":
                 served = _INSIDE_PARTITION_SOURCE.sub(r"\1{rel_path}", served)
+                if type(source) is int and source < index and source in retained_paths:
+                    served = _retained_path_destination(
+                        served, retained_paths[source], by_name.get(step.tool), args)
             rewritten[field] = served
         if rewritten != args:
             steps[index - 1] = replace(step, args=rewritten)

@@ -305,7 +305,7 @@ MANIFEST_FIELD_GRAMMAR_V1: dict[str, object] = {
     }],
     "description": {"*": None}, "args": _SCHEMA_NODE,
     "code": {"files": None, "dependencies": None, "digest": None},
-    "output": {"schema_inline": None},
+    "output": {"schema_inline": None, "retained_path_field": None},
     "execution": {
         "effect": None,
         "parallelism_class": None,

@@ -145,6 +145,7 @@ it = "Numero massimo di duplicati mostrati, dopo la scansione completa. Default 
 en = "Maximum duplicate rows returned after the complete scan. Default 500; 0 returns every duplicate."
 
 [output]
+retained_path_field = "duplicate_of"
 schema_inline = """
 {
   ok: bool,

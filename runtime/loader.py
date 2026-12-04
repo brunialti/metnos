@@ -35,6 +35,7 @@ from executor_metadata import (
     intelligence_kind as _intelligence_kind,
     membership_kind as _membership_kind,
     output_schema as _declared_output_schema,
+    retained_path_field as _retained_path_field,
     source_kind as _source_kind,
     standard_state as _standard_state,
     transport_kind as _transport_kind,
@@ -503,6 +504,7 @@ def builtin_contract_executor(name: str, module_path: Path,
         intelligence=_intelligence_kind(manifest),
         transport="in-process",
         output_schema=_declared_output_schema(manifest),
+        retained_path_field=_retained_path_field(manifest),
         record_field_possible=record_field_possible,
         execution_policy=_execution_policy(manifest),
         execution_policy_declared=isinstance(manifest.get("execution"), dict),
@@ -931,6 +933,7 @@ class Executor:
     lre_plan: str = ""
     # Optional pure check from the registered, verified builtin implementation.
     record_field_possible: Callable[[dict, set[str], str], bool] | None = None
+    retained_path_field: str = ""
 
     def has_capability(self, name_prefix: str) -> bool:
         return any(c.get("name", "").startswith(name_prefix) for c in self.capabilities)
@@ -2272,6 +2275,7 @@ def _load_parsed_manifest_into_catalog(
             intelligence=_intelligence_kind(manifest),
             transport=_transport_kind(manifest, in_process=in_process),
             output_schema=_declared_output_schema(manifest),
+            retained_path_field=_retained_path_field(manifest),
             execution_policy=_execution_policy(manifest),
             execution_policy_declared=isinstance(manifest.get("execution"), dict),
             presentation=_normalize_presentation(manifest),
