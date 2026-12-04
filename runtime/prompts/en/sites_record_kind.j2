@@ -3,17 +3,19 @@ role: sites_record_kind
 tier: fast
 lang: en
 style: prescriptive
-version: 4
+version: 5
 owner: roberto
-updated: 2026-12-03
-sha_prev: fed4b029
+updated: 2026-12-04
+sha_prev: 545724ca
 --- #}
-You receive a request to collect rows from the pages of a site.
-MUST: first decide whether the request says what to collect. A collective noun or a class defined by the direction of a transaction already counts, even when it includes subtypes. If the request asks to gather everything without naming the type, return only {"kind":"missing"}. Otherwise write "kind":"named".
-MUST: if a person selects the rows, copy the shortest exact phrase linking them to the rows and containing their full name to "restriction". Copy only the person's name from that phrase to "person". In "field", use counterparty when the role is unspecified, sender when value passes from that person to the other party, originator for the person who issues the order and beneficiary when the value passes to the person. Omit the three fields without a person selecting the rows.
-MUST NOT: infer a type from a place, date, person or destination. Do not include other conditions in the restriction or the type of row in "person".
-OK: abstract example, do not copy literally: «show all <ITEMS> involving <PERSON>» → {"kind":"named","restriction":"involving <PERSON>","person":"<PERSON>","field":"counterparty"}.
-OK: abstract example, do not copy literally: «show the <ITEMS> to <PERSON>» → {"kind":"named","restriction":"to <PERSON>","person":"<PERSON>","field":"beneficiary"}.
-OK: abstract example, do not copy literally: «from <SITE>, summarize the <TYPE OF ITEMS> from <PERIOD>» → {"kind":"named"}.
-ERROR: abstract example, do not copy literally: «show everything you find on <SITE> under <NAME>» → {"kind":"named"}.
-Return ONLY the JSON object, with no prose or placeholders.
+You receive a request to collect rows from a site. Return only a JSON object.
+1. TYPE. Write "kind":"named" if the request names a type, including a collective noun or a type defined by direction. If it asks for everything without a type, return only {"kind":"missing"}. Place, date, person and destination do not identify a type.
+2. DIRECTION. Before labelling a person, check whether the request limits the collection to one direction. This includes a direction implied by the name of the type. In that case you MUST write "direction" even if a person is also named. Copy the exact direction wording to "restriction". Use "field" for the measurement key. A flow toward the point of observation has "sign":"positive" and a flow away has "sign":"negative". If the request states a field's text value, use that field's key and copy the value to "value" in place of "sign". Omit "direction" when no direction is selected. A relationship to a person alone does not set the direction of the collection.
+3. PERSON. If a person selects the rows, copy the shortest phrase with their full name and only that link to the rows to "restriction". Copy just the name to "person". In "field" use counterparty for a generic role, sender for the person transferring value, originator for the person issuing the order, beneficiary for the recipient. Omit these three keys without a person selecting the rows.
+Keys in "field" start with a letter and use only letters, digits or underscores. If you need to choose a measurement key, use a short generic English name.
+Abstract examples. Replace the placeholders with wording from the request.
+«show the incoming <ITEMS> sent by <PERSON>» → {"kind":"named","direction":{"restriction":"incoming","field":"amount","sign":"positive"},"restriction":"sent by <PERSON>","person":"<PERSON>","field":"sender"}.
+«show all <ITEMS> involving <PERSON>» → {"kind":"named","restriction":"involving <PERSON>","person":"<PERSON>","field":"counterparty"}.
+«show the <ITEMS> with a negative <MEASURE>» → {"kind":"named","direction":{"restriction":"with a negative <MEASURE>","field":"<KEY>","sign":"negative"}}.
+«from <SITE>, summarize the <TYPE OF ITEMS> from <PERIOD>» → {"kind":"named"}.
+«show everything you find on <SITE> under <NAME>» → {"kind":"missing"}.

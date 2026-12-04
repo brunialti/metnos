@@ -7467,61 +7467,137 @@ def _bind_site_record_navigation(framework: Framework) -> Framework:
     return framework
 
 
-def _apply_site_person_selection(framework: Framework, query: str, label: dict) -> None:
-    """Use a quoted selector to keep the person separate from the extraction."""
+def _literal_site_selector(text):
+    if isinstance(text, str) and text.strip():
+        return re.compile(r"(?<!\w)" + re.escape(text.strip()) + r"(?!\w)", re.I)
+    return None
+
+
+def _site_selector_field(field):
+    return isinstance(field, str) and field.isidentifier() and not field.startswith("_")
+
+
+def _site_person_filter(query: str, label: dict):
     name = label.get("person")
     restriction = label.get("restriction")
     field = label.get("field")
-    if (field not in ("counterparty", "sender", "originator", "beneficiary")
-            or not isinstance(name, str) or not name.strip()
-            or not isinstance(restriction, str) or not restriction.strip()):
-        return
-    name = name.strip()
-    person = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)", re.I)
-    selector = re.compile(r"(?<!\w)" + re.escape(restriction.strip()) + r"(?!\w)", re.I)
-    if not person.search(restriction) or not selector.search(query):
-        return
+    person = _literal_site_selector(name)
+    selector = _literal_site_selector(restriction)
+    if (not _site_selector_field(field)
+            or not person or not selector
+            or not person.search(restriction) or not selector.search(query)):
+        return None
     remaining_request = selector.sub("", query).strip()
     if not remaining_request or person.search(remaining_request):
+        return None
+    return person, selector, {"where_field": field, "where_name": name.strip()}
+
+
+def _site_direction_filter(query: str, label: dict):
+    direction = label.get("direction")
+    if not isinstance(direction, dict):
+        return None
+    restriction = direction.get("restriction")
+    wording = _literal_site_selector(restriction)
+    field = direction.get("field")
+    if not wording or not wording.search(query) or not _site_selector_field(field):
+        return None
+    sign, value = direction.get("sign"), direction.get("value")
+    if sign in ("positive", "negative") and value is None:
+        predicate = {"sign": sign}
+    elif (sign is None and (literal := _literal_site_selector(value)) and literal.search(restriction)
+          and "${" not in value and "{{" not in value):
+        predicate = {"value": value.strip()}
+    else:
+        return None
+    return wording, {"where_field": field, "where_direction": predicate}
+
+
+def _bind_selected_site_answer(framework: Framework, reader: StepSpec, selected: StepSpec) -> None:
+    """Make a terminal summary of the linked reader consume the selected records."""
+    steps = framework.steps
+    positions = {id(step): pos for pos, step in enumerate(steps, 1)}
+    reader_pos, selected_pos = positions[id(reader)], positions[id(selected)]
+    framework.final_message = _remap_step_refs(
+        framework.final_message, {reader_pos: selected_pos}, pattern=_COLLECTION_STEPREF_RE)
+    for pos, summary in enumerate(steps, 1):
+        summary_ref = f"${{step{pos}.summary}}"
+        if (summary_ref not in framework.final_message
+                or summary.args.get("from_step") != reader_pos):
+            continue
+        if pos > selected_pos:
+            summary.args["from_step"] = selected_pos
+        elif any(pos in _step_refs(step.args) or step.if_prev_entries_nonempty
+                 for step in steps[pos:selected_pos]):
+            # A consumer between the summary and the selection still needs its input.
+            framework.final_message = framework.final_message.replace(
+                summary_ref, f"${{step{selected_pos}.@table}}")
+        else:
+            summary.args["from_step"] = selected_pos
+            steps[pos - 1:selected_pos] = [*steps[pos:selected_pos], summary]
+            remap = {positions[id(step)]: new for new, step in enumerate(steps, 1)}
+            for step in steps:
+                step.args = _remap_step_refs(step.args, remap)
+            framework.final_message = _remap_step_refs(framework.final_message, remap)
+            framework.fillers = _remap_step_refs(framework.fillers, remap)
         return
 
+
+def _apply_site_record_selection(framework: Framework, query: str, label: dict) -> None:
+    """Apply selectors downstream of the linked site's extraction."""
+    personal = _site_person_filter(query, label)
+    direction = _site_direction_filter(query, label)
+    if not (personal or direction):
+        return
     steps = framework.steps
-    routes = [(pos, nav) for pos, _, nav, _ in _site_record_routes(steps)
+    routes = [(pos, reader, nav) for pos, reader, nav, _ in _site_record_routes(steps)
               if nav is not None]
     single_collection = len(routes) == 1
-    if not single_collection:
-        # A qualifier in a compound request belongs only to its collection.
-        routes = [(pos, nav) for pos, nav in routes
-                  if person.search(str(steps[pos - 1].args.get("instruction") or ""))
-                  or person.search(steps[nav - 1].args["action"])]
-
-    for position, navigation in reversed(routes):
+    answers = []
+    for position, reader, navigation in reversed(routes):
         extraction = steps[position - 1]
         nav_args = steps[navigation - 1].args
-        scope = extraction.args.get("instruction") or nav_args["action"]
-        instruction = selector.sub("", scope).strip()
-        if not instruction or person.search(instruction):
-            instruction = selector.sub("", nav_args["action"]).strip()
-        if not instruction or person.search(instruction):
+        scope = str(extraction.args.get("instruction") or nav_args["action"])
+        predicates = []
+        if personal:
+            person, selector, predicate = personal
+            if single_collection or person.search(scope) or person.search(nav_args["action"]):
+                instruction = selector.sub("", scope).strip()
+                if not instruction or person.search(instruction):
+                    instruction = selector.sub("", nav_args["action"]).strip()
+                if instruction and not person.search(instruction):
+                    extraction.args["instruction"] = instruction
+                    for key in ("action", "done_when"):
+                        value = nav_args.get(key)
+                        if isinstance(value, str) and person.search(value):
+                            remainder = selector.sub("", value).strip()
+                            nav_args[key] = remainder if remainder and not person.search(remainder) else instruction
+                    predicates.append(predicate)
+        if direction:
+            wording, predicate = direction
+            if single_collection or wording.search(scope) or wording.search(nav_args["action"]):
+                predicates.append(predicate)
+        if not predicates:
             continue
-        extraction.args["instruction"] = instruction
-        for key in ("action", "done_when"):
-            value = nav_args.get(key)
-            if isinstance(value, str) and person.search(value):
-                remainder = selector.sub("", value).strip()
-                nav_args[key] = remainder if remainder and not person.search(remainder) else instruction
-        extraction.args["required_fields"] = [field]
-        filtered_position = position + 1
-        insert_steps(framework, position, [StepSpec(tool="filter_entries", args={
-            "from_step": position, "where_field": field, "where_name": name,
-        })])
+        extraction.args["required_fields"] = list(dict.fromkeys([
+            *extraction.args.get("required_fields", []),
+            *(predicate["where_field"] for predicate in predicates),
+        ]))
+        filtered_position = position + len(predicates)
+        insert_steps(framework, position, [
+            StepSpec(tool="filter_entries", args={"from_step": parent, **predicate})
+            for parent, predicate in enumerate(predicates, position)
+        ])
         redirect = {position: filtered_position}
         for downstream in steps[filtered_position:]:
             downstream.args = _remap_step_refs(
                 downstream.args, redirect, pattern=_COLLECTION_STEPREF_RE)
         framework.final_message = _remap_step_refs(
             framework.final_message, redirect, pattern=_COLLECTION_STEPREF_RE)
-        framework.runtime_step_cap = max(DEFAULT_MAX_STEPS, framework.runtime_step_cap) + 1
+        framework.runtime_step_cap = max(DEFAULT_MAX_STEPS, framework.runtime_step_cap) + len(predicates)
+        answers.append((steps[reader - 1], steps[filtered_position - 1]))
+    for reader, selected in answers:
+        _bind_selected_site_answer(framework, reader, selected)
 
 
 def _record_kind_form(framework: Framework, query: str,
@@ -7543,7 +7619,7 @@ def _record_kind_form(framework: Framework, query: str,
     try:
         raw = llm_call_fast(prompt_loader.get("sites_record_kind", i18n.current_lang()),
                             json.dumps({"request": request}, ensure_ascii=False),
-                            max_tokens=112)
+                            max_tokens=192)
         found = re.search(r"\{.*\}", str(raw or ""), re.S)
         label = json.loads(found.group()) if found else {}
     except Exception as exc:  # noqa: BLE001 -- a failed label asks nothing
@@ -7552,7 +7628,7 @@ def _record_kind_form(framework: Framework, query: str,
     if not isinstance(label, dict):
         return None
     if label.get("kind") == "named":
-        _apply_site_person_selection(framework, request, label)
+        _apply_site_record_selection(framework, request, label)
     if label.get("kind") != "missing":
         return None
     from messages import get as _msg_get

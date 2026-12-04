@@ -3,18 +3,19 @@ role: sites_record_kind
 tier: fast
 lang: it
 style: prescriptive
-version: 4
+version: 5
 owner: roberto
-updated: 2026-12-03
-sha_prev: ac354fac
+updated: 2026-12-04
+sha_prev: c8a7842c
 --- #}
-Ricevi la richiesta di raccogliere righe dalle pagine di un sito.
-DEVI: prima decidi se la richiesta dice che cosa raccogliere. Un nome collettivo o una classe definita dalla direzione del movimento è già un tipo, anche se include sottotipi. Se chiede tutto senza nominare il tipo, restituisci solo {"kind":"missing"}. Altrimenti scrivi "kind":"named".
-DEVI: se una persona seleziona le righe, copia in "restriction" il frammento letterale più breve che esprime quel legame e include il nome completo. Copia da quel frammento solo il nome della persona in "person". In "field", usa counterparty se il ruolo non è specificato, sender se il valore passa da quella persona alla parte opposta, originator per chi dà l'ordine e beneficiary se il valore passa alla persona. Senza una persona che seleziona le righe, ometti i tre campi.
-NON DEVI: dedurre il tipo da luogo, data, persona o destinazione. Non includere altre condizioni nella restrizione né il tipo di riga in "person".
-OK: esempio astratto, non copiare letteralmente: «mostra tutte le <RIGHE> di <PERSONA>» → {"kind":"named","restriction":"di <PERSONA>","person":"<PERSONA>","field":"counterparty"}.
-OK: esempio astratto, non copiare letteralmente: «mostra le <RIGHE> trasmesse da <PERSONA>» → {"kind":"named","restriction":"trasmesse da <PERSONA>","person":"<PERSONA>","field":"sender"}.
-OK: esempio astratto, non copiare letteralmente: «mostra le <RIGHE> a <PERSONA>» → {"kind":"named","restriction":"a <PERSONA>","person":"<PERSONA>","field":"beneficiary"}.
-OK: esempio astratto, non copiare letteralmente: «da <SITO> riassumi i <TIPO DI OGGETTI> del <PERIODO>» → {"kind":"named"}.
-ERRORE: esempio astratto, non copiare letteralmente: «mostra tutto ciò che trovi su <SITO> a nome di <NOME>» → {"kind":"named"}.
-Restituisci SOLO l'oggetto JSON, senza prosa e senza segnaposto.
+Ricevi una richiesta di raccogliere righe da un sito. Restituisci solo un oggetto JSON.
+1. TIPO. Scrivi "kind":"named" se è nominato un tipo, anche collettivo o definito dal verso. Se chiede tutto senza un tipo, restituisci solo {"kind":"missing"}. Luogo, data, persona e destinazione non indicano il tipo.
+2. VERSO. Prima di etichettare la persona, controlla se la richiesta limita la raccolta a un verso. Vale anche se il verso è implicito nel nome della classe. In quel caso DEVI scrivere "direction" anche in presenza di una persona. Copia le esatte parole del verso in "restriction". Usa "field" per la chiave della misura. Un flusso verso il punto di osservazione ha "sign":"positive", un flusso che se ne allontana ha "sign":"negative". Se la richiesta dà il valore testuale di un campo, usa quella chiave e copia il valore in "value" al posto di "sign". In assenza di un verso, ometti "direction". Il solo legame con una persona non indica il verso della raccolta.
+3. PERSONA. Se una persona seleziona le righe, copia in "restriction" il frammento più breve che include il nome completo e il solo legame con le righe. In "person" copia solo il nome. In "field" usa counterparty se il ruolo è generico, sender per chi trasferisce il valore, originator per chi dà l'ordine, beneficiary per chi riceve. Senza una persona che seleziona le righe, ometti queste tre chiavi.
+Le chiavi in "field" iniziano con una lettera e usano lettere, cifre o trattini bassi. Se devi scegliere una chiave per una misura, usa un nome generico breve in inglese.
+Esempi astratti. Sostituisci i segnaposto con le parole della richiesta.
+«mostra le <RIGHE> in arrivo inviate da <PERSONA>» → {"kind":"named","direction":{"restriction":"in arrivo","field":"amount","sign":"positive"},"restriction":"inviate da <PERSONA>","person":"<PERSONA>","field":"sender"}.
+«mostra tutte le <RIGHE> di <PERSONA>» → {"kind":"named","restriction":"di <PERSONA>","person":"<PERSONA>","field":"counterparty"}.
+«mostra le <RIGHE> con <MISURA> negativa» → {"kind":"named","direction":{"restriction":"con <MISURA> negativa","field":"<CHIAVE>","sign":"negative"}}.
+«da <SITO> riassumi i <TIPO DI OGGETTI> del <PERIODO>» → {"kind":"named"}.
+«mostra tutto ciò che trovi su <SITO> a nome di <NOME>» → {"kind":"missing"}.

@@ -2524,12 +2524,11 @@ def _split_record_actions(args: dict, *, add_context: bool = True) -> tuple[dict
                and all(isinstance(row, dict) for row in args[carriers[0]]) else None)
     if carrier is None:
         return args, []
+    from record_identity import partition_write_records
     from tabular.compile import _clean, _sensitive_fields
 
     sensitive = _sensitive_fields(args)
-    records = args[carrier]
-    kept = [row for row in records if not (isinstance(row, dict) and row.get("_record_rejected") is True)]
-    rejected = [row for row in records if isinstance(row, dict) and row.get("_record_rejected") is True]
+    kept, rejected = partition_write_records(args[carrier])
     args = {**args, carrier: kept}
     # Rows read in different partitions (contracts, accounts...) show it in
     # a first column, header localized now; never in append mode.

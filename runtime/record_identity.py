@@ -411,7 +411,10 @@ def _unscoped_identifier_claims(record: dict) -> set[tuple[str, str]]:
     stay values. Alone such a claim never identifies anything.
     """
     claims = set()
-    for fact in record.get("_record_facts") or []:
+    facts = record.get("_record_facts")
+    if not isinstance(facts, (list, tuple)):
+        return claims
+    for fact in facts:
         if not isinstance(fact, dict) or _valid_scope(fact.get("scope")):
             continue
         field, value = fact.get("field"), fact.get("value")
@@ -547,8 +550,10 @@ def _evidence_fields(record: dict) -> dict:
     misplaced date, not an identifier: it says nothing more about identity.
     """
     public = _public(record)
-    claimed = {fact.get("field") for fact in record.get("_record_facts") or []
-               if isinstance(fact, dict) and fact.get("role") == "identifier"}
+    facts = record.get("_record_facts")
+    claimed = {fact["field"] for fact in facts
+               if isinstance(fact, dict) and fact.get("role") == "identifier"
+               and isinstance(fact.get("field"), str)} if isinstance(facts, (list, tuple)) else set()
     misplaced = set()
     for field in claimed:
         value = public.get(field)
@@ -930,6 +935,20 @@ def merge_observed_identifiers(records: list[dict], *, source_key: str = "_sourc
 
 def claims_identity(record: dict) -> bool:
     return _claims_identity(record)
+
+
+def partition_write_records(records: list) -> tuple[list, list[dict]]:
+    """Honor a producer's rejection only when the selected rows carry an owned identifier."""
+    kept, rejected = [], []
+    for row in records:
+        if (isinstance(row, dict) and row.get("_record_rejected") is True
+                and not row.get("_record_shared_code") and not claims_identity(row)):
+            rejected.append(row)
+        else:
+            kept.append(row)
+    if rejected and any(isinstance(row, dict) and claims_identity(row) for row in kept):
+        return kept, rejected
+    return records, []
 
 
 def unidentified_absorbed(records: list[dict]) -> int:

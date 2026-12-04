@@ -290,6 +290,8 @@ def compile_workbook(source, spec: dict | None, capabilities: Capabilities, *, m
     ``sheets`` envelopes paired with the corresponding ``spec.sheets``.
     The explicit ``locale`` governs numeric strings; no value guesses it.
     """
+    from record_identity import partition_write_records
+
     spec = spec or {}
     if not isinstance(spec, dict):
         raise TableError("invalid_spec")
@@ -321,9 +323,7 @@ def compile_workbook(source, spec: dict | None, capabilities: Capabilities, *, m
         raw = table.get("values", table.get("entries", []))
         if not isinstance(raw, list):
             raise TableError("invalid_rows")
-        # Rows the producer rejected stay out of the data, declared in Notes.
-        rejected = [row for row in raw if isinstance(row, dict) and row.get("_record_rejected") is True]
-        raw = [row for row in raw if not (isinstance(row, dict) and row.get("_record_rejected") is True)]
+        raw, rejected = partition_write_records(raw)
         explicit = table_spec.get("column_specs") or []
         if not isinstance(explicit, list) or any(not isinstance(item, dict) for item in explicit):
             raise TableError("invalid_column_specs")

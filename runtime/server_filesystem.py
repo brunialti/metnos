@@ -134,6 +134,7 @@ def search(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
         items.extend(page["entries"])
         more = page.get("more") is True
     from backends.files.local import _extension_for, _kind_for, _mime_for
+    from record_dates import observed_field
     items.sort(key=lambda item: (item["name"].casefold(), item["path"]))
     entries = []
     for item in items[:wanted]:
@@ -146,6 +147,7 @@ def search(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
     counted = found.get("counted") is True
     truncated = more or found.get("unseen") is True
     result = {"ok": True, "entries": entries, "matches": [entry["path"] for entry in entries],
+              "entry_field_roles": [observed_field("mtime", epoch_seconds=True)],
               "ok_count": len(entries), "fail_count": len(skipped), "failed": skipped,
               "metadata": {"base_path": request["path"], "patterns": request["name_patterns"],
                            "recursive": request["recursive"], "case_sensitive": request["case_sensitive"],

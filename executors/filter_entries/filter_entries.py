@@ -34,6 +34,8 @@ import fnmatch
 import os
 import re
 import sys
+import unicodedata
+from math import inf
 from pathlib import Path
 from uuid import uuid4
 
@@ -84,9 +86,41 @@ def _as_number(value):
     if isinstance(value, (int, float)):
         return float(value)
     try:
-        return float(str(value).strip().replace(",", "."))
+        return float(str(value).strip().replace(",", ".").replace("−", "-"))
     except ValueError:
         return None
+
+
+def _fold_text(value):
+    return unicodedata.normalize("NFC", value.casefold())
+
+
+_PERSON_JOINERS = str.maketrans({"’": "'", "‐": "-", "‑": "-"})
+_PERSON_BREAKS = re.compile(r"[/;|&\n\r()\[\]{}<–—>]")
+
+
+def _person_words(value):
+    text = _fold_text(value).translate(_PERSON_JOINERS)
+    text = "".join(char if char.isalnum() or char in "'-"
+                   or unicodedata.category(char).startswith("M") else " " for char in text)
+    return [word for token in text.split() if (word := token.strip("'-"))]
+
+
+def _matches_person(value, expected):
+    if not isinstance(value, str):
+        return False
+    width = len(expected)
+    for part in _PERSON_BREAKS.split(value):
+        names = part.split(",")
+        # A comma can separate the two parts of one complete name.
+        if len(names) == 2 and sorted(_person_words(part)) == expected:
+            return True
+        for name in names:
+            words = _person_words(name)
+            if any(sorted(words[start:start + width]) == expected
+                   for start in range(len(words) - width + 1)):
+                return True
+    return False
 
 
 def _parse_iso_to_epoch(s):
@@ -282,7 +316,7 @@ def _invoke(args):
     where_contains = args.get("where_contains")
     where_glob = args.get("where_glob")
     where_name = args.get("where_name")
-    where_name_words = sorted(where_name.casefold().split()) if isinstance(where_name, str) else []
+    where_name_words = sorted(_person_words(where_name)) if isinstance(where_name, str) else []
     if where_name is not None and not where_name_words:
         return {
             "ok": False,
@@ -290,6 +324,18 @@ def _invoke(args):
             "error_code": "invalid_where_name",
             "error": _msg("ERR_ARG_MISSING", arg="where_name"),
         }
+    where_direction = args.get("where_direction")
+    where_sign = where_exact = None
+    if where_direction is not None:
+        if isinstance(where_direction, dict):
+            if where_direction.keys() == {"sign"} and where_direction["sign"] in ("positive", "negative"):
+                where_sign = where_direction["sign"]
+            elif where_direction.keys() == {"value"} and isinstance(where_direction["value"], str):
+                where_exact = _fold_text(where_direction["value"].strip())
+        if where_sign is None and not where_exact:
+            return {"ok": False, "error_class": "invalid_input", "error_code": "invalid_where_direction",
+                    "error": _msg("ERR_ARG_INVALID", arg="where_direction",
+                                  reason=str(where_direction)[:80])}
     where_regex_str = args.get("where_regex")
     where_regex_re = None
     if where_regex_str:
@@ -343,7 +389,7 @@ def _invoke(args):
             where_max = _number
     _has_where_str_op = any(x is not None for x in (
         where_starts_with, where_ends_with, where_contains, where_glob,
-        where_regex_str, where_min, where_max, where_name))
+        where_regex_str, where_min, where_max, where_name, where_direction))
     # A test on a text with no field named is a test on the name of the
     # record, when the records carry exactly one field that names them.
     if not where_field and any(x is not None for x in (
@@ -451,8 +497,9 @@ def _invoke(args):
                 instant = observed_dates.check(where_field, e)
                 if instant is None:
                     return False
-            if where_name is not None and (
-                    not isinstance(v, str) or sorted(v.casefold().split()) != where_name_words):
+            if where_name is not None and not _matches_person(v, where_name_words):
+                return False
+            if where_exact is not None and (not isinstance(v, str) or _fold_text(v.strip()) != where_exact):
                 return False
             if where_present is not None:
                 is_present = v is not None and v != ""
@@ -502,11 +549,15 @@ def _invoke(args):
             if where_ends_with is not None:
                 if not v_lower.endswith(str(where_ends_with).lower()):
                     return False
-            if where_min is not None or where_max is not None:
-                number = _as_number(v)
+            if where_min is not None or where_max is not None or where_sign is not None:
+                if where_sign is not None and type(v) is bool:
+                    return False
+                number = v if where_sign is not None and type(v) is int else _as_number(v)
                 if (number is None
                         or (where_min is not None and number < where_min)
-                        or (where_max is not None and number > where_max)):
+                        or (where_max is not None and number > where_max)
+                        or (where_sign == "positive" and not 0 < number < inf)
+                        or (where_sign == "negative" and not -inf < number < 0)):
                     return False
             if where_contains is not None:
                 if str(where_contains).lower() not in v_lower:
@@ -603,7 +654,7 @@ def _invoke(args):
             },
         },
     }
-    if where_name is not None:
+    if where_name is not None or where_direction is not None:
         result["used"] = len(filtered)
     if exclusions := observed_dates.exclusions():
         result["date_exclusions"] = exclusions
