@@ -282,13 +282,8 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
     return result
 
 
-def merge_extracted_views(records: list[dict]) -> tuple[list[dict], int]:
-    """Merge complete 1:1 extractions of broker-associated views only.
-
-    Missing, failed, capped or multi-record views leave their group intact.
-    A relationship cannot override contradictory qualified self-identifiers.
-    Otherwise prefer detail values, preserving every observation and conflict.
-    """
+def complete_view_groups(records: list[dict]) -> list[list[int]]:
+    """Find complete 1:1 extractions of broker-associated views."""
     groups: dict[str, list[int]] = {}
     for index, record in enumerate(records):
         meta = record.get("_source_record_view")
@@ -298,7 +293,7 @@ def merge_extracted_views(records: list[dict]) -> tuple[list[dict], int]:
                 and type(meta.get("source_count")) is int
                 and meta["source_count"] > 1):
             groups.setdefault(meta["group"], []).append(index)
-    replacements, removed = {}, set()
+    complete = []
     for indexes in groups.values():
         views = [records[i]["_source_record_view"] for i in indexes]
         if (any(v.get("single") is not True for v in views)
@@ -306,6 +301,19 @@ def merge_extracted_views(records: list[dict]) -> tuple[list[dict], int]:
                 or any(v.get("source_count") != len(views) for v in views)
                 or sum(v.get("rank") == 1 for v in views) != 1):
             continue
+        complete.append(indexes)
+    return complete
+
+
+def merge_extracted_views(records: list[dict], groups: list[list[int]] | None = None) -> tuple[list[dict], int]:
+    """Merge complete 1:1 extractions of broker-associated views only.
+
+    Missing, failed, capped or multi-record views leave their group intact.
+    A relationship cannot override contradictory qualified self-identifiers.
+    Otherwise prefer detail values, preserving every observation and conflict.
+    """
+    replacements, removed = {}, set()
+    for indexes in complete_view_groups(records) if groups is None else groups:
         conflicts = set().union(*(conflicting_fields(records[i], records[j])
                                   for i, j in combinations(indexes, 2)))
         if conflicting_self_identifier_fields([records[i] for i in indexes]):

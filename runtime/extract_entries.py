@@ -2407,11 +2407,14 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                 break
 
     out = _fill_gaps(out)
-    from record_identity import complete_identifier_facts_across
-    out = complete_identifier_facts_across(out, source_texts)
-    from sites_collection_sources import merge_extracted_views
-    out, merged_views = merge_extracted_views(out)
-    from record_identity import claims_identity, merge_observed_identifiers, unidentified_absorbed
+    from record_identity import (complete_identifier_facts_across, merge_observed_identifiers,
+                                 missing_identity_rows, release_shared_identifiers, unidentified_absorbed)
+    from sites_collection_sources import complete_view_groups, merge_extracted_views
+    view_groups = complete_view_groups(out)
+    proven_views = {index: group[0] for group in view_groups for index in group}
+    out = complete_identifier_facts_across(
+        release_shared_identifiers(out, proven_views=proven_views), source_texts)
+    out, merged_views = merge_extracted_views(out, view_groups)
     complete = collection_complete and all(record.get("_source_complete", True) for record in out)
     out, merged_identifiers, suspected_duplicates = merge_observed_identifiers(
         out, source_key="_record_source", complete=complete)
@@ -2420,13 +2423,11 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     # Where the requested records carry a unique identifier, a row still
     # without one after the merges is rejected; the writer declares it with
     # its values. Without identifiers, equal rows coexist (Roberto, 20/10/2026).
-    absorbed_rows = rejected_rows = 0
-    if any(claims_identity(record) for record in out):
-        absorbed_rows = unidentified_absorbed(out)
-        for record in out:
-            if not claims_identity(record) and not record.get("_record_shared_code"):
-                record["_record_rejected"] = True
-                rejected_rows += 1
+    absorbed_rows = unidentified_absorbed(out)
+    missing_identity = missing_identity_rows(out)
+    rejected_rows = len(missing_identity)
+    for index in missing_identity:
+        out[index]["_record_rejected"] = True
     for record in out:
         record.pop("_observation", None)
         record.pop("_source_complete", None)

@@ -83,6 +83,10 @@ def _identifier_matches(value: str):
             yield match, code
 
 
+def _literal_code(value: str) -> str | None:
+    return next((code for match, code in _identifier_matches(value) if match.group() == value), None)
+
+
 def _value_evidence(value) -> tuple[set[str], set[str]]:
     if not isinstance(value, str):
         return {repr(value)}, set()
@@ -225,12 +229,13 @@ def complete_identifier_facts(records: list[dict], source_text: str) -> list[dic
     not another record's value. Annotated records are never changed.
     """
     references = []
-    for record in records:
+    for record in release_shared_identifiers(records):
         for fact in record.get("_record_facts") or ():
             if (isinstance(fact, dict) and fact.get("role") == "identifier"
                     and fact.get("owner") == "self" and isinstance(fact.get("value"), str)
                     and isinstance(fact.get("quote"), str) and fact["value"] in fact["quote"]
-                    and fact.get("value") == record.get(fact.get("field"))):
+                    and fact.get("value") == record.get(fact.get("field"))
+                    and _literal_code(fact["value"])):
                 references.append(fact)
     if not references or not isinstance(source_text, str):
         return records
@@ -253,8 +258,7 @@ def complete_identifier_facts(records: list[dict], source_text: str) -> list[dic
                     or (field, value) in taken or not any(ch.isdecimal() for ch in value)
                     or (not before.strip() and (
                         _code_shape(value) != _code_shape(reference["value"])
-                        or not any(match.group() == value
-                                   for match, _code in _identifier_matches(value))))):
+                        or not _literal_code(value)))):
                 continue
             quote = _literal_quote_span(before + value, source_text)
             if quote is None:
@@ -283,8 +287,7 @@ def complete_identifier_facts_across(records: list[dict], texts: dict) -> list[d
                     and fact.get("owner") == "self" and isinstance(fact.get("field"), str)
                     and isinstance(fact.get("value"), str)
                     and fact["value"] == record.get(fact["field"])
-                    and any(match.group() == fact["value"]
-                            for match, _code in _identifier_matches(fact["value"]))):
+                    and _literal_code(fact["value"])):
                 shapes.add((fact["field"], _code_shape(fact["value"])))
                 taken.add((fact["field"], fact["value"]))
     if not shapes:
@@ -302,7 +305,7 @@ def complete_identifier_facts_across(records: list[dict], texts: dict) -> list[d
             if (not isinstance(value, str) or not value.strip() or (field, value) in taken
                     or any(f.get("field") == field for f in facts)
                     or _code_shape(value) != shape
-                    or not any(match.group() == value for match, _code in _identifier_matches(value))
+                    or not _literal_code(value)
                     or _literal_quote_span(value, text) is None):
                 continue
             record = {**deepcopy(record), "_record_facts": [*deepcopy(facts), {
@@ -326,8 +329,10 @@ def _qualified_identifier_facts(record: dict):
         if (fact.get("owner") == "self" and fact.get("role") == "identifier"
                 and _valid_scope(scope) and valid_reference(fact.get("source"))
                 and isinstance(field, str) and not field.startswith("_")
-                and isinstance(record.get(field), str)
-                and isinstance(value, str) and value and value == record[field]):
+                and isinstance(value, str) and value == record.get(field)
+                # Short numeric codes can identify a row within producer scope.
+                and (_literal_code(value) or (value.isdecimal() and len(value) < 6
+                                              and not _period(value)))):
             yield fact
 
 
@@ -422,7 +427,7 @@ def _unscoped_identifier_claims(record: dict) -> set[tuple[str, str]]:
                 and valid_reference(fact.get("source"))
                 and isinstance(field, str) and not field.startswith("_")
                 and isinstance(value, str) and value and record.get(field) == value
-                and any(match.group() == value for match, _code in _identifier_matches(value))):
+                and _literal_code(value)):
             claims.add((field, value))
     return claims
 
@@ -764,15 +769,6 @@ def _different_records(first: dict, second: dict) -> bool:
     return conflicts >= (1 if same_source else 2)
 
 
-def _distinct_records(records: list[dict]) -> int:
-    """How many different records these are: one reading of each counts."""
-    representatives = []
-    for record in records:
-        if all(_different_records(record, other) for other in representatives):
-            representatives.append(record)
-    return len(representatives)
-
-
 def _one_document(records: list[dict]) -> bool:
     """Rows agreeing on a date and on an amount are lines of one document: the
     code they share is its number, however many lines it has (Roberto,
@@ -794,35 +790,70 @@ def _line_codes_differ(records: list[dict], conflicts: set) -> bool:
                for field in conflicts & codes)
 
 
-def _release_shared_codes(records: list[dict]) -> list[dict]:
-    """A value claimed as the own identifier of three or more records that
-    differ from each other is a code they share (a customer or supply
-    number), not theirs: those claims become context and the rows stay
-    ordinary rows, neither merged nor declared invalid by that value."""
+def release_shared_identifiers(records: list[dict], *, proven_views: dict[int, int] | None = None) -> list[dict]:
+    """Check a claimed code against every row that carries it in that field."""
+    views = proven_views or {}
+
+    def different(i: int, j: int) -> bool:
+        return views.get(i, i) != views.get(j, j) and _different_records(records[i], records[j])
+
+    claimed = {}
+    for index, record in enumerate(records):
+        for field, value in _identity_claims(record):
+            claimed.setdefault((field, _literal_code(value) or value), set()).add(index)
+    if not claimed:
+        return records
+    fields = {field for field, _code in claimed}
     holders = {}
     for index, record in enumerate(records):
         if _is_mention(record):
             continue
-        claims = ({(fact["field"], fact["value"]) for fact in _qualified_identifier_facts(record)}
-                  | _unscoped_identifier_claims(record))
-        for claim in claims:
-            holders.setdefault(claim, []).append(index)
-    shared = {claim for claim, members in holders.items()
-              if len(members) >= _SHARED_CODE_RECORDS
-              and _distinct_records([records[i] for i in members]) >= _SHARED_CODE_RECORDS
-              and not _one_document([records[i] for i in members])}
+        for field in fields:
+            value = record.get(field)
+            if isinstance(value, str):
+                key = field, _literal_code(value) or value
+                if key not in claimed:
+                    continue
+                # A literal cross-reference is a use of another row's code.
+                if index not in claimed[key] and any(
+                        isinstance(fact, dict) and fact.get("owner") == "reference"
+                        and fact.get("role") == "identifier" and fact.get("field") == field
+                        and fact.get("value") == value and valid_reference(fact.get("source"))
+                        for fact in record.get("_record_facts") or ()):
+                    continue
+                holders.setdefault(key, []).append(index)
     released = list(records)
-    for claim in shared:
-        for index in holders[claim]:
-            record = released[index] if released[index] is not records[index] else deepcopy(records[index])
-            record["_record_facts"] = [
-                {**fact, "owner": "context"}
-                if (isinstance(fact, dict) and fact.get("owner") == "self"
-                    and fact.get("role") == "identifier"
-                    and (fact.get("field"), fact.get("value")) == claim) else fact
-                for fact in record.get("_record_facts") or []]
-            # An ordinary row, never one "without identifier" to reject.
-            record["_record_shared_code"] = True
+    for key, members in holders.items():
+        rows = [records[i] for i in members]
+        if len(rows) < 2 or _one_document(rows):
+            continue
+        owners = claimed[key]
+        representatives = []
+        for index in members:
+            if all(different(index, other) for other in representatives):
+                representatives.append(index)
+                if len(representatives) == _SHARED_CODE_RECORDS:
+                    break
+        # Two independent readings can disagree about one record. Two rows in
+        # one source with several differences, or a conflicting observation
+        # without the ownership claim, are evidence that the code is shared.
+        if len(representatives) < _SHARED_CODE_RECORDS and not any(
+                different(i, j)
+                and (i not in owners or j not in owners
+                     or (records[i].get("_record_source") == records[j].get("_record_source")
+                         and _conflicting_fields(records[i], records[j]) >= 2))
+                for i, j in combinations(members, 2)):
+            continue
+        field, _code = key
+        for index in members:
+            record = {**released[index], "_record_shared_code": True}
+            if index in owners:
+                record["_record_facts"] = [
+                    {**fact, "owner": "context"}
+                    if (isinstance(fact, dict) and fact.get("owner") == "self"
+                        and fact.get("role") == "identifier" and fact.get("field") == field
+                        and fact.get("value") == record[field]) else fact
+                    for fact in record.get("_record_facts") or []]
             released[index] = record
     return released
 
@@ -831,7 +862,7 @@ def merge_observed_identifiers(records: list[dict], *, source_key: str = "_sourc
                                complete: bool = True) -> tuple[list[dict], int, int]:
     """Merge unique scoped self-identifiers and compatible observations;
     incompatible witnesses stay in the provenance, their values declared."""
-    records = _release_shared_codes(records)
+    records = release_shared_identifiers(records)
     sources = [record.get(source_key) if isinstance(record.get(source_key), (str, int))
                and not isinstance(record.get(source_key), bool)
                and record.get(source_key) != "" else None for record in records]
@@ -850,14 +881,12 @@ def merge_observed_identifiers(records: list[dict], *, source_key: str = "_sourc
         # counted per account or list and repeat (universality review 21/10).
         fields = {("", fact["field"], fact["value"])
                   for fact in _qualified_identifier_facts(records[index])
-                  if any(match.group() == fact["value"]
-                         for match, _code in _identifier_matches(fact["value"]))} if keys else set()
+                  if _literal_code(fact["value"])} if keys else set()
         # The same own code under two field names is one identity too: lists
         # of one site may hold it in different fields (real run Fastweb
         # 9b8c8622, 10/11/2026: «numero» in one list, «descrizione» in
         # another, 13 rows for 11 invoices). Only a code joins, as above.
-        codes = {("", "", value) for _scope, _field, value in keys | fields
-                 if any(match.group() == value for match, _code in _identifier_matches(value))}
+        codes = {("", "", value) for _scope, _field, value in keys | fields if _literal_code(value)}
         for key in keys | fields | codes:
             holders.setdefault(key, []).append(index)
     parent = list(range(len(records)))
@@ -937,18 +966,29 @@ def claims_identity(record: dict) -> bool:
     return _claims_identity(record)
 
 
+def missing_identity_rows(records: list[dict]) -> list[int]:
+    """A field is characteristic when distinct owned codes cover most rows."""
+    claims = [_identity_claims(record) for record in records]
+    fields = {}
+    for row_claims in claims:
+        for field, value in row_claims:
+            fields.setdefault(field, set()).add(_literal_code(value) or value)
+    if not any(len(values) * 2 > len(records) and len(values) >= 2
+               for values in fields.values()):
+        return []
+    return [i for i, row in enumerate(records) if not claims[i] and not row.get("_record_shared_code")]
+
+
 def partition_write_records(records: list) -> tuple[list, list[dict]]:
-    """Honor a producer's rejection only when the selected rows carry an owned identifier."""
-    kept, rejected = [], []
-    for row in records:
-        if (isinstance(row, dict) and row.get("_record_rejected") is True
-                and not row.get("_record_shared_code") and not claims_identity(row)):
-            rejected.append(row)
-        else:
-            kept.append(row)
-    if rejected and any(isinstance(row, dict) and claims_identity(row) for row in kept):
-        return kept, rejected
-    return records, []
+    """Reassess producer rejections on just the records selected for writing."""
+    rows = [i for i, row in enumerate(records) if isinstance(row, dict)]
+    if not any(records[i].get("_record_rejected") is True for i in rows):
+        return records, []
+    selected = release_shared_identifiers([records[i] for i in rows])
+    rejected = {rows[i] for i in missing_identity_rows(selected)
+                if selected[i].get("_record_rejected") is True}
+    return ([row for i, row in enumerate(records) if i not in rejected],
+            [row for i, row in enumerate(records) if i in rejected])
 
 
 def unidentified_absorbed(records: list[dict]) -> int:
@@ -971,6 +1011,13 @@ def _own_identifiers(record: dict) -> set[tuple[str, str, str]]:
         return set()
     return qualified_identifiers(record) | {
         ("", field, value) for field, value in _unscoped_identifier_claims(record)}
+
+
+def _identity_claims(record: dict) -> set[tuple[str, str]]:
+    if _is_mention(record):
+        return set()
+    return ({(fact["field"], fact["value"]) for fact in _qualified_identifier_facts(record)}
+            | _unscoped_identifier_claims(record))
 
 
 def _claims_identity(record: dict) -> bool:
