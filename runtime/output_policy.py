@@ -310,7 +310,7 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
     # Discovery followed by content reading is one data pipeline. A literal
     # URL (or just entries.0.url) would silently discard the other results.
     # Bound the discovery output, not the text of its eventual summary.
-    page_count = ""
+    page_read = None
     search_pos = 0
     rebound = list(steps)
     for pos, step in enumerate(steps, start=1):
@@ -335,11 +335,18 @@ def normalize_terminal(framework, intent, query: str = "", catalog=None):
             rebound[pos - 1] = StepSpec(
                 tool=step.tool, args=args,
                 if_prev_entries_nonempty=step.if_prev_entries_nonempty)
-            page_count = _msg("MSG_WEB_PAGES_READ", count=f"${{step{pos}.ok_count}}",
-                              limit=limit, failed=f"${{step{pos}.fail_count}}") + "\n\n"
+            page_read = (pos, limit)
     final = framework.final_message or ""
-    if page_count and not final.startswith(page_count):
-        final = page_count + final
+    page_count = ""
+    if page_read:
+        pos, limit = page_read
+        count = f"${{step{pos}.ok_count}}"
+        page_count = _msg("MSG_WEB_PAGES_READ", count=count, limit=limit) + "\n\n"
+        if not final.startswith(page_count):
+            # Cached plans may still carry the previous generated heading.
+            previous = _msg("MSG_WEB_PAGES_READ_LEGACY", count=count, limit=limit,
+                            failed=f"${{step{pos}.fail_count}}") + "\n\n"
+            final = page_count + final.removeprefix(previous)
     if rebound != steps or final != framework.final_message:
         framework = Framework(
             steps=rebound, fillers=framework.fillers, final_message=final,

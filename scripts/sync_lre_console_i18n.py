@@ -52,6 +52,10 @@ TRANSLATIONS = {
         "Risultato non consegnato: nessuna conversazione o destinazione Telegram per il canale {channel}.",
         "Result not delivered: no conversation or Telegram destination for channel {channel}."),
     "MSG_WEB_PAGES_READ": (
+        "Pagine lette: {count} (limite {limit}).",
+        "Pages read: {count} (limit {limit})."),
+    # Match the generated heading in plans cached before S-132 R2.
+    "MSG_WEB_PAGES_READ_LEGACY": (
         "Pagine lette: {count} (limite {limit}). Pagine non lette: {failed}.",
         "Pages read: {count} (limit {limit}). Pages not read: {failed}."),
     "MSG_WEB_PAGES_DISCARDED": (

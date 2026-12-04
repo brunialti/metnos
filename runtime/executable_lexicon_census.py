@@ -343,7 +343,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'orchestration.py': ('994e8b997e911eb01caf02c9e048c6de165ce00079bfcd4d3eaf8a916832b1ee', (('comparison', 98), ('helper-argument', 4), ('iteration', 2), ('membership', 11))),
     'ordering_clause.py': ('733ceb4820d091074178e494a0b899ca3f3f23e0ee4150590f78204e83742b54', (('comparison', 27), ('prefix-suffix', 1))),
     'output_format.py': ('26890c3121f27cf156e8c5b36af86c828f7833cbf94cdba5b713b6b19798bcf1', (('comparison', 2),)),
-    'output_policy.py': ('43079e4dcca108d0ff6865658c189a1dc026c294dd4f09f6868a4ba98ea9ee54', (('comparison', 34), ('regex', 1))),
+    'output_policy.py': ('f5b34f21267421a87bef99151b7c30b14996d11d875106d01025fa9c688a8a09', (('comparison', 34), ('regex', 1))),
     'paired_device_arg_resolver.py': ('cd4703ea17ef7756b1b31dd403937bfd442dd81b40522bc9fd48d286bb6d3ce2', (('comparison', 2), ('regex', 1))),
     'pairing.py': ('f946cd1296455f11d183c09e3d89282f65280b92029eaeba683ed046629fc961', (('comparison', 12), ('helper-argument', 1))),
     'parallel_walk.py': ('242fc2bc9168b8be43330bd613060debaa4cc28d88cddeaa60ad45f63ae51ab9', (('comparison', 1),)),
