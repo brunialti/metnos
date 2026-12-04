@@ -251,6 +251,9 @@ Importing an old event does not restore expired records. Old JSONL files
 are imported in bounded batches, with a warning while unread bytes remain;
 the new collector does not append to them. Cumulative health counters remain
 separate from analytical records.</p>
+<p>When running collectors record at least two write errors, Monitor displays
+a warning. If maintenance during a read also encounters a SQLite error, the
+page displays the data already saved.</p>
 
 <h1 id="cap4">4. The static HTML snapshot</h1>
 

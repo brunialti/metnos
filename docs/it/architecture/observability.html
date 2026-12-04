@@ -262,6 +262,9 @@ vecchio evento importato non ripristina dati gi&agrave; scaduti. I vecchi
 JSONL vengono importati in gruppi limitati, con un avviso finch&eacute;
 rimangono byte da acquisire; il nuovo raccoglitore non li incrementa.
 I contatori cumulativi di salute rimangono separati dai dati analitici.</p>
+<p>Quando i raccoglitori in esecuzione registrano almeno due errori di
+scrittura, il Monitor mostra un avviso. Se anche la manutenzione durante la
+lettura incontra un errore SQLite, la pagina mostra i dati già salvati.</p>
 
 <h1 id="cap4">4. Il rendiconto HTML statico</h1>
 

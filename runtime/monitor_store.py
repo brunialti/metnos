@@ -945,13 +945,15 @@ class MonitorIndex:
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
         acquired = [item.get("latest_event_at") for item in collectors if item.get("latest_event_at")]
+        active = [item for item in collectors if item["alive"] is True and not item.get("stopped")]
         history_truncated = len(paths) > 256
         return {"invalid_lines": row[0], "truncations": row[1],
                 "latest_event_at": max(acquired) if acquired else latest,
                 "revision": self.connection.execute("SELECT revision FROM meta").fetchone()[0],
                 "collectors": collectors, "stale": any(item["stale"] for item in collectors),
                 "collector_history_truncated": history_truncated,
-                "available": any(item["alive"] is True and not item.get("stopped") for item in collectors),
+                "available": bool(active),
+                "active_write_errors": sum(count(item.get("write_errors")) or 0 for item in active),
                 "dropped_events": (sum(count(item.get("dropped_events")) or 0 for item in collectors)
                                    if collectors and not history_truncated else None),
                 "write_errors": (sum(count(item.get("write_errors")) or 0 for item in collectors)

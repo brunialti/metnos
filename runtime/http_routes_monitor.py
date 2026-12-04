@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import logging
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
@@ -79,7 +80,16 @@ def _read(query, view, request_id=None):
                 not all(isinstance(key, str) and len(key) <= 1024 for key in selected)):
             raise ValueError("invalid_series_selection")
     with MonitorIndex() as index:
-        ingest = index.ingest(index.legacy_paths())
+        health = None
+        try:
+            ingest = index.ingest(index.legacy_paths())
+        except sqlite3.OperationalError:
+            # A failing write also affects maintenance done at the start of a read.
+            health = index.health()
+            if health["active_write_errors"] < 2:
+                raise
+            log.debug("Monitor maintenance failed; reading saved data", exc_info=True)
+            ingest = {}
         detail = index.get_request(request_id) if request_id else None
         if request_id and detail is None:
             return {"detail_expired": True} if index.request_detail_expired(request_id) else None
@@ -95,7 +105,7 @@ def _read(query, view, request_id=None):
         result["filters"] = {**page["filters"], "period": period,
                              "origin": page["filters"].get("origin", ""),
                              "model_grouping": grouping}
-        result["health"] = index.health()
+        result["health"] = health if health is not None else index.health()
         result["health"]["ingest"] = ingest
         result["health"]["truncated"] = False
         result["latest_event_at"] = result["health"]["latest_event_at"]

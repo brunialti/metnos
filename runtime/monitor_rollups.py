@@ -189,7 +189,7 @@ def unattested_error(status, reported):
     return f"({status} IN ('error','timeout','cancelled') AND COALESCE({reported},'')='')"
 
 
-def _merge_histograms(connection, select, params):
+def _merge_archived_histograms(connection, select, params):
     connection.execute(
         "INSERT INTO duration_histograms(kind,grain,started_at,scope,wall,active) " + select +
         " ON CONFLICT(kind,grain,started_at,scope) DO UPDATE SET "
@@ -210,7 +210,7 @@ def archive_expired(connection, detail_cutoff, *, has_detail):
             f"DELETE FROM {table} WHERE (grain={HOUR} AND started_at<:hourly) OR "
             f"(grain={DAY} AND started_at<:oldest)", params).rowcount
         archive_changed |= removed > 0
-    _merge_histograms(connection,
+    _merge_archived_histograms(connection,
         f"SELECT kind,{DAY},{_sql_floor('started_at', DAY)} AS day,scope,"
         "monitor_merge_histograms(wall),monitor_merge_histograms(active) FROM duration_histograms "
         f"WHERE grain={HOUR} AND started_at>=:oldest AND started_at<:hourly GROUP BY kind,day,scope", params)
@@ -259,7 +259,7 @@ def archive_expired(connection, detail_cutoff, *, has_detail):
         _merge(connection, f"{kind}_rollups",
                latest + f"SELECT {bucket},json_array({scope}) AS cohort,{payload} AS metrics,COUNT(*) {source} "
                "GROUP BY grain,bucket,cohort,metrics", params)
-        _merge_histograms(connection,
+        _merge_archived_histograms(connection,
             latest + f"SELECT '{kind}',{bucket},json_array({scope},{extra}) AS cohort,"
             f"monitor_histogram({wall}),monitor_histogram({active}) {source} "
             "GROUP BY grain,bucket,cohort", params)

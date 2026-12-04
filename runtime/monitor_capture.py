@@ -182,8 +182,8 @@ class Collector:
                     self.persisted_at = utc_now()
                     self.latest_event_at = max(row["recorded_at"] for row in valid)
                 if self.stopping.is_set() or time.monotonic() - last_health >= 2:
-                    self._health()
                     last_health = time.monotonic()
+                    self._health()
                     if not valid and not self.stopping.is_set() and self.writer is persist_normalized_events:
                         self.writer(self.directory / INDEX_NAME, ())
             except Exception:
@@ -191,6 +191,12 @@ class Collector:
                 self._lost(unwritten)
                 if self.write_errors == 1 or self.write_errors % 100 == 0:
                     log.exception("Monitor writer failed; query continues")
+                if not self.stopping.is_set() and time.monotonic() - last_health >= 2:
+                    last_health = time.monotonic()
+                    try:
+                        self._health()
+                    except Exception:
+                        log.debug("Monitor health update failed", exc_info=True)
             finally:
                 calls = sum(len(event.get("calls", ())) for event in batch)
                 if calls:

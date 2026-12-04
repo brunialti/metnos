@@ -4,6 +4,8 @@
 {% if monitor.percentiles_unavailable|default(false) %}<p class="monitor-note">{{ msg('UI_MONITOR_PERCENTILES_UNAVAILABLE') }}</p>{% endif %}
 {% if monitor.health.get('ingest', {}).get('pending_bytes', 0) > 0 %}<p class="callout warn" role="status">{{ msg('UI_MONITOR_IMPORT_PENDING') }}</p>{% endif %}
 {% if monitor.health.available is defined and not monitor.health.available %}<p class="callout warn" role="status">{{ msg('UI_MONITOR_COLLECTOR_UNAVAILABLE') }}</p>{% endif %}
+{% set active_write_errors = monitor.health.active_write_errors|default(0) %}
+{% if active_write_errors >= 2 %}<p class="callout warn" role="status">{{ msg('UI_MONITOR_COLLECTOR_WRITE_ERRORS') }}: <strong>{{ m.number(active_write_errors) }}</strong></p>{% endif %}
 <div class="kpi-grid" aria-label="{{ msg('UI_MONITOR_SUMMARY') }}">
   {% if view == 'models' %}
   {% for metric,key in [('call_output_tps','UI_MONITOR_CALL_OUTPUT_SPEED'),('prefill_tps','UI_MONITOR_PREFILL'),('generation_tps','UI_MONITOR_GENERATION')] %}
@@ -32,7 +34,7 @@
 {% if monitor.health.dropped_events is defined or monitor.health.write_errors is defined %}
 <div class="monitor-quality" aria-label="{{ msg('UI_MONITOR_COLLECTION_HEALTH') }}">
   <span{% if monitor.health.dropped_events|default(0) %} class="warning"{% endif %}>{{ msg('UI_MONITOR_COLLECTOR_DROPPED_EVENTS') }}: <strong>{{ m.number(monitor.health.dropped_events) }}</strong></span>
-  <span{% if monitor.health.write_errors|default(0) %} class="warning"{% endif %}>{{ msg('UI_MONITOR_COLLECTOR_WRITE_ERRORS') }}: <strong>{{ m.number(monitor.health.write_errors) }}</strong></span>
+  {% if active_write_errors < 2 %}<span{% if monitor.health.write_errors|default(0) %} class="warning"{% endif %}>{{ msg('UI_MONITOR_COLLECTOR_WRITE_ERRORS') }}: <strong>{{ m.number(monitor.health.write_errors) }}</strong></span>{% endif %}
 </div>
 <p class="monitor-note">{{ msg('UI_MONITOR_COLLECTOR_COUNTERS_HELP') }}</p>
 {% endif %}
