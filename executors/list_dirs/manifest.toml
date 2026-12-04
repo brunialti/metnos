@@ -65,6 +65,15 @@ default     = "name"
 it = "Come ordinare la lista. 'name' = alfabetico (default), 'mtime' = più recente prima, 'size' = più grande prima."
 en = "How to sort the list. 'name' = alphabetical (default), 'mtime' = most recent first, 'size' = largest first."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [args.properties.max_results]
 type        = "integer"
 minimum     = 0
@@ -114,6 +123,8 @@ schema_inline = """
     mtime: str | null,
     mtime_epoch: number
   }>,
+  entry_field_roles?: Array<{field: str, roles: Array<str>}>,
+  date_exclusions?: object,
   ok_count: int,
   fail_count: int,
   failed: Array<{path: str, error_class: str, error_code: str, error: str}>,

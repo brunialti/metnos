@@ -38,6 +38,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from record_dates import merge_date_exclusions
+
 PARTITION_FIELD = "partition"
 # A ceiling of policy, not an argument: a wider request is refused with the
 # count, never served on its first values (§2.11).
@@ -514,6 +516,8 @@ def _part(policy: Mapping[str, Any], partition: str, observation: object) -> _Pa
     for key in _TRUNCATION_KEYS:
         if key in answer:
             summary[key] = answer[key]
+    if isinstance(answer.get("date_exclusions"), dict):
+        summary["date_exclusions"] = answer["date_exclusions"]
     return _Part(
         summary, rows_key, rows,
         tuple({**item, PARTITION_FIELD: partition} for item in lost),
@@ -586,6 +590,8 @@ def _finish(policy: Mapping[str, Any], parts: Sequence[_Part]) -> dict:
     roles = [part.roles for part in parts if part.roles is not None]
     if roles and all(role == roles[0] for role in roles):
         out["entry_field_roles"] = roles[0]
+    if exclusions := merge_date_exclusions(summary.get("date_exclusions") for summary in summaries):
+        out["date_exclusions"] = exclusions
     return out
 
 

@@ -457,9 +457,7 @@ def _entry_datetime(entry: dict):
                  parsedate_to_datetime(entry.get("date") or ""))
     except Exception:
         return None
-    # A Date header without a zone cannot be compared reliably.  IMAP already
-    # admitted it through the coarse SINCE filter, so retain it rather than
-    # silently losing a possibly relevant message.
+    # A Date header without a zone cannot be compared reliably.
     if value is None or value.tzinfo is None:
         return None
     return value
@@ -498,13 +496,17 @@ def _read_time_bounds(window, since, before, *, now):
     return lower, upper, bool(before)
 
 
-def _outside_time_bounds(entry, bounds):
+def _outside_time_bounds(entry, bounds, observed_dates=None):
     """Compare timestamps, independent of IMAP's server-local date buckets."""
     lower, upper, exclusive = bounds
     received = _entry_datetime(entry)
-    if received is None:
+    stamp = received.timestamp() if received is not None else None
+    if observed_dates is not None:
+        stamp = observed_dates.check("received_at", {"received_at": stamp})
+        if stamp is None:
+            return True
+    elif stamp is None:
         return False
-    stamp = received.timestamp()
     return ((lower is not None and stamp < lower.timestamp())
             or (upper is not None and (stamp >= upper.timestamp() if exclusive
                                         else stamp > upper.timestamp())))
@@ -588,6 +590,8 @@ def read(args: dict) -> dict:
     max_total = min(max_total, _MAX_TOTAL_CAP)
 
     window_now = _window_now()
+    from record_dates import ObservedDates, merge_date_exclusions, observed_field
+
     window_label = str(time_window) if time_window else None
     try:
         lower, upper, upper_exclusive = _read_time_bounds(
@@ -611,12 +615,19 @@ def read(args: dict) -> dict:
     deadline_hit = False
     accounts_read = 0
     read_accounts = []
+    date_reports = []
+    time_bounds = (lower, upper, upper_exclusive)
+    check_dates = lower is not None or upper is not None or len(accounts) > 1
 
     def _read_isolated(account):
         # Ogni worker possiede connessione e accumulatori propri: nessuna lista
         # condivisa e nessuna dipendenza dall'ordine di completamento.
         account_entries: list[dict] = []
         account_failed: list[dict] = []
+        observed_dates = ObservedDates({
+            "field_roles": [observed_field("received_at", epoch_seconds=True)],
+            "request_instant": args.get("request_instant", window_now.timestamp()),
+        }) if check_dates else None
         try:
             available = _read_one_account(
                 account, folder, max_results, unseen_only,
@@ -624,7 +635,7 @@ def read(args: dict) -> dict:
                 account_entries, account_failed, time_window,
                 from_contains, subject_contains, body_contains,
                 open_imap, parse_envelope,
-                time_bounds=(lower, upper, upper_exclusive),
+                time_bounds=time_bounds, observed_dates=observed_dates,
             )
         except Exception as exc:
             available = 0
@@ -636,7 +647,13 @@ def read(args: dict) -> dict:
                     reason=f"{type(exc).__name__}: {exc}",
                 ),
             })
-        return account_entries, account_failed, available or 0
+        if check_dates:
+            exact = [entry for entry in account_entries
+                     if not _outside_time_bounds(entry, time_bounds, observed_dates)]
+            available = max(len(exact), (available or 0) - (len(account_entries) - len(exact)))
+            account_entries = exact
+        return (account_entries, account_failed, available or 0,
+                observed_dates.exclusions() if observed_dates else {})
 
     # Fan-out solo quando il runtime ha assegnato >1 worker dalla policy
     # firmata. map_ordered ricompone sempre nell'ordine degli account e non
@@ -644,27 +661,15 @@ def read(args: dict) -> dict:
     from executor_workers import map_ordered
     account_results, skipped_indexes = map_ordered(
         _read_isolated, accounts, deadline_s=_READ_DEADLINE_S)
-    for _index, (account_entries, account_failed, available) in account_results:
+    for _index, (account_entries, account_failed, available, date_report) in account_results:
         entries.extend(account_entries)
         failed.extend(account_failed)
         available_total += available
+        date_reports.append(date_report)
         accounts_read += 1
         if not account_failed:
             read_accounts.append(accounts[_index])
     deadline_hit = bool(skipped_indexes)
-
-    # This also covers relative since/before, not just time_window. Unknown
-    # timestamps remain visible under the server-side coarse selection.
-    if (lower is not None or upper is not None) and entries:
-        exact_entries = []
-        excluded = 0
-        for entry in entries:
-            if _outside_time_bounds(entry, (lower, upper, upper_exclusive)):
-                excluded += 1
-                continue
-            exact_entries.append(entry)
-        entries = exact_entries
-        available_total = max(len(entries), available_total - excluded)
 
     # §2.1 «le piu' recenti PRIMA» GLOBALE su multi-account: senza, l'aggregazione
     # e' per-account (account1 tutto, poi account2...) → le mail recenti di un
@@ -693,6 +698,11 @@ def read(args: dict) -> dict:
         "accounts": accounts,
         "group_values": {"account": read_accounts},
     }
+    if entries:
+        out["entry_field_roles"] = [observed_field("date"), observed_field("received_at")]
+    date_report = merge_date_exclusions(date_reports)
+    if date_report:
+        out["date_exclusions"] = date_report
     if deadline_hit:
         # §2.7 truncation visibility: parziale onesto, non silenzioso.
         skipped = [accounts[index] for index in skipped_indexes]
@@ -732,7 +742,8 @@ def find(args: dict) -> dict:
 def _read_one_account(account, folder, max_results, unseen_only, since, before,
                       per_account_cap, page_size, entries, failed, time_window,
                       from_contains, subject_contains, body_contains,
-                      open_imap, parse_envelope, *, time_bounds=(None, None, False)):
+                      open_imap, parse_envelope, *, time_bounds=(None, None, False),
+                      observed_dates=None):
     try:
         conn = open_imap(account)
     except imaplib.IMAP4.error as e:
@@ -809,7 +820,7 @@ def _read_one_account(account, folder, max_results, unseen_only, since, before,
         ids = (data[0].split() if data and data[0] else [])
         available = len(ids)
         has_time_bounds = time_bounds[0] is not None or time_bounds[1] is not None
-        if time_window or has_time_bounds:
+        if time_window or has_time_bounds or observed_dates is not None:
             # The result limit must not become the coarse candidate limit:
             # newer messages outside BEFORE could otherwise hide every match.
             # Keep scanning bounded by the existing global read safety cap.
@@ -900,7 +911,7 @@ def _read_one_account(account, folder, max_results, unseen_only, since, before,
                 env.update({"uid": uid.decode() if isinstance(uid, bytes) else str(uid),
                             "account": account, "folder": folder,
                             "size": size if size is not None else 0})
-                if _outside_time_bounds(env, time_bounds):
+                if _outside_time_bounds(env, time_bounds, observed_dates):
                     excluded += 1
                     continue
                 entries.append(env)

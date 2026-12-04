@@ -47,6 +47,16 @@ items       = { type = "string" }
 it = "Path letterali esatti, senza glob `*`/`?`; es. ['/tmp/foo.jpg']. Non combinare con `from_step`."
 en = "Exact literal paths, without `*`/`?` globs; e.g. ['/tmp/foo.jpg']. Do not combine with `from_step`."
 
+[args.properties.field_roles]
+type = "array"
+items = { type = "object" }
+from_result_key = "entry_field_roles"
+runtime_resolved = true
+
+[args.properties.field_roles.description]
+it = "Metadati tipizzati dei campi prodotti allo step sorgente, forniti dal runtime."
+en = "Typed metadata for fields produced by the source step, supplied by the runtime."
+
 [args.properties.fields]
 type        = "array"
 items       = { type = "string" }
@@ -71,7 +81,7 @@ name = "network:http"
 hint = ["nominatim.openstreetmap.org"]
 
 [output]
-schema_inline = "{ ok: bool, entries: array, ok_count: integer, fail_count: integer, truncated?: bool, error?: string }"
+schema_inline = "{ ok: bool, entries: array, entry_field_roles?: array, ok_count: integer, fail_count: integer, truncated?: bool, error?: string }"
 
 [presentation]
 default_view = "list"

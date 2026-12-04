@@ -31,6 +31,7 @@ from backends._google_auth_common import (  # noqa: E402
 )
 from executor_helpers import IMAGE_EXTS  # noqa: E402
 from messages import get as _msg  # noqa: E402
+from record_dates import ObservedDates, observed_field  # noqa: E402
 import config as C  # noqa: E402
 
 # Workspace foto default (memoria feedback_default_photo_workspace).
@@ -338,6 +339,8 @@ def find(args: dict) -> dict:
     entries: list[dict] = []
     page_token = ""
     more_available = False
+    date_fields = [observed_field("created_at")]
+    dates = ObservedDates({**args, "field_roles": date_fields}) if year and not album_id else None
     # pageSize COSTANTE su TUTTE le pagine: con un pageToken l'API esige gli
     # stessi parametri della richiesta precedente (HTTP 400 «must use the same
     # parameters», visto live 10/7). Cap applicato client-side a valle.
@@ -357,7 +360,7 @@ def find(args: dict) -> dict:
             return {**err, "entries": [], "used": 0}
         d = data if isinstance(data, dict) else {}
         for m in d.get("items", []):
-            entries.append({
+            entry = {
                 "id": m.get("id", ""),
                 "filename": m.get("filename", ""),
                 "mime": m.get("mime", ""),
@@ -365,7 +368,9 @@ def find(args: dict) -> dict:
                 "width": m.get("width", 0),
                 "height": m.get("height", 0),
                 "album": album_name,
-            })
+            }
+            if dates is None or dates.check("created_at", entry) is not None:
+                entries.append(entry)
         page_token = d.get("nextPageToken", "")
         if len(entries) >= max_results:
             more_available = bool(page_token) or len(entries) > max_results
@@ -378,11 +383,14 @@ def find(args: dict) -> dict:
     out = {
         "ok": True,
         "entries": entries,
+        "entry_field_roles": date_fields,
         "used": len(entries),
         "images_source": "google_photos",
         # Stesso perimetro degli album (§2.8): solo foto caricate da Metnos.
         "message": _msg("MSG_GPHOTOS_APP_CREATED_ONLY"),
     }
+    if dates is not None and (report := dates.exclusions()):
+        out["date_exclusions"] = report
     if more_available:
         out["truncated"] = True
         out["truncated_what"] = "images"

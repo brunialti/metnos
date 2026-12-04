@@ -145,12 +145,22 @@ runtime_resolved = true
 it = "Implementazione backend del canale (es. 'metnos' per IMAP locale). Default per channel: email='metnos'. Plugin esterni futuri potranno aggiungere altri client."
 en = "Channel backend implementation (e.g. 'metnos' for local IMAP). Default per channel: email='metnos'. Future external plugins may add other clients."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [output]
 schema_inline = """
 {
   ok: bool,
   ok_count: int,
   fail_count: int,
+  date_exclusions?: object,
   partial?: bool,
   entries: Array<{
     uid: str,
@@ -164,6 +174,7 @@ schema_inline = """
     category_hints: Array<str>,
     size: int | null
   }>,
+  entry_field_roles?: Array<{field: str, roles: Array<str>}>,
   failed: Array<{ account: str, uid?: str, error: str }>,
   accounts: Array<str>,
   group_values?: { account: Array<str> },

@@ -38,6 +38,7 @@ from backends._google_auth_common import (  # noqa: E402
     auth_needs_inputs as _auth_needs_inputs,
 )
 from messages import get as _msg  # noqa: E402
+from record_dates import observed_field  # noqa: E402
 from spreadsheet_cells import (  # noqa: E402
     active_cell_count, header_records, neutralized_rows,
 )
@@ -398,6 +399,7 @@ def find(args: dict) -> dict:
     return {
         "ok": True,
         "entries": entries,
+        "entry_field_roles": [observed_field("modifiedTime")],
         "used": len(entries),
         "available_total": len(entries),
         "files_source": "google_workspace",

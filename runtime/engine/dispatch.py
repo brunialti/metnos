@@ -8974,6 +8974,8 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
       DispatchResult con final_text/kind + match_source per debug/telemetry.
     """
     t_start = time.time()
+    if runtime_ctx:
+        runtime_ctx = {"request_instant": t_start, **runtime_ctx}
     # Difesa §2.8/§7.9: un turno foto-upload SENZA testo arriva con query=None
     # (caso reale 25/6 sonda upload_fallthrough). Coerci a "" SUBITO così i
     # pre-stadi (decontaminazione/pool) non sollevano su None e lo short-circuit

@@ -39,6 +39,7 @@ from executor_workers import (  # noqa: E402
 from messages import get as _msg  # noqa: E402
 from parallel_walk import parallel_walk  # noqa: E402
 from path_alias import resolve_path_with_alias  # noqa: E402
+from record_dates import ObservedDates, observed_field  # noqa: E402
 
 
 _HASH_CHUNK_BYTES = 1024 * 1024
@@ -367,7 +368,8 @@ def _exact_duplicate_presentation(out: dict) -> dict | None:
     if not out.get("ok") or not out.get("source_complete"):
         return None
 
-    scanned = format_exact_integer(out.get("scanned_files", 0))
+    excluded = out.get("date_exclusions", {}).get("count", 0)
+    scanned = format_exact_integer(out.get("scanned_files", 0) - excluded)
     groups = int(out.get("duplicate_groups_count") or 0)
     if groups:
         text = _msg(
@@ -493,6 +495,16 @@ def invoke(args):
             "error": _msg("ERR_PATH_WRONG_TYPE", expected="directory",
                           actual="file", path=str(base)),
         }
+
+    entry_roles = [
+        {"field": "path", "roles": ["path", "duplicate"]},
+        {"field": "duplicate_of", "roles": ["path", "origin"]},
+    ]
+    for field, role in (("mtime", "duplicate"), ("duplicate_of_mtime", "origin")):
+        declaration = observed_field(field, epoch_seconds=True)
+        declaration["roles"][:0] = ["date", role]
+        entry_roles.append(declaration)
+    observed = ObservedDates({**args, "field_roles": entry_roles})
 
     recursive = bool(args.get("recursive", True))
     case_sensitive = bool(args.get("case_sensitive", False))
@@ -640,11 +652,13 @@ def invoke(args):
     newest_first = keep == "newest"
     groups: list[tuple[int, str, list[Path]]] = []
     for (size, digest), paths in by_hash.items():
-        if len(paths) > 1:
-            groups.append((size, digest, sorted(
-                paths, key=lambda p: (
-                    -_changed(p) if newest_first else _changed(p),
-                    str(p).casefold()))))
+        if len(paths) < 2:
+            continue
+        dated = [p for p in paths if
+                 observed.check("mtime", {"mtime": _changed(p) / 1e9}) is not None]
+        if len(dated) > 1:
+            groups.append((size, digest, sorted(dated, key=lambda p: (
+                -_changed(p) if newest_first else _changed(p), str(p).casefold()))))
     groups.sort(key=lambda group: (-group[0], group[1], str(group[2][0]).casefold()))
 
     relations: list[dict] = []
@@ -678,12 +692,7 @@ def invoke(args):
         "entries": entries,
         # Typed semantics for downstream tabular projection.  Field names are
         # an executor contract; presentation labels remain user/i18n text.
-        "entry_field_roles": [
-            {"field": "path", "roles": ["path", "duplicate"]},
-            {"field": "duplicate_of", "roles": ["path", "origin"]},
-            {"field": "mtime", "roles": ["date", "duplicate"]},
-            {"field": "duplicate_of_mtime", "roles": ["date", "origin"]},
-        ],
+        "entry_field_roles": entry_roles,
         "failed": failed,
         "scanned_files": scanned_files,
         "same_size_candidates": same_size_candidates,
@@ -717,6 +726,8 @@ def invoke(args):
             **({"alias_resolved": alias_note} if alias_note else {}),
         },
     }
+    if exclusions := observed.exclusions():
+        out["date_exclusions"] = exclusions
     # Il confronto indeciso resta un fallimento; il ramo saltato no.
     if not unresolved:
         apply_skipped_branches(out, skipped_branches, scanned_files)

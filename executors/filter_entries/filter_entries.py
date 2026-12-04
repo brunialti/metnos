@@ -41,6 +41,7 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     str(p / "runtime") for p in Path(__file__).resolve().parents
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
+from record_dates import ObservedDates  # noqa: E402
 from executor_helpers import run_stdio, date_text  # noqa: E402
 from time_window_parser import observed_date_period  # noqa: E402
 from tabular_records import merge_source_metadata  # noqa: E402
@@ -133,30 +134,26 @@ def _to_epoch(v):
 
 
 def _entry_window(e, field_start: str | None = None,
-                    field_end: str | None = None):
+                    field_end: str | None = None, observed_dates: ObservedDates | None = None):
     """Estrae (start_epoch, end_epoch) da una entry. Field-name esplicito
     o autodetect tra `_TIME_START_FIELDS`/`_TIME_END_FIELDS`. Se solo
     start (foto/file istantanei), end=start."""
     if not isinstance(e, dict):
         return None, None
-    s_val = None
-    if field_start:
-        s_val = e.get(field_start)
+    field_start = field_start or next((key for key in _TIME_START_FIELDS if e.get(key) is not None), None)
+    field_end = field_end or next((key for key in _TIME_END_FIELDS if e.get(key) is not None), None)
+    if observed_dates and field_start in observed_dates.fields:
+        s_epoch = observed_dates.check(field_start, e)
     else:
-        for k in _TIME_START_FIELDS:
-            if k in e and e[k] is not None:
-                s_val = e[k]; break
-    e_val = None
-    if field_end:
-        e_val = e.get(field_end)
-    else:
-        for k in _TIME_END_FIELDS:
-            if k in e and e[k] is not None:
-                e_val = e[k]; break
-    s_epoch = _to_epoch(s_val)
-    e_epoch = _to_epoch(e_val) if e_val is not None else s_epoch
+        s_epoch = _to_epoch(e.get(field_start))
     if s_epoch is None:
         return None, None
+    if observed_dates and field_end in observed_dates.fields and e.get(field_end) is not None:
+        e_epoch = observed_dates.check(field_end, e)
+        if e_epoch is None:
+            return None, None
+    else:
+        e_epoch = _to_epoch(e.get(field_end))
     if e_epoch is None or e_epoch < s_epoch:
         e_epoch = s_epoch
     return s_epoch, e_epoch
@@ -402,6 +399,11 @@ def _invoke(args):
             "entries": [],
         }
 
+    observed_dates = ObservedDates(args)
+    check_mtime = mtime_after is not None or mtime_before is not None
+    check_where_date = where_field in observed_dates.fields and bool(
+        where_periods or where_in or where_not_in or _has_where_str_op)
+
     def keep(e):
         nonlocal period_unreadable
         if not isinstance(e, dict):
@@ -430,20 +432,25 @@ def _invoke(args):
         # trasformazione artificiale (turn live 67d22e8c). ISO resta ammesso
         # per producer esterni; valori non interpretabili vengono esclusi in
         # modo deterministico quando un bound è richiesto.
-        mt = e.get("mtime_epoch")
-        if mt is None:
-            mt = e.get("mtime")
-        if mt is not None and not isinstance(mt, (int, float)):
-            try:
-                mt = float(mt)
-            except (TypeError, ValueError):
-                mt = _parse_iso_to_epoch(mt)
-        if mtime_after is not None and (mt is None or mt < mtime_after):
-            return False
-        if mtime_before is not None and (mt is None or mt > mtime_before):
-            return False
+        if check_mtime:
+            mtime_field = "mtime_epoch" if e.get("mtime_epoch") is not None else "mtime"
+            mt = e.get(mtime_field)
+            if mtime_field in observed_dates.fields:
+                mt = observed_dates.check(mtime_field, e)
+            elif mt is not None and not isinstance(mt, (int, float)):
+                try:
+                    mt = float(mt)
+                except (TypeError, ValueError):
+                    mt = _parse_iso_to_epoch(mt)
+            if (mt is None or (mtime_after is not None and mt < mtime_after)
+                    or (mtime_before is not None and mt > mtime_before)):
+                return False
         if where_field is not None:
             v = e.get(where_field)
+            if check_where_date:
+                instant = observed_dates.check(where_field, e)
+                if instant is None:
+                    return False
             if where_name is not None and (
                     not isinstance(v, str) or sorted(v.casefold().split()) != where_name_words):
                 return False
@@ -510,7 +517,11 @@ def _invoke(args):
             if where_regex_re is not None and not where_regex_re.search(v_str):
                 return False
             if where_periods is not None:
-                span = observed_date_period(v)
+                if check_where_date:
+                    day = _dt.datetime.fromtimestamp(instant, observed_dates.zone).date()
+                    span = (day, day)
+                else:
+                    span = observed_date_period(v)
                 if span is None:
                     period_unreadable += 1
                     return False
@@ -543,7 +554,7 @@ def _invoke(args):
             kept_temporal: list[dict] = []
             for e in filtered:
                 e_start, e_end = _entry_window(
-                    e, overlap_field_start, overlap_field_end,
+                    e, overlap_field_start, overlap_field_end, observed_dates,
                 )
                 if e_start is None:
                     continue  # no temporal info → exclude (deterministic)
@@ -594,6 +605,8 @@ def _invoke(args):
     }
     if where_name is not None:
         result["used"] = len(filtered)
+    if exclusions := observed_dates.exclusions():
+        result["date_exclusions"] = exclusions
     if period_unreadable:
         result.update(
             partial=True, truncated=True, truncated_what=_msg("MSG_OBJECT_ENTRIES"),

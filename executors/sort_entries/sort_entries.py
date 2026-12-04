@@ -34,7 +34,7 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
 from executor_helpers import run_stdio  # noqa: E402
-from record_dates import date_fields, holds_dates, instant  # noqa: E402
+from record_dates import ObservedDates, date_fields, holds_dates, instant  # noqa: E402
 
 
 def invoke(args):
@@ -89,11 +89,12 @@ def invoke(args):
     # (runtime/ordering_clause.resolve_field: esatto > famiglie sinonimi
     # chiuse > substring). Fallisce → comportamento invariato (tutte le
     # entry "missing" in coda, §2.8 onesto via sorted_by nel risultato).
+    observed_dates = ObservedDates(args)
     requested_by = by
     if entries and not any(isinstance(e, dict) and by in e for e in entries):
         try:
             from ordering_clause import is_date_term, resolve_field as _rf
-            _resolved = _rf(by, entries)
+            _resolved = _rf(by, entries, declared_dates=observed_dates.fields)
             _date_asked = is_date_term(by)
         except Exception:
             _resolved, _date_asked = None, False
@@ -110,7 +111,7 @@ def invoke(args):
                 "error": _msg(
                     "ERR_UNKNOWN_FIELDS", unknown=by,
                     supported=", ".join(
-                        [name for name, _role in date_fields(entries)]
+                        [name for name, _role in date_fields(entries, observed_dates.fields)]
                         or sorted({str(key) for entry in entries[:50]
                                    if isinstance(entry, dict) for key in entry
                                    if not str(key).startswith("_")}))),
@@ -139,15 +140,26 @@ def invoke(args):
             return (0, v)        # bucket numeri
         return (1, v)            # bucket stringhe (nessun confronto cross-tipo)
 
-    have = [e for e in entries if _val(e) is not None]
-    missing = [e for e in entries if _val(e) is None]
     unparsed_count = 0
     # A field that holds dates is compared as instants whatever their form
     # (epoch number, ISO with or without a zone, a mail-style date): as text
     # «Fri, 13 Nov» sorts before «Mon, 02 Nov», and 23:30+00:00 before
     # 00:10+01:00 of the day after.
-    dated_field = value_type == "date" or holds_dates(entries, by)
-    if dated_field:
+    observed = by in observed_dates.fields
+    dated_field = observed or value_type == "date" or holds_dates(entries, by)
+    have = [e for e in entries if _val(e) is not None] if not observed else []
+    missing = [e for e in entries if _val(e) is None] if not observed else []
+    if observed:
+        dated = []
+        for entry in entries:
+            if isinstance(entry, dict):
+                moment = observed_dates.check(by, entry)
+                if moment is not None:
+                    dated.append((moment, entry))
+        dated.sort(key=lambda pair: pair[0], reverse=desc)
+        sorted_entries = [entry for _moment, entry in dated]
+        unparsed_count = observed_dates.unreadable_count
+    elif dated_field:
         keyed = [(instant(_val(entry)), entry) for entry in have]
         dated = [pair for pair in keyed if pair[0] is not None]
         unparsed = [entry for moment, entry in keyed if moment is None]
@@ -159,6 +171,7 @@ def invoke(args):
         have.sort(key=_key, reverse=desc)
         sorted_entries = have + missing
     total_input = len(entries)
+    available = len(sorted_entries)
     truncated = False
     group_count = None
     requested_group = group_by
@@ -236,11 +249,13 @@ def invoke(args):
         out["truncated"] = True
         out["truncated_what"] = _msg("MSG_OBJECT_ENTRIES")
         out["used"] = len(sorted_entries)
-        out["available_total"] = total_input
+        out["available_total"] = available
         out["truncated_intentional"] = True
     # Ordering and taking a subset leave source field meanings unchanged.
     if isinstance(args.get("field_roles"), list):
         out["entry_field_roles"] = args["field_roles"]
+    if exclusions := observed_dates.exclusions():
+        out["date_exclusions"] = exclusions
     return out
 
 

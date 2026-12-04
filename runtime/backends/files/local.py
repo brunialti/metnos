@@ -48,6 +48,7 @@ if _RUNTIME not in sys.path:
 
 from platform_policy import is_system_file  # noqa: E402
 from messages import get as _msg  # noqa: E402
+from record_dates import ObservedDates, observed_field  # noqa: E402
 from parallel_walk import parallel_map_ordered, parallel_walk  # noqa: E402
 from executor_helpers import (  # noqa: E402
     apply_skipped_branches as _apply_skipped_branches,
@@ -997,6 +998,7 @@ def find(args: dict) -> dict:
     out = {
         "ok": True,
         "entries": entries,
+        "entry_field_roles": [observed_field("mtime", epoch_seconds=True)],
         "matches": matches,
         "ok_count": len(entries),
         "fail_count": len(failed),
@@ -3270,20 +3272,26 @@ def list_dirs(args: dict) -> dict:
         max_depth=None if max_depth == 0 else max_depth,
     )
     all_entries = walk.items
+    total_entries = len(all_entries)
+    date_fields = [observed_field("mtime"), observed_field("mtime_epoch", epoch_seconds=True)]
+    file_count_total = sum(entry["type"] == "file" for entry in all_entries)
+    dir_count_total = sum(entry["type"] == "dir" for entry in all_entries)
+    symlink_count_total = sum(entry["type"] == "symlink" for entry in all_entries)
+    date_exclusions = {}
 
     if sort_by == "name":
         all_entries.sort(key=lambda e: (e["name"].casefold(), e["path"]))
     elif sort_by == "mtime":
+        observed_dates = ObservedDates({**args, "field_roles": date_fields})
+        all_entries = [entry for entry in all_entries
+                       if observed_dates.check("mtime_epoch", entry) is not None]
+        date_exclusions = observed_dates.exclusions()
         all_entries.sort(
             key=lambda e: (e["mtime_epoch"], e["path"]), reverse=True)
     elif sort_by == "size":
         all_entries.sort(key=lambda e: (e["size"], e["path"]), reverse=True)
 
     available_total = len(all_entries)
-    file_count_total = sum(entry["type"] == "file" for entry in all_entries)
-    dir_count_total = sum(entry["type"] == "dir" for entry in all_entries)
-    symlink_count_total = sum(
-        entry["type"] == "symlink" for entry in all_entries)
     entries = (all_entries if max_results == 0
                else all_entries[:max_results])
     truncated = len(entries) < available_total
@@ -3293,6 +3301,8 @@ def list_dirs(args: dict) -> dict:
     out = {
         "ok": True,
         "entries": entries,
+        "entry_field_roles": date_fields,
+        **({"date_exclusions": date_exclusions} if date_exclusions else {}),
         "ok_count": len(entries),
         "fail_count": len(failed),
         "failed": failed,
@@ -3318,7 +3328,7 @@ def list_dirs(args: dict) -> dict:
             recursive=recursive,
             max_depth=max_depth,
             shown=len(entries),
-            total=available_total,
+            total=total_entries,
             files=file_count_total,
             directories=dir_count_total,
             symlinks=symlink_count_total,

@@ -179,7 +179,7 @@ def describe_admission_start(admitted, *, owner_user_id: str, channel: str) -> b
 def remember_request(
         admitted, framework, *, catalog_by_name, owner_user_id: str, channel: str,
         actor: str, conversation_id: str, turn_id: str, query: str,
-        target_device: str, intent_verb: str = "") -> None:
+        target_device: str, intent_verb: str = "", request_instant: float | None = None) -> None:
     """Tie a long job to the conversation that asked for it.
 
     Its notice can then name it with the person's own words, and a plain
@@ -209,6 +209,9 @@ def remember_request(
     plain_tool = executor is not None and not getattr(executor, "lre_plan", "")
     rest = len(steps) > 1 or bool(getattr(framework, "fillers", None))
     workload_id = str(admitted["workload_id"])
+    plan = framework.to_dict() if rest and plain_tool else None
+    if plan is not None and request_instant is not None:
+        plan["_request_instant"] = request_instant
     recorded = remember(
         workload_id, owner_user_id=owner_user_id,
         channel=channel, actor=actor, conversation_id=conversation_id,
@@ -218,7 +221,7 @@ def remember_request(
         final_template=str(getattr(framework, "final_message", "") or ""),
         target_device=target_device, intent_verb=intent_verb,
         expects_answer=plain_tool,
-        plan=framework.to_dict() if rest and plain_tool else None)
+        plan=plan)
     from messages import get as message
 
     said = ""
@@ -575,6 +578,8 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     # The question is part of the plan on both runs, so the steps keep their
     # numbers: after the consent it lets the plan through instead of asking.
     saved = json.loads(entry["plan_json"])
+    if (request_instant := saved.pop("_request_instant", None)) is not None:
+        context["request_instant"] = request_instant
     if saved.pop("_row_freeze_failed", False):
         raise LookupError("the approved rows could not be frozen; no row was executed")
     from frozen_plan_consent import executor_binding
@@ -725,8 +730,13 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
             text = failed.result.get("error") or message("MSG_LRE_REST_FAILED")
         if found is not None:
             from partitioned_runs import notice, is_partitioned
+            from record_dates import date_exclusion_notice
+            if is_partitioned(found):
+                found_text = "\n\n".join(part for part in (date_exclusion_notice([found]), notice(found)) if part)
+            else:
+                found_text = _answer_text({**entry, "final_template": "${step1.@table}"}, found)
             text = "\n\n".join(part for part in (
-                notice(found) if is_partitioned(found) else _answer_text({**entry, "final_template": "${step1.@table}"}, found),
+                found_text,
                 message("MSG_LRE_REST_NOT_DONE" if failed is not None and failed.result.get("error_code") == "unasked_removal"
                         else "MSG_LRE_REST_FAILED"), text) if part)
     from durable_workloads.direct_invocation import row_policy

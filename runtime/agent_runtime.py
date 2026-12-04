@@ -5681,6 +5681,7 @@ def _run_engine(
     actor: str | None,
     channel: str | None,
     owner_user_id: str,
+    request_instant: float | None = None,
     source_request_id: str = "",
     lang: str = "it",
     verbose: bool = False,
@@ -6289,6 +6290,7 @@ def _run_engine(
 
     runtime_ctx = {
         "actor": actor or "",
+        "request_instant": request_instant if request_instant is not None else time.time(),
         "site_invocation_url": _site_invocation_url,
         "mail_invocations": _mail_invocations,
         # The dispatch layer rewrites pending dialog callbacks after executor
@@ -6400,10 +6402,16 @@ def _run_engine(
         _dispatch._require_execution()
         import lre_answers
         import long_answers
+        from durable_workloads.direct_invocation import is_intrinsically_long
+        from record_dates import with_request_instant
+
         # Freeze the expanded default with the job; never change admitted args.
         for step in framework.steps:
-            step.args = long_answers.complete_presentation_args(
-                _catalog_by_name.get(step.tool), step.args)
+            executor = _catalog_by_name.get(step.tool)
+            step.args = long_answers.complete_presentation_args(executor, step.args)
+            if executor is not None and is_intrinsically_long(executor):
+                step.args = with_request_instant(
+                    executor.args_schema, step.args, runtime_ctx["request_instant"])
         admitted = submit_automatic_lre(
             framework,
             catalog=catalog_v2,
@@ -6424,7 +6432,8 @@ def _run_engine(
             actor=actor or "host", conversation_id=conversation_id or "",
             turn_id=turn_id or "", query=user_query_raw or query,
             target_device=_target_name or "",
-            intent_verb=str(getattr(intent, "verb", "") or ""))
+            intent_verb=str(getattr(intent, "verb", "") or ""),
+            request_instant=runtime_ctx["request_instant"])
         return admitted
 
     # A pure request to save credentials for one explicit site only needs the
@@ -7213,6 +7222,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                 user_query_for_run, catalog,
                 turn_id=turn_id, actor=actor, channel=channel,
                 owner_user_id=owner_user_id,
+                request_instant=log.ts_start,
                 source_request_id=source_request_id,
                 lang=_turn_lang, verbose=verbose, progress=progress,
                 pre_approved_gate=pre_approved_gate,
@@ -7498,6 +7508,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                     _query_for_planning, catalog,
                     turn_id=turn_id, actor=actor, channel=channel,
                     owner_user_id=owner_user_id,
+                    request_instant=log.ts_start,
                     source_request_id=source_request_id,
                     lang=_turn_lang, verbose=verbose, progress=progress,
                     pre_approved_gate=pre_approved_gate,
@@ -7546,6 +7557,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                 _query_for_planning, catalog,
                 turn_id=turn_id, actor=actor, channel=channel,
                 owner_user_id=owner_user_id,
+                request_instant=log.ts_start,
                 source_request_id=source_request_id,
                 lang=_turn_lang, verbose=verbose, progress=progress,
                 pre_approved_gate=pre_approved_gate,

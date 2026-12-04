@@ -50,6 +50,15 @@ from_result_key = "entry_field_roles"
 it = "Metadati tipizzati dei campi prodotti dallo step sorgente. Iniettati automaticamente dal runtime; non passarli manualmente."
 en = "Typed metadata for fields produced by the source step. Injected automatically by runtime; do not pass it manually."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [args.properties.by]
 type        = "string"
 
@@ -95,6 +104,7 @@ schema_inline = """
   ok: bool,
   entries?: Array<object>,
   entry_field_roles?: Array<{field: str, roles: Array<str>}>,
+  date_exclusions?: object,
   count?: int,
   total_input?: int,
   sorted_by?: str,

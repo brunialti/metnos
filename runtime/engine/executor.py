@@ -31,6 +31,7 @@ from typing import Any, Callable, Optional
 
 from .types import Framework, StepSpec, StepRun, RunResult
 from messages import get as _msg  # §11: render user-facing via DB i18n
+from record_dates import chat_date, date_exclusion_notice, with_request_instant
 from undo import UNDO_OUTCOMES
 from executor_helpers import GROUP_KEY, GROUP_VALUE
 from field_synonyms import (
@@ -187,8 +188,8 @@ def _display_temporal(raw: object, kind: object = None) -> object:
         if parsed.tzinfo is not None:
             from time_window_parser import temporal_now
             parsed = parsed.astimezone(temporal_now().tzinfo)
-        return parsed.strftime("%d/%m/%y" if day_only or kind == "date"
-                               else "%d/%m/%y %H:%M")
+        day = chat_date(parsed)
+        return day if day_only or kind == "date" else day + parsed.strftime(" %H:%M")
     except (OverflowError, OSError, TypeError, ValueError):
         return raw
 
@@ -2658,7 +2659,8 @@ class Executor:
                 self._catalog_map[nm] = e
 
     def _prepare_static_read_args(
-            self, step: StepSpec, *, query: str, runtime_ctx: dict) -> dict:
+            self, step: StepSpec, *, query: str, runtime_ctx: dict,
+            request_instant: float | None = None) -> dict:
         """Prepare an admitted root read with the ordinary resolver sequence.
 
         Cross-step admission rejects pipeline/filler/step references, so this
@@ -2674,6 +2676,8 @@ class Executor:
         args = resolve_query_canonical_args(
             step.tool, args, query,
             args_schema=self._schema_map.get(step.tool))
+        if request_instant is not None:
+            args = with_request_instant(self._schema_map.get(step.tool), args, request_instant)
         try:
             from args_resolver import resolve_scope_args
             args = resolve_scope_args(
@@ -2721,7 +2725,7 @@ class Executor:
     def _start_parallel_wave(
             self, framework: Framework, start: int, first_args: dict,
             pending: dict[int, _ParallelCall], *, query: str,
-            runtime_ctx: dict, history: list[StepRun], budget: int,
+            runtime_ctx: dict, history: list[StepRun], budget: int, request_instant: float,
             progress=None) -> None:
         """Submit one conservative contiguous wave, or leave it serial.
 
@@ -2748,7 +2752,8 @@ class Executor:
         prepared: dict[int, dict] = {start: first_args}
         for index in indexes[1:]:
             prepared[index] = self._prepare_static_read_args(
-                framework.steps[index], query=query, runtime_ctx=runtime_ctx)
+                framework.steps[index], query=query, runtime_ctx=runtime_ctx,
+                request_instant=request_instant)
         if any(not self._parallel_preflight(
                 framework.steps[index], prepared[index], query=query,
                 runtime_ctx=runtime_ctx) for index in indexes):
@@ -2807,6 +2812,7 @@ class Executor:
 
         result.framework_hash = compute_framework_hash(framework)
         t_start = time.time()
+        request_instant = (runtime_ctx or {}).get("request_instant", t_start)
         _parallel_pending: dict[int, _ParallelCall] = {}
         empty_mutation_skipped = False
 
@@ -3136,6 +3142,7 @@ class Executor:
             args = resolve_query_canonical_args(
                 step.tool, args, query,
                 args_schema=self._schema_map.get(step.tool))
+            args = with_request_instant(self._schema_map.get(step.tool), args, request_instant)
             transform_error = args.pop("_arg_transform_error", None)
             if transform_error:
                 record(StepRun(step_idx=len(result.steps) + 1, tool=step.tool,
@@ -3349,7 +3356,7 @@ class Executor:
                 self._start_parallel_wave(
                     framework, i, args, _parallel_pending, query=query,
                     runtime_ctx=runtime_ctx or {}, history=result.steps,
-                    budget=effective_max_steps - i, progress=progress)
+                    budget=effective_max_steps - i, request_instant=request_instant, progress=progress)
             _parallel_call = _parallel_pending.pop(i, None)
             if _parallel_call is not None and _exec_tool != step.tool:
                 # Defensive future-proofing if a preceding wave was built
@@ -3645,4 +3652,6 @@ class Executor:
             for notice, is_read in reversed(notices.items()):
                 if not (result.final_text.startswith(notice) or (is_read and notice in result.final_text)):
                     result.final_text = notice + "\n\n" + result.final_text
+            if notice := date_exclusion_notice(row.result for row in result.steps if row.ok):
+                result.final_text = notice + "\n\n" + result.final_text
         return result

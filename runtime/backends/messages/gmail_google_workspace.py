@@ -32,6 +32,7 @@ from backends._google_auth_common import (  # noqa: E402
 from backends._google_api_runner import run_with_retry  # noqa: E402
 import detection_lexicon_seed_residual_am as _residual_lexicon  # noqa: E402
 from messages import get as _msg  # noqa: E402
+from record_dates import observed_field  # noqa: E402
 from state_receipts import (  # noqa: E402
     inverse_membership_delta, membership_delta,
 )
@@ -220,13 +221,16 @@ def read(args: dict) -> dict:
     # Filtra None (race condition impossibile ma type-safe)
     entries = [e for e in entries if e is not None]
 
-    return {
+    result = {
         "ok": True,
         "entries": entries,
         "used": len(entries),
         "available_total": len(entries),
         "messaging_source": "gmail_google_workspace",
     }
+    if any("date" in entry for entry in entries):
+        result["entry_field_roles"] = [observed_field("date")]
+    return result
 
 
 # --------------------------------------------------------------------------

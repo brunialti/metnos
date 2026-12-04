@@ -222,6 +222,15 @@ type        = "string"
 it = "DEPRECATED post-ADR0117. Ignorato con warn log. NON USARE."
 en = "DEPRECATED post-ADR0117. Ignored with warn log. DO NOT USE."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [output]
 schema_inline = """
 {
@@ -235,6 +244,8 @@ schema_inline = """
     indexing_status?: 'not_indexed',
     indexing_error_code?: 'image_decode_failed' | 'image_format_unreadable'
   }>,
+  entry_field_roles?: Array<{field: str, roles: Array<str>}>,
+  date_exclusions?: object,
   attachments?: Array<{kind: 'image', path: str, basename: str, score?: number, caption?: str, date?: str}>,
   n_above_threshold?: int,
   base_path?: str,

@@ -58,11 +58,22 @@ default = 100
 it = "Cap sul numero di foto restituite (default 100). Oltre il cap il risultato segnala il troncamento (§2.7)."
 en = "Cap on how many photos are returned (default 100). Beyond the cap the result flags truncation (§2.7)."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [output]
 schema_inline = """
 {
   ok: bool,
   entries: Array<{id, filename, mime, created_at, width, height, album}>,
+  entry_field_roles?: Array<{field: str, roles: Array<str>}>,
+  date_exclusions?: object,
   used: int,
   available_total?: int,
   images_source: 'google_photos',

@@ -15,6 +15,7 @@ a written date), never as text.
 from __future__ import annotations
 
 from datetime import date, datetime, time
+import re
 
 from field_synonyms import field_group
 
@@ -52,7 +53,10 @@ def instant(value) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        return _epoch(float(value))
+        try:
+            return _epoch(float(value))
+        except OverflowError:
+            return None
     if not isinstance(value, str) or not value.strip():
         return None
     from executor_helpers import date_text
@@ -84,6 +88,128 @@ def instant(value) -> float | None:
         return moment.timestamp()
     except (OverflowError, OSError, ValueError):
         return None
+
+
+def chat_date(day: date) -> str:
+    return f"{day.day:02d}/{day.month:02d}/{day.year:04d}"
+
+
+def with_request_instant(schema: dict | None, args: dict, request_instant: float) -> dict:
+    """Freeze the request time as ordinary data, including for durable reads."""
+    for name, spec in ((schema or {}).get("properties") or {}).items():
+        if (isinstance(spec, dict) and spec.get("pipeline_role") == "normalized_literal"
+                and spec.get("semantic_type") == "request_instant"):
+            return {**args, name: str(request_instant)}
+    return args
+
+
+_OBSERVED_DATE_ROLE = "observed_date"
+_EPOCH_SECONDS_ROLE = "epoch_seconds"
+
+
+def observed_field(name: str, *, epoch_seconds: bool = False) -> dict:
+    roles = [_OBSERVED_DATE_ROLE]
+    if epoch_seconds:
+        roles.append(_EPOCH_SECONDS_ROLE)
+    return {"field": name, "roles": roles}
+
+
+class ObservedDates:
+    """Use a producer's field types to compare recorded facts to request time."""
+
+    def __init__(self, args):
+        from time_window_parser import temporal_now
+
+        self.fields = {}
+        for item in args.get("field_roles") or []:
+            if not isinstance(item, dict):
+                continue
+            field, roles = item.get("field"), item.get("roles")
+            if isinstance(field, str) and isinstance(roles, list) and _OBSERVED_DATE_ROLE in roles:
+                self.fields[field] = _EPOCH_SECONDS_ROLE in roles
+        now = temporal_now()
+        self.zone = now.tzinfo
+        cutoff = args.get("request_instant")
+        self.cutoff = now.timestamp() if cutoff is None else float(cutoff)
+        self.future_count = 0
+        self.future_example = None
+        self.unreadable_count = 0
+        self.unreadable_example = ""
+
+    def check(self, field: str, row: dict) -> float | None:
+        if field not in row:
+            return None
+        value = row[field]
+        try:
+            seconds = (float(value) if self.fields[field] and not isinstance(value, bool)
+                       else instant(value))
+            moment = datetime.fromtimestamp(seconds, self.zone) if seconds is not None else None
+        except (OverflowError, OSError, TypeError, ValueError):
+            moment = None
+        if moment is None:
+            self.unreadable_count += 1
+            if not self.unreadable_example and (
+                    isinstance(value, (str, float)) or
+                    isinstance(value, int) and value.bit_length() <= 116):
+                text = str(value).strip()
+                if re.fullmatch(r"[0-9TtZz+.,:/ -]{1,35}", text):
+                    self.unreadable_example = text
+            return None
+        if seconds > self.cutoff:
+            self.future_count += 1
+            if self.future_example is None or seconds < self.future_example:
+                self.future_example = seconds
+            return None
+        return seconds
+
+    def exclusions(self) -> dict:
+        count = self.future_count + self.unreadable_count
+        if not count:
+            return {}
+        example = ""
+        if self.future_example is not None:
+            moment = datetime.fromtimestamp(self.future_example, self.zone)
+            example = chat_date(moment) + moment.strftime(" %H:%M:%S")
+        return {"count": count, "future": self.future_count,
+                "future_example": example, "unreadable_example": self.unreadable_example}
+
+
+def merge_date_exclusions(reports) -> dict:
+    count = future = 0
+    future_example = unreadable_example = ""
+    for report in reports:
+        if not isinstance(report, dict):
+            continue
+        total, later = report.get("count"), report.get("future")
+        if type(total) is not int or type(later) is not int or total <= 0 or not 0 <= later <= total:
+            continue
+        count += total
+        future += later
+        example = report.get("future_example")
+        if not future_example and isinstance(example, str):
+            future_example = example
+        example = report.get("unreadable_example")
+        if not unreadable_example and isinstance(example, str):
+            unreadable_example = example
+    if not count:
+        return {}
+    return {"count": count, "future": future,
+            "future_example": future_example, "unreadable_example": unreadable_example}
+
+
+def date_exclusion_notice(results) -> str:
+    from messages import get
+
+    merged = merge_date_exclusions(result.get("date_exclusions") for result in results
+                                   if isinstance(result, dict))
+    if not merged:
+        return ""
+    count, future = merged["count"], merged["future"]
+    code = ("MSG_OBSERVED_DATES_UNREADABLE" if not future else
+            "MSG_OBSERVED_DATES_FUTURE" if future == count else "MSG_OBSERVED_DATES_EXCLUDED")
+    example = (merged["future_example"] or merged["unreadable_example"]
+               or get("MSG_OBSERVED_DATES_INVALID_EXAMPLE"))
+    return get(code, count=count, example=example)
 
 
 # Records looked at to tell what a field holds; the comparison reads them all.
@@ -128,24 +254,24 @@ def holds_dates(entries, field: str) -> bool:
     return seen
 
 
-def date_fields(entries) -> list[tuple[str, str]]:
+def date_fields(entries, declared=()) -> list[tuple[str, str]]:
     """Every field of these records that holds dates, as (field, role), in
     the reading order of the rule; fields no producer documents come last,
     with the role "dated"."""
     entries = entries if isinstance(entries, list) else []
     names = _field_names(entries)
     found = [(field, role) for role, group in DATE_ROLES for field in group
-             if field in names and holds_dates(entries, field)]
+             if field in names and (field in declared or holds_dates(entries, field))]
     found += [(field, "dated") for field in names
-              if field not in DATE_FIELDS and holds_dates(entries, field)]
+              if field not in DATE_FIELDS and (field in declared or holds_dates(entries, field))]
     return found
 
 
-def date_field(entries) -> str | None:
+def date_field(entries, declared=()) -> str | None:
     """The field that holds the date of these records, by the rule. None when
     they carry no date, or only date columns no producer documents and more
     than one: which of them is meant is the person's to say."""
-    found = date_fields(entries)
+    found = date_fields(entries, declared)
     documented = [field for field, _role in found if field in DATE_FIELDS]
     if documented:
         return documented[0]

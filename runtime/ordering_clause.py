@@ -191,7 +191,7 @@ def _entry_keys(entries: list) -> dict[str, str]:
     return keys
 
 
-def resolve_field(key_text: str, entries: list) -> Optional[str]:
+def resolve_field(key_text: str, entries: list, *, declared_dates=()) -> Optional[str]:
     """Risolve il termine-utente (es. «mailbox», «mittente», «size») nel
     campo REALE presente nelle entries. Catena deterministica:
     match esatto > famiglia di sinonimi > substring (len>=3). None se
@@ -218,9 +218,10 @@ def resolve_field(key_text: str, entries: list) -> Optional[str]:
         if specific is not None:
             dated = next((keys[field.casefold()] for field in specific
                           if field.casefold() in keys
-                          and holds_dates(entries, keys[field.casefold()])), None)
+                          and (keys[field.casefold()] in declared_dates
+                               or holds_dates(entries, keys[field.casefold()]))), None)
         else:
-            dated = date_field(entries)
+            dated = date_field(entries, declared_dates)
             dated = keys.get(dated.casefold(), dated) if dated else None
         if dated:
             return dated

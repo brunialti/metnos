@@ -52,6 +52,7 @@ sys.path.insert(0, str(_RUNTIME))
 from messages import get as _msg  # noqa: E402
 from executor_helpers import run_stdio  # noqa: E402
 from index_schema import INDEX_SCHEMA_VERSION, is_unified_schema
+from record_dates import ObservedDates, observed_field
 from image_index_outcomes import (
     FAILURE_MARKER, DECODE_FAILURE_CODES, failure_description, is_not_indexed,
 )
@@ -62,6 +63,8 @@ _TOP_K_DEFAULT = 100
 _TOP_K_MAX = 200
 _LOW_CONF_FLOOR = 0.12
 _FACE_MATCH_FLOOR = 0.4
+_PHOTO_DATES = [observed_field("taken_at")]
+_INDEX_DATES = [observed_field("taken_at_iso"), observed_field("path_date", epoch_seconds=True)]
 # Sigma del taglio-rilevanza scena DENTRO un set-identità (foto di UNA persona).
 # Più basso del 3σ globale: nel sotto-corpus di una persona la scena è un CLUSTER,
 # non un outlier raro → il 3σ sovra-restringe (bug live 9/6: «<persona> montagna»
@@ -1010,7 +1013,7 @@ def _filter_not_indexed(entries: list[dict], args: dict, code: str) -> dict:
 
 def _filter_unified(
     entries: list[dict], emb_text, emb_face, meta: dict, args: dict,
-    idx_dir=None,
+    idx_dir=None, *, observed_dates=None,
 ) -> dict:
     """Pipeline filtri/score per indice unificato. Ritorna dict con
     entries/n_above_threshold/error_class/applied_paths_filter.
@@ -1127,29 +1130,20 @@ def _filter_unified(
                          "today, yesterday, last-7d, YYYY, YYYY-MM, "
                          "before-YYYY[-MM], after-YYYY[-MM]."),
             }
-        if win is not None:
-            start, end = win
-            kept: list[dict] = []
-            for e in entries:
-                ts = None
-                t_iso = e.get("taken_at_iso")
-                if t_iso:
-                    try:
-                        ts = datetime.fromisoformat(t_iso).timestamp()
-                    except Exception:
-                        ts = None
-                # Fallback: data dal path (cartelle/nomi datati). NIENTE mtime:
-                # e' la data di MODIFICA del file (spesso una copia recente) e
-                # MENTE sulle foto vecchie — una scansione del 1995 copiata nel
-                # 2024 sembrerebbe "dopo il 2010" (§2.8 falso esito). Senza data
-                # EXIF/path la foto e' NON DATABILE → fuori dalla finestra.
-                if ts is None:
-                    ts = _extract_date_from_path(e.get("path", ""))
-                if ts is None:
-                    continue
-                if start <= ts <= end:
-                    kept.append(e)
-            entries = kept
+        start, end = win
+        dates = observed_dates or ObservedDates({**args, "field_roles": _INDEX_DATES})
+        kept: list[dict] = []
+        for e in entries:
+            if e.get("taken_at_iso"):
+                ts = dates.check("taken_at_iso", e)
+            else:
+                # With no EXIF date, infer a date from the name or folder.
+                # File modification can be the date of a much later copy.
+                inferred = _extract_date_from_path(e.get("path", ""))
+                ts = dates.check("path_date", {"path_date": inferred}) if inferred is not None else None
+            if ts is not None and start <= ts <= end:
+                kept.append(e)
+        entries = kept
 
     # GPS filter
     if near_lat is not None and near_lon is not None:
@@ -1710,16 +1704,20 @@ def invoke(args):
             "_msg": "indice vuoto",
         }
 
+    dates = ObservedDates({**args, "field_roles": _INDEX_DATES})
     res = _filter_unified(entries, emb_text, emb_face, meta, args,
-                            idx_dir=idx_dir)
+                            idx_dir=idx_dir, observed_dates=dates)
 
     out: dict = {
         "ok": True,
         "entries": res.get("entries", []),
+        "entry_field_roles": _PHOTO_DATES,
         "n_above_threshold": int(res.get("n_above_threshold", 0)),
         "base_path": str(single_dir),
         "schema_version": INDEX_SCHEMA_VERSION,
     }
+    if report := dates.exclusions():
+        out["date_exclusions"] = report
     # Propaga metadata aggregato (total_count, total_size_bytes) calcolato
     # su corpus COMPLETO matched. Permette al PLANNER di rispondere
     # «quante X / quanti GB» senza compute_entries su lista truncated.
@@ -1807,6 +1805,7 @@ def _invoke_multi_dirs(dirs: list[_IndexedCorpus], args: dict,
     error_classes: set[str] = set()
     schema_too_old_dirs: list[str] = []
     merged_unenrolled: list[str] = []
+    dates = ObservedDates({**args, "field_roles": _INDEX_DATES})
     for corpus in dirs:
         d = corpus.base_path
         idx_dir = corpus.idx_dir
@@ -1827,7 +1826,7 @@ def _invoke_multi_dirs(dirs: list[_IndexedCorpus], args: dict,
         if not entries:
             continue
         res = _filter_unified(entries, emb_text, emb_face, meta, args,
-                                idx_dir=idx_dir)
+                                idx_dir=idx_dir, observed_dates=dates)
         if res.get("names_unenrolled"):
             merged_unenrolled = res["names_unenrolled"]  # dir-independent
         if res.get("error_class"):
@@ -1850,6 +1849,7 @@ def _invoke_multi_dirs(dirs: list[_IndexedCorpus], args: dict,
     out: dict = {
         "ok": True,
         "entries": truncated_entries,
+        "entry_field_roles": _PHOTO_DATES,
         "n_above_threshold": n_above,
         "schema_version": INDEX_SCHEMA_VERSION,
         "_resolved_dirs": [str(corpus.base_path) for corpus in dirs],
@@ -1861,6 +1861,8 @@ def _invoke_multi_dirs(dirs: list[_IndexedCorpus], args: dict,
             "n_with_size": n_with_size,
         },
     }
+    if report := dates.exclusions():
+        out["date_exclusions"] = report
     if merged_unenrolled:
         out["names_unenrolled"] = merged_unenrolled
         out["_msg"] = (f"nomi non enrollati (non filtrabili per volto): "

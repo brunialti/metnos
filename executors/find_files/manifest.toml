@@ -136,6 +136,7 @@ schema_inline = """
     path: str, name: str, type: str, mime: str,
     kind: str, extension: str, size: int, mtime: float
   }>,
+  entry_field_roles?: Array<{field: str, roles: Array<str>}>,
   matches: Array<str>,
   ok_count: int,
   fail_count: int,

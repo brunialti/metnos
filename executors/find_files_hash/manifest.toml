@@ -144,6 +144,15 @@ complete_value = 0
 it = "Numero massimo di duplicati mostrati, dopo la scansione completa. Default 500; 0 restituisce tutti i duplicati."
 en = "Maximum duplicate rows returned after the complete scan. Default 500; 0 returns every duplicate."
 
+[args.properties.request_instant]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "request_instant"
+
+[args.properties.request_instant.description]
+it = "Istante d'inizio della richiesta in secondi dall'epoca, fornito dal runtime."
+en = "Request start time in epoch seconds, supplied by the runtime."
+
 [output]
 retained_path_field = "duplicate_of"
 schema_inline = """
@@ -153,6 +162,7 @@ schema_inline = """
   fail_count: int,
   entries: Array<{partition?: str, path: str, duplicate_of: str, size: int, sha256: str, group_count: int, mtime: float, duplicate_of_mtime: float}>,
   entry_field_roles: Array<{field: str, roles: Array<str>}>,
+  date_exclusions?: object,
   failed: Array<{path: str, error_class: str, error_code: str, error: str}>,
   scanned_files: int,
   same_size_candidates: int,

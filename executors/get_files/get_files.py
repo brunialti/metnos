@@ -181,6 +181,15 @@ def invoke(args):
     need_d_cre = "dates.created" in fset
     need_d_mod = "dates.modified" in fset
     need_exif = need_d_sem or need_d_cre or need_gps or need_device
+    date_fields = {
+        field: {"field": field, "roles": ["observed_date", "epoch_seconds"]}
+        for field, requested in (("date_epoch", need_d_sem), ("date_created_epoch", need_d_cre),
+                                 ("date_modified_epoch", need_d_mod)) if requested
+    }
+    field_roles = [role for role in (args.get("field_roles") or [])
+                   if isinstance(role, dict) and isinstance(role.get("field"), str)
+                   and role["field"] not in date_fields]
+    field_roles.extend(date_fields.values())
 
     # Cap §2.11: EXIF + reverse-geocode per foto sono costosi (I/O, spesso su
     # mount di rete, + latenza geo). Un batch enorme sfonderebbe il timeout →
@@ -223,7 +232,7 @@ def invoke(args):
                     out["date_epoch"] = path.stat().st_mtime
                     out["date_source"] = "mtime"
                 except OSError:
-                    out["date_epoch"] = 0
+                    out["date_epoch"] = None
                     out["date_source"] = "unknown"
         if need_d_cre:
             out["date_created_epoch"] = _read_exif_date_created_epoch(exif)
@@ -274,6 +283,8 @@ def invoke(args):
         "entries": enriched,
         "failed": failed,
     }
+    if field_roles:
+        response["entry_field_roles"] = field_roles
     if truncated:
         # §2.7: cap raggiunto → visibilità completa (il runtime prepende la
         # notice e può proporre l'allargamento, §2.11).
