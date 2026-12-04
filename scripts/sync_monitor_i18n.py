@@ -15,6 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 TRANSLATIONS = {
     "MEAN": ("Media", "Mean"),
+    "MAXIMUM": ("Massimo", "Maximum"),
+    "PERCENTILES_UNAVAILABLE": (
+        "Per alcuni periodi mancano le misure storiche necessarie per calcolare i percentili.",
+        "Some periods lack the historical measurements needed to calculate percentiles.",
+    ),
     "TITLE": ("Monitor", "Monitor"),
     "OVERVIEW": ("Panoramica", "Overview"),
     "REQUESTS": ("Richieste", "Requests"),

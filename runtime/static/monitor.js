@@ -275,7 +275,9 @@
         Number.isFinite(cell.denominator_ms) && cell.denominator_ms > 0
         ? ` · ${labels.formula}: ${number.format(cell.numerator)} ${labels.tokenUnit} / ${precise.format(cell.denominator_ms / 1000)} ${labels.seconds}`
         : "";
-      return `${row.label}: ${measured === null ? labels.unavailable : number.format(measured)} ${panel.unit}${formula} · ${labels.samples}: ${count}`;
+      const maximum = Number.isFinite(cell?.max)
+        ? ` · ${labels.maximum}: ${number.format(cell.max * (panel.factor ?? 1))} ${panel.unit}` : "";
+      return `${row.label}: ${measured === null ? labels.unavailable : number.format(measured)} ${panel.unit}${maximum}${formula} · ${labels.samples}: ${count}`;
     });
     const stamp = snapshot?.charts.bucket_starts[at];
     item.detail.textContent = values.length
@@ -321,6 +323,19 @@
     }
     if (error) error.textContent = preferencesError ? labels.preferencesError : "";
   }
+  function chartWidth() {
+    const first = plots.values().next().value;
+    if (first) return first.area.clientWidth;
+    // Measure the chart inside its grid before the first response creates it.
+    const card = node("section", "monitor-chart-card");
+    const area = node("div", "monitor-chart-area");
+    card.append(area);
+    chartRoot.append(card);
+    const width = area.clientWidth;
+    card.remove();
+    return width;
+  }
+
   function url() {
     const target = new URL(root.dataset.endpoint, window.location.href);
     if (form) for (const [key, field] of new FormData(form)) target.searchParams.append(key, field);
@@ -331,6 +346,8 @@
     if (hasModelSeries && seriesKeys !== null) {
       target.searchParams.set("series_keys", JSON.stringify(seriesKeys.slice(0, 12)));
     }
+    const width = chartRoot && config.panels?.length ? chartWidth() : 0;
+    if (width > 0) target.searchParams.set("chart_points", width);
     target.searchParams.set("view", config.view || root.dataset.view || "overview");
     const requestId = config.requestId || root.dataset.requestId;
     if (requestId) target.searchParams.set("request_id", requestId);

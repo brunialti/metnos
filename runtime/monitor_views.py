@@ -100,13 +100,16 @@ def _rate_cell(pairs: Iterable[tuple[Any, Any]], total: int) -> dict[str, Any]:
     numerator = 0
     denominator = 0.0
     known = 0
+    maximum = None
     for tokens, duration in pairs:
-        if rate(tokens, duration) is not None:
+        sample = rate(tokens, duration)
+        if sample is not None:
             numerator += tokens
             denominator += duration
             known += 1
+            maximum = sample if maximum is None else max(maximum, sample)
     return _cell(rate(numerator, denominator), known, total,
-                 numerator=numerator, denominator_ms=denominator)
+                 numerator=numerator, denominator_ms=denominator, max=maximum)
 
 
 def _call_metrics(calls: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -124,10 +127,11 @@ def _call_metrics(calls: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
         ((row.get("output_tokens"), row.get("call_wall_ms")) for row in calls), total)
     durations = [duration for row in calls
                  if (duration := _number(row.get("call_wall_ms"))) is not None]
+    maximum = max(durations, default=None)
     result["call_mean_ms"] = _cell(
-        sum(durations) / len(durations) if durations else None, len(durations), total)
+        sum(durations) / len(durations) if durations else None, len(durations), total, max=maximum)
     for name, fraction in (("call_p50_ms", .5), ("call_p95_ms", .95)):
-        result[name] = _cell(percentile(durations, fraction), len(durations), total)
+        result[name] = _cell(percentile(durations, fraction), len(durations), total, max=maximum)
     known = _complete_calls(calls)
     result["coverage_pct"] = _cell(100 * known / total if total else None, known, total)
     return result
@@ -157,8 +161,9 @@ def _request_metrics(requests: list[Mapping[str, Any]]) -> dict[str, dict[str, A
     result = {"request_output_tps": _rate_cell(pairs, total)}
     durations = [duration for row in requests
                  if (duration := _number(row.get("e2e_wall_ms"))) is not None]
+    maximum = max(durations, default=None)
     for name, fraction in (("e2e_p50_ms", .5), ("e2e_p95_ms", .95)):
-        result[name] = _cell(percentile(durations, fraction), len(durations), total)
+        result[name] = _cell(percentile(durations, fraction), len(durations), total, max=maximum)
     complete = sum(_complete_request(row) for row in requests)
     result["coverage_pct"] = _cell(100 * complete / total if total else None, complete, total)
     drops = [count for row in requests if (count := _number(

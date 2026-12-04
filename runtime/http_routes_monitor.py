@@ -17,7 +17,7 @@ from monitor_requests import derive_request
 from monitor_rollups import HOURLY_DAYS, RETENTION_DAYS
 from monitor_store import MonitorIndex
 from monitor_sql import StatisticalReader
-from monitor_views import adapt_request, build_timeline, build_view
+from monitor_views import MAX_BUCKETS, adapt_request, build_timeline, build_view
 
 log = logging.getLogger(__name__)
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -63,6 +63,9 @@ def _read(query, view, request_id=None):
     limit = int(query.get("limit", "50"))
     if not 1 <= limit <= 200:
         raise ValueError("invalid_page_limit")
+    chart_points = int(query.get("chart_points", str(MAX_BUCKETS)))
+    if chart_points < 1:
+        raise ValueError("invalid_chart_points")
     selected = None
     grouping = query.get("model_grouping", "identity")
     if grouping not in {"identity", "physical"}:
@@ -84,7 +87,8 @@ def _read(query, view, request_id=None):
         # Una fotografia SQLite per tutte le SELECT, senza caricare lo storico.
         with index.connection:
             index.connection.execute("BEGIN")
-            reader = StatisticalReader(index.connection, page["filters"], page["revision"], model_grouping=grouping)
+            reader = StatisticalReader(index.connection, page["filters"], page["revision"],
+                                       model_grouping=grouping, chart_points=chart_points)
             result = reader.build(selected)
             result["filter_options"] = _options(reader.options())
             result["historical_resolution"] = reader.history_resolution

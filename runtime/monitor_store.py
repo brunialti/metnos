@@ -27,8 +27,10 @@ from monitor_events import count, identifier, normalize_event, timestamp
 from monitor_metrics import METRIC_FIELDS
 from monitor_requests import derive_request, process_alive
 from monitor_rollups import (
-    DETAIL_DAYS, HOUR, RETENTION_DAYS, ROLLUP_SCHEMA, archive_expired, bucket_floor, detail_digest,
+    DAY, DETAIL_DAYS, HISTOGRAM_SCHEMA, HOUR, RETENTION_DAYS, ROLLUP_SCHEMA,
+    archive_expired, bucket_floor, continuous_schema, detail_digest, register_histograms,
 )
+from monitor_sql import StatisticalReader
 
 INDEX_VERSION = 3
 LEGACY_INDEX_NAME = "index.sqlite3"
@@ -170,6 +172,15 @@ class MonitorIndex:
             # Ordinamenti dei percentili su disco, cache per connessione 4 MiB.
             self.connection.execute("PRAGMA temp_store=FILE")
             self.connection.execute("PRAGMA cache_size=-4096")
+            register_histograms(self.connection)
+            if not self.connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='duration_histograms'"
+            ).fetchone():
+                self.connection.execute(HISTOGRAM_SCHEMA)
+            if not self.connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='monitor_closed_windows'"
+            ).fetchone():
+                self.connection.executescript("BEGIN IMMEDIATE;" + continuous_schema() + "COMMIT;")
             self._sync_schema2()
         except Exception:
             self.connection.close()
@@ -217,6 +228,7 @@ class MonitorIndex:
         try:
             self.connection = sqlite3.connect(stage, timeout=MIGRATION_TIMEOUT)
             self.connection.row_factory = sqlite3.Row
+            register_histograms(self.connection)
             try:
                 existing = self._index_exists(legacy)
                 if existing:
@@ -320,7 +332,7 @@ class MonitorIndex:
 
     def _migrate_schema(self):
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-        finish = ROLLUP_SCHEMA + _EXPIRY_SCHEMA + f"PRAGMA user_version={INDEX_VERSION}; COMMIT;"
+        finish = ROLLUP_SCHEMA + HISTOGRAM_SCHEMA + _EXPIRY_SCHEMA + f"PRAGMA user_version={INDEX_VERSION}; COMMIT;"
         if version == 0:
             self.connection.executescript("PRAGMA auto_vacuum=INCREMENTAL; BEGIN;" + _SCHEMA + finish)
             return
@@ -534,6 +546,7 @@ class MonitorIndex:
             self.connection.execute("BEGIN IMMEDIATE")
             self._prune(now=now)
             self._record_events(events)
+        self._maintain_closed(now=now)
 
     def _record_events(self, events) -> None:
         changed = {segment for event in events if (segment := self._apply(event))}
@@ -546,7 +559,110 @@ class MonitorIndex:
         """Esegue al più un'ora di diradamento in una transazione."""
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
-            return self._prune(now=now, force=True)
+            removed = self._prune(now=now, force=True)
+        self._maintain_closed(now=now)
+        return removed
+
+    def _maintain_closed(self, *, now=None):
+        now = now.astimezone(timezone.utc) if now else datetime.now(timezone.utc)
+        deadline = time.monotonic() + 0.1
+        try:
+            while time.monotonic() < deadline:
+                step_deadline = time.monotonic() + 0.5
+                self.connection.set_progress_handler(lambda: time.monotonic() >= step_deadline, 1000)
+                try:
+                    with self.connection:
+                        self.connection.execute("BEGIN IMMEDIATE")
+                        if self._pending_import_bytes(self.legacy_paths()) or not self._advance_closed(now):
+                            break
+                finally:
+                    self.connection.set_progress_handler(None, 0)
+        except (OSError, ValueError, sqlite3.DatabaseError) as error:
+            # A derived window can be retried. The event batch is already durable.
+            if not index_busy(error):
+                log.warning("Monitor summary update deferred: %s", type(error).__name__)
+
+    def _advance_closed(self, now):
+        connection = self.connection
+        closed_hour = timestamp(bucket_floor(now, HOUR).isoformat())
+        oldest = timestamp(bucket_floor(now - timedelta(days=RETENTION_DAYS), DAY).isoformat())
+        expired = connection.execute("SELECT grain,started_at FROM monitor_closed_windows "
+                                     "WHERE started_at<? LIMIT 1", (oldest,)).fetchone()
+        if expired:
+            connection.execute("DELETE FROM monitor_closed_metrics WHERE grain=? AND started_at=?", tuple(expired))
+            connection.execute("DELETE FROM monitor_closed_windows WHERE grain=? AND started_at=?", tuple(expired))
+            return True
+        hours = connection.execute("SELECT MIN(started_at),MAX(started_at) FROM monitor_closed_windows "
+                                   "WHERE grain=?", (HOUR,)).fetchone()
+        dirty_hour = connection.execute("SELECT started_at,progress FROM monitor_closed_windows "
+                                        "WHERE grain=? AND revision IS NULL ORDER BY started_at LIMIT 1",
+                                        (HOUR,)).fetchone()
+        revision = connection.execute("SELECT revision FROM meta").fetchone()[0]
+        if dirty_hour:
+            self._close_hour(*dirty_hour, revision)
+            return True
+        if hours[0]:
+            first_day = bucket_floor(datetime.fromisoformat(hours[0]), DAY)
+            next_hour = datetime.fromisoformat(hours[1]) + timedelta(hours=1)
+            if self._close_day(first_day, next_hour, revision):
+                return True
+            start = timestamp(next_hour.isoformat())
+        else:
+            first = (connection.execute(f"SELECT MIN(started_at) FROM {table} WHERE started_at>=?",
+                                        (oldest,)).fetchone()[0] for table in ("requests", "calls"))
+            start = min((value for value in first if value), default=closed_hour)
+            start = timestamp(bucket_floor(datetime.fromisoformat(start), HOUR).isoformat())
+        if start >= closed_hour:
+            return False
+        connection.execute("INSERT INTO monitor_closed_windows(grain,started_at) VALUES (?,?)", (HOUR, start))
+        self._close_hour(start, None, revision)
+        return True
+
+    def _close_hour(self, start, progress, revision):
+        connection = self.connection
+        end = timestamp((datetime.fromisoformat(start) + timedelta(hours=1)).isoformat())
+        if progress:
+            kind, after, part = json.loads(progress)
+        else:
+            connection.execute("DELETE FROM monitor_closed_metrics WHERE grain=? AND started_at=?", (HOUR, start))
+            kind, after, part = "request", ("", 0), 0
+        while True:
+            rows = connection.execute(
+                f"SELECT started_at,rowid FROM {kind}s WHERE started_at>=? AND started_at<? "
+                "AND (started_at,rowid)>(?,?) ORDER BY started_at,rowid LIMIT ?", (start, end, *after, PRUNE_BATCH)
+            ).fetchall()
+            if rows:
+                through = tuple(rows[-1])
+                StatisticalReader.write_closed_part(connection, kind, start, end, revision, part, after, through)
+                progress = _json((kind, through, part + 1))
+                break
+            if kind == "call":
+                progress = None
+                break
+            kind, after, part = "call", ("", 0), 0
+        connection.execute("UPDATE monitor_closed_windows SET revision=?,progress=? WHERE grain=? AND started_at=?",
+                           (None if progress else revision, progress, HOUR, start))
+
+    def _close_day(self, first_day, hour_boundary, revision):
+        connection = self.connection
+        row = connection.execute("SELECT MIN(started_at) FROM monitor_closed_windows WHERE grain=? "
+                                 "AND revision IS NULL", (DAY,)).fetchone()
+        if row[0]:
+            day = datetime.fromisoformat(row[0])
+        else:
+            latest = connection.execute("SELECT MAX(started_at) FROM monitor_closed_windows WHERE grain=?",
+                                        (DAY,)).fetchone()[0]
+            day = datetime.fromisoformat(latest) + timedelta(days=1) if latest else first_day
+        end = day + timedelta(days=1)
+        if end > hour_boundary:
+            return False
+        start, stop = (timestamp(value.isoformat()) for value in (day, end))
+        connection.execute("DELETE FROM monitor_closed_metrics WHERE grain=? AND started_at=?", (DAY, start))
+        StatisticalReader.write_closed_day(connection, start, stop)
+        connection.execute("INSERT INTO monitor_closed_windows(grain,started_at,revision) VALUES (?,?,?) "
+                           "ON CONFLICT(grain,started_at) DO UPDATE SET revision=excluded.revision",
+                           (DAY, start, revision))
+        return True
 
     def _prune(self, *, now=None, force=False, initial=False) -> int:
         now = now or datetime.now(timezone.utc)
@@ -667,6 +783,7 @@ class MonitorIndex:
                 revision = self.connection.execute("SELECT revision FROM meta").fetchone()[0] + 1
                 self._refresh(changed, revision)
                 self.connection.execute("UPDATE meta SET revision=?", (revision,))
+        self._maintain_closed()
         return {"lines_read": read, "invalid_lines": invalid, "segments_changed": len(changed),
                 "pending_bytes": self._pending_import_bytes(paths)}
 

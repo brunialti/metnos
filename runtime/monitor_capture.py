@@ -137,7 +137,7 @@ class Collector:
 
     def _run(self):
         from monitor_events import normalize_event
-        from monitor_store import INDEX_NAME, index_busy
+        from monitor_store import INDEX_NAME, index_busy, persist_normalized_events
         last_health = 0.0
         while not self.stopping.is_set() or not self.queue.empty():
             batch = []
@@ -184,6 +184,8 @@ class Collector:
                 if self.stopping.is_set() or time.monotonic() - last_health >= 2:
                     self._health()
                     last_health = time.monotonic()
+                    if not valid and not self.stopping.is_set() and self.writer is persist_normalized_events:
+                        self.writer(self.directory / INDEX_NAME, ())
             except Exception:
                 self.write_errors += 1
                 self._lost(unwritten)

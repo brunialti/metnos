@@ -172,9 +172,16 @@ alle chiamate non attribuite nelle statistiche dei modelli. Selezionando
 un'origine, la vista viene limitata a quell'origine.</p>
 
 <p>Il dettaglio delle richieste concluse resta disponibile per 30 giorni.
-Il Monitor conserva poi riepiloghi per ora fino a 90 giorni e per giorno
-fino a un anno. I riepiloghi alimentano ancora i grafici e le statistiche
-filtrate. La pagina della richiesta informa quando il dettaglio &egrave; scaduto.</p>
+Il Monitor prepara riepiloghi alla chiusura di ogni ora e di ogni giorno.
+Conserva lo storico a risoluzione oraria fino a 90 giorni e giornaliera fino
+a un anno. La pagina della richiesta informa quando il dettaglio &egrave; scaduto.</p>
+
+<p>La larghezza del grafico limita il numero di punti. I punti di un'ora o
+pi&ugrave; usano i riepiloghi e conservano i massimi di durata e velocit&agrave;.
+L'ora aperta e i frammenti ai confini del periodo usano il dettaglio quando
+&egrave; disponibile. I percentili di durata ricavati dagli istogrammi hanno
+uno scarto relativo inferiore al 4,41%. La pagina indica i percentili
+indisponibili per i periodi storici privi di istogrammi.</p>
 
 <p>La velocit&agrave; della chiamata LLM divide i token di uscita per il tempo
 dall'inizio alla fine della chiamata, comprendendo prefill, generazione,

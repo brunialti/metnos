@@ -168,10 +168,16 @@ view. Origin defaults to All: interactive, background and test activity are
 included, along with unattributed calls in model statistics. Selecting an
 origin restricts the view to that origin.</p>
 
-<p>Completed request details remain available for 30 days. The Monitor then
-keeps hourly summaries through 90 days and daily summaries through one year.
-Charts and filtered statistics include these summaries. The request page
-reports when the detail has expired.</p>
+<p>Completed request details remain available for 30 days. The Monitor
+summarizes each hour and day as it closes. It keeps hourly history through
+90 days and daily history through one year. The request page reports when
+the detail has expired.</p>
+
+<p>Chart width limits the number of points. Points of an hour or more use
+summaries and preserve maximum durations and rates. The open hour and
+partial boundary hours use detail when available. Duration percentiles
+computed from histograms have a relative error below 4.41%. The page marks
+percentiles unavailable when the relevant historical histograms are missing.</p>
 
 <p>LLM call throughput divides output tokens by full call duration,
 including prefill, generation, queueing and transport. The average is
