@@ -289,7 +289,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'http_render.py': ('8449bc91ca2bfe9d82a5e0cfc98c7392b3f92dac00697255f6efcbf87b5fad33', (('comparison', 2), ('helper-argument', 1))),
     'http_routes_admin.py': ('2163b44513620378712896519c9ed4308e6733005d4ca2d64c4a8d5b3dfb287e', (('comparison', 61), ('helper-argument', 17), ('literal-lookup', 1), ('regex', 1))),
     'http_routes_agent.py': ('dd34ec699c54f1573cad08506f85fd1f866a1004cde2a16e0a04c3c2f69610c5', (('comparison', 87), ('helper-argument', 20), ('iteration', 1), ('membership', 5), ('prefix-suffix', 1))),
-    'http_routes_durable_workloads.py': ('16250d304a0d2792c7524681e7beb693248f125a57556a76859798a7ecc388d1', (('comparison', 8), ('helper-argument', 13), ('iteration', 6), ('literal-lookup', 1), ('membership', 1))),
+    'http_routes_durable_workloads.py': ('8049acf213dc55142010408344962fadf9e34a4ac44f1f417137a8e90cafd12e', (('comparison', 7), ('helper-argument', 13), ('iteration', 6), ('literal-lookup', 1), ('membership', 1))),
     'http_routes_stack.py': ('8dced35285ba737e67128363e97dfc380f709c1bd6c9688dc4c0ca2e03377189', (('comparison', 1),)),
     'i18n.py': ('e5185e403717cc1031406c90ae376199cb44af1fe1fb1055ec5840e2e41da2ff', (('comparison', 7),)),
     'i18n_activation.py': ('0abc58c234dca972241de5bec924953c2c8a5a1bbb0225d71e9ae8007a5ec2fb', (('comparison', 36), ('helper-argument', 4))),

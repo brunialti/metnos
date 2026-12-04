@@ -88,6 +88,9 @@ TRANSLATIONS = {
     "UI_DURABLE_BULK_DONE": (
         "Fatti: {count}. Lasciati come sono: {skipped}. Non riusciti: {failed}.",
         "Done: {count}. Left as they are: {skipped}. Failed: {failed}."),
+    "UI_DURABLE_BULK_DISMISS_UNCONFIRMED": (
+        "Esito della rimozione non ricevuto. Usa Aggiorna per vedere quali registri sono ancora presenti.",
+        "Removal result unavailable. Use Refresh to see which logs are still listed."),
     "UI_DURABLE_ACTION_PENDING_PAUSE": ("Sospensione in corso…", "Pausing…"),
     "UI_DURABLE_ACTION_PENDING_RESUME": ("Ripresa in corso…", "Resuming…"),
     "UI_DURABLE_ACTION_PENDING_CANCEL": ("Annullamento in corso…", "Cancelling…"),

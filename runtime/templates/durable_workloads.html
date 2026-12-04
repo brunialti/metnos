@@ -804,6 +804,12 @@
       live.textContent = copy.bulkDone.replace("{count}", countText(result.done))
         .replace("{skipped}", countText(result.skipped)).replace("{failed}", countText(result.failed));
     } catch (error) {
+      if (command === "dismiss" && !error?.status) {
+        for (const workload of affected) dismissedIds.delete(workload.workload_id);
+        await loadList(true);
+        live.textContent = copy.bulkDismissUnconfirmed;
+        return;
+      }
       for (const workload of affected) {
         actionErrors.set(workload.workload_id, actionFailure(error));
         if (command === "dismiss") restoreLog(workload);

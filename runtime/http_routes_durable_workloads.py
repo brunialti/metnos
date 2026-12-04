@@ -12,7 +12,7 @@ from typing import Any
 from aiohttp import web
 
 from durable_workloads.control import DurableControlError, DurableWorkloadControl
-from durable_workloads.models import TERMINAL_WORKLOAD_STATES
+from durable_workloads.models import TERMINAL_WORKLOAD_STATES, WorkloadState
 from durable_workloads.storage import DurableWorkloadStore
 from durable_workloads.temporary_storage import TERMINAL_RETENTION_DAYS
 from http_render import render_template, wants_html
@@ -119,7 +119,10 @@ async def _owner(request: web.Request) -> str:
     return await _resolve_session_user_id(request)
 
 
-async def _invoke(request: web.Request, operation: Callable[[DurableWorkloadControl], dict[str, Any]]) -> dict[str, Any]:
+async def _invoke(
+    request: web.Request,
+    operation: Callable[[DurableWorkloadControl, DurableWorkloadStore], dict[str, Any]],
+) -> dict[str, Any]:
     factory = app_get(request.app, DURABLE_WORKLOAD_STORE_FACTORY, DurableWorkloadStore.open)
     secret = app_get(request.app, ADMIN_KEY, "")
     if not callable(factory) or not isinstance(secret, str) or not secret:
@@ -131,7 +134,8 @@ async def _invoke(request: web.Request, operation: Callable[[DurableWorkloadCont
             raise DurableControlError("durable_workload.unavailable", 503)
         try:
             from durable_runtime_registry import describe_plan
-            return operation(DurableWorkloadControl(store, cursor_secret=secret, describe_plan=describe_plan))
+            control = DurableWorkloadControl(store, cursor_secret=secret, describe_plan=describe_plan)
+            return operation(control, store)
         finally:
             store.close()
 
@@ -304,7 +308,7 @@ async def workloads(request: web.Request) -> web.Response:
         owner = await _owner(request)
         payload = await _invoke(
             request,
-            lambda control: control.list_workloads(
+            lambda control, _: control.list_workloads(
                 owner,
                 cursor=_cursor(request),
                 limit=_limit(request),
@@ -439,6 +443,7 @@ async def workload_console(request: web.Request) -> web.Response:
         "cancelSelected": message("UI_DURABLE_CANCEL_SELECTED"),
         "cancelSelectedConfirm": message("UI_DURABLE_CANCEL_SELECTED_CONFIRM"),
         "bulkDone": message("UI_DURABLE_BULK_DONE"),
+        "bulkDismissUnconfirmed": message("UI_DURABLE_BULK_DISMISS_UNCONFIRMED"),
         "actionPending": {
             command: message("UI_DURABLE_ACTION_PENDING_" + command.upper())
             for command in ("pause", "resume", "cancel", "retry", "dismiss")
@@ -519,7 +524,7 @@ async def workload_detail(request: web.Request) -> web.Response:
         owner = await _owner(request)
         payload = await _invoke(
             request,
-            lambda control: control.detail(owner, request.match_info["workload_id"]),
+            lambda control, _: control.detail(owner, request.match_info["workload_id"]),
         )
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
     except DurableControlError as error:
@@ -534,7 +539,7 @@ async def workload_events(request: web.Request) -> web.Response:
         workload_id = request.match_info["workload_id"]
         payload = await _invoke(
             request,
-            lambda control: control.list_events(
+            lambda control, _: control.list_events(
                 owner,
                 workload_id,
                 cursor=_cursor(request),
@@ -563,7 +568,7 @@ async def workload_event_stream(request: web.Request) -> web.StreamResponse | we
         # an SSE response: errors retain the normal localized JSON shape.
         first = await _invoke(
             request,
-            lambda control: control.stream_events(
+            lambda control, _: control.stream_events(
                 owner, workload_id, after_event_id=after_event_id,
             ),
         )
@@ -616,7 +621,7 @@ async def workload_event_stream(request: web.Request) -> web.StreamResponse | we
                 # drain it before waiting for a new database observation.
                 batch = await _invoke(
                     request,
-                    lambda control: control.stream_events(
+                    lambda control, _: control.stream_events(
                         owner, workload_id, after_event_id=after_event_id,
                     ),
                 )
@@ -630,7 +635,7 @@ async def workload_event_stream(request: web.Request) -> web.StreamResponse | we
             await asyncio.sleep(_SSE_RECHECK_S)
             batch = await _invoke(
                 request,
-                lambda control: control.stream_events(
+                lambda control, _: control.stream_events(
                     owner, workload_id, after_event_id=after_event_id,
                 ),
             )
@@ -695,7 +700,7 @@ async def workload_artifacts(request: web.Request) -> web.Response:
     try:
         owner = await _owner(request)
         workload_id = request.match_info["workload_id"]
-        await _invoke(request, lambda control: control.detail(owner, workload_id))
+        await _invoke(request, lambda control, _: control.detail(owner, workload_id))
         records = await _with_artifact_store(
             request,
             lambda store: store.list_workload_artifacts(owner, workload_id),
@@ -794,7 +799,7 @@ async def workload_units(request: web.Request) -> web.Response:
         workload_id = request.match_info["workload_id"]
         payload = await _invoke(
             request,
-            lambda control: control.list_units(
+            lambda control, _: control.list_units(
                 owner,
                 workload_id,
                 cursor=_cursor(request),
@@ -853,21 +858,22 @@ async def workloads_bulk(request: web.Request) -> web.Response:
                 raise DurableControlError("durable_workload.invalid_request", 400)
             ids.add(item["workload_id"])
 
-        def apply(control):
+        def apply(control, store):
             results = []
             for index, item in enumerate(items):
                 workload_id = item["workload_id"]
                 try:
                     try:
-                        workload = control.detail(owner, workload_id)["workload"]
-                    except DurableControlError as exc:
-                        # A successful dismiss is hidden from detail. The command
+                        # The command only needs the visible state, not the job history.
+                        state = control._read(lambda: store.get_visible_workload(owner, workload_id).state)
+                    except DurableControlError as error:
+                        # A successful dismiss is hidden from the list. The command
                         # still authenticates ownership and recognizes its replay.
-                        if command != "dismiss" or exc.status != 404:
+                        if command != "dismiss" or error.status != 404:
                             raise
-                        workload = None
-                    if workload is not None and ((workload["state"] in TERMINAL_WORKLOAD_STATES) != (command == "dismiss")
-                            or (command == "cancel" and workload["state"] == "cancel_requested")):
+                        state = None
+                    if state is not None and ((state in TERMINAL_WORKLOAD_STATES) != (command == "dismiss")
+                            or (command == "cancel" and state is WorkloadState.CANCEL_REQUESTED)):
                         results.append({"workload_id": workload_id, "outcome": "skipped"})
                         continue
                     result = getattr(control, command)(owner, workload_id,
@@ -908,7 +914,7 @@ async def _command(
         workload_id = request.match_info["workload_id"]
         payload = await _invoke(
             request,
-            lambda control: method(
+            lambda control, _: method(
                 control,
                 owner,
                 workload_id,
@@ -928,7 +934,7 @@ async def _resolve_attention(request: web.Request, decision: str) -> web.Respons
         workload_id = request.match_info["workload_id"]
         payload = await _invoke(
             request,
-            lambda control: control.resolve_attention(
+            lambda control, _: control.resolve_attention(
                 owner,
                 workload_id,
                 decision=decision,
