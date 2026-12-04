@@ -117,9 +117,10 @@ When the last step computes a value, the scalar answer presents that value.</p>
  </tbody>
 </table>
 
-<p>Fast paths and autopaths are plan caches, not shortcuts around the controls.
-They retain signatures for the relevant capabilities. When the operating world
-changes, reuse is no longer valid and Metnos returns to ordinary planning.</p>
+<p>Fast paths and autopaths retain signatures for the relevant capabilities.
+Reused plans and new proposals share the same check for produced columns.
+If the signatures change or the cached plan cannot produce a requested column,
+Metnos replans before executing the first step.</p>
 
 <p>Timer creation follows a deterministic path. The lexicon recognises forms
 such as “every morning at 8 send me a summary” and “in 10 minutes remind me to

@@ -9043,6 +9043,13 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         seed_steps=seed_state,
         catalog=catalog,
     )
+    from .validator import ValidationError, Validator
+
+    validator = Validator(catalog)
+
+    def _column_errors(plan: Framework) -> list[ValidationError]:
+        return [error for error in validator.check(plan).errors
+                if error.code == "column_not_produced"]
 
     def _invalid_plan(plan, errors):
         return DispatchResult(
@@ -9056,8 +9063,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         framework_to_run: Framework,
     ) -> tuple[Optional[DispatchResult], Optional[RunResult]]:
         """Use the single durable boundary before every inline execution."""
-        from .validator import Validator
-
         # Also covers direct technical/upload routes which skip finalization.
         # A typed refusal escapes to run_turn's terminal boundary, before any
         # form, durable admission, confirmation or executor can be invoked.
@@ -9068,9 +9073,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
 
         # All routes (including cached plans and recovery) meet this boundary
         # before any executor or durable admission can leave a partial result.
-        validator = Validator(catalog)
-        column_errors = [error for error in validator.check(framework_to_run).errors
-                         if error.code == "column_not_produced"]
+        column_errors = _column_errors(framework_to_run)
         if column_errors:
             return _invalid_plan(framework_to_run, column_errors)
 
@@ -9618,8 +9621,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
 
     # Layer 2: Validator (opt-in)
     if is_validator_enabled():
-        from .validator import Validator
-        vres = Validator(catalog).check(framework)
+        vres = validator.check(framework)
         if not vres.ok:
             if verbose:
                 log.info("[L2 validator] %d errors, requesting re-propose",
@@ -9651,7 +9653,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 # era corretto e il rifatto sceglieva find_files_hash (duplicati)
                 # → «Nessun risultato trovato». Stesso criterio del re-propose
                 # dei verbi scoperti qui sopra, che accetta solo se copre di piu'.
-                _errs2 = Validator(catalog).check(framework2).errors
+                _errs2 = validator.check(framework2).errors
                 if (len(_errs2) < len(vres.errors)
                         and len(_dropped_required_verbs(
                             framework2, query, intent, catalog, require_source_links=False))

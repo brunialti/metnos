@@ -119,9 +119,10 @@ calcola un valore, la risposta scalare presenta quel valore.</p>
  </tbody>
 </table>
 
-<p>Fast path e autopath sono cache di piani, non scorciatoie intorno ai
-controlli. Conservano le firme delle capacità rilevanti. Se il mondo operativo
-cambia, il riuso non è più valido e Metnos torna alla pianificazione ordinaria.</p>
+<p>Fast path e autopath conservano le firme delle capacità rilevanti. I piani
+riusati e le nuove proposte condividono il controllo delle colonne prodotte.
+Se le firme cambiano o il piano in cache non può produrre una colonna richiesta,
+Metnos torna a pianificare prima di eseguire il primo passo.</p>
 
 <p>La creazione di un timer segue una via deterministica. Il lessico riconosce
 forme come «ogni mattina alle ore 8 mandami un riepilogo» e «fra 10 minuti
