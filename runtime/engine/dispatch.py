@@ -3013,7 +3013,7 @@ def _fix_unroutable_verbs(intent, query: str, catalog: Optional[list]) -> None:
 # ${stepN.field} ref (P2 reorder: rimappa N dopo il riordino degli step).
 _STEPREF_RE = re.compile(r"(\$\{step)(\d+)")
 _COLLECTION_STEPREF_RE = re.compile(
-    r"(\$\{step)(\d+)(?=\.(?:entries|@count|used|source_metadata)(?:\.|\}))")
+    r"(\$\{step)(\d+)(?=\.(?:entries|used|source_metadata|@count|@shown|@table|@note)(?:\.|\}))")
 
 
 def _remap_step_refs(obj, idx_map: dict, *, pattern=_STEPREF_RE):
@@ -5298,6 +5298,8 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
             **({"ambito": "personale"} if want_login else {}),
         }))
 
+    extraction_scopes: dict[int, str] = {}
+
     def _append_acts(source_steps) -> None:
         from playwright_sidecar.action_resolver import preserve_goal_qualifiers
 
@@ -5324,6 +5326,7 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
                         scope_query=scope_source)
                     if restored:
                         original_args["action"] = restored
+                    extraction_scopes[len(new_steps) + 1] = scope_source or restored or action
                     # A compound request is not a completion condition for
                     # every individual goal. Keep explicit conditions and
                     # otherwise use each restored goal's own constraints.
@@ -5563,6 +5566,11 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
             args=_remap_step_refs(dict(getattr(step, "args", {}) or {}), idx_map),
             if_prev_entries_nonempty=step.if_prev_entries_nonempty,
         ))
+    if extraction_scopes:
+        for position, _, navigation, _ in _site_record_routes(new_steps):
+            scope = extraction_scopes.get(navigation)
+            if scope:
+                new_steps[position - 1].args["instruction"] = scope
     final_message = _remap_step_refs(
         getattr(framework, "final_message", ""), idx_map)
     if auto_extract and not preserved:
@@ -7473,8 +7481,8 @@ def _apply_site_person_selection(framework: Framework, query: str, label: dict) 
     selector = re.compile(r"(?<!\w)" + re.escape(restriction.strip()) + r"(?!\w)", re.I)
     if not person.search(restriction) or not selector.search(query):
         return
-    instruction = selector.sub("", query).strip()
-    if not instruction or person.search(instruction):
+    remaining_request = selector.sub("", query).strip()
+    if not remaining_request or person.search(remaining_request):
         return
 
     steps = framework.steps
@@ -7490,15 +7498,18 @@ def _apply_site_person_selection(framework: Framework, query: str, label: dict) 
     for position, navigation in reversed(routes):
         extraction = steps[position - 1]
         nav_args = steps[navigation - 1].args
-        if single_collection:
-            extraction.args["instruction"] = instruction
-        for args, key in ((extraction.args, "instruction"),
-                          (nav_args, "action"), (nav_args, "done_when")):
-            value = args.get(key)
+        scope = extraction.args.get("instruction") or nav_args["action"]
+        instruction = selector.sub("", scope).strip()
+        if not instruction or person.search(instruction):
+            instruction = selector.sub("", nav_args["action"]).strip()
+        if not instruction or person.search(instruction):
+            continue
+        extraction.args["instruction"] = instruction
+        for key in ("action", "done_when"):
+            value = nav_args.get(key)
             if isinstance(value, str) and person.search(value):
                 remainder = selector.sub("", value).strip()
-                args[key] = remainder if remainder and not person.search(remainder) else instruction
-        extraction.args.setdefault("instruction", instruction)
+                nav_args[key] = remainder if remainder and not person.search(remainder) else instruction
         extraction.args["required_fields"] = [field]
         filtered_position = position + 1
         insert_steps(framework, position, [StepSpec(tool="filter_entries", args={

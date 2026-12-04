@@ -47,6 +47,18 @@ COLLECTION_TRANSLATIONS = {
     "MSG_COLLECTION_LIMIT_DEPTH": (
         "Raggiunto il limite di profondità di {cap_value} livelli.",
         "The depth limit of {cap_value} levels was reached."),
+    "MSG_COLLECTION_LIMIT_MODEL_OUTPUT": (
+        "La lettura di alcune sorgenti si è interrotta. Il totale delle righe non è noto.",
+        "Reading stopped before some sources were complete. The total row count is unknown."),
+    "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE": (
+        "Nelle sorgenti oltre il limite di {cap_value} righe ciascuna sono state lette {used} righe su {available_total}.",
+        "In sources exceeding the limit of {cap_value} rows each, {used} of {available_total} rows were read."),
+    "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE_UNKNOWN": (
+        "Nelle sorgenti oltre il limite di {cap_value} righe ciascuna sono state lette {used} righe. Il totale non è noto.",
+        "In sources exceeding the limit of {cap_value} rows each, {used} rows were read. The total is unknown."),
+    "MSG_EXTRACT_SOURCES_PROGRESS": (
+        "Lettura delle fonti. Completate {done} su {total}.",
+        "Reading sources. {done} of {total} completed."),
     "MSG_COLLECTION_COMPLETENESS_UNVERIFIED": (
         "Completezza della raccolta non verificata. {detail}",
         "Collection completeness has not been verified. {detail}"),

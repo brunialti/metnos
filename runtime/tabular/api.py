@@ -41,7 +41,10 @@ def _notice_message(notice: dict, *, one_sheet: bool = False) -> str:
         # Shared closed limit/reason registries own the cause; neither a row
         # nor producer metadata can supply prose or select a catalog key.
         from sites_observed import REASON_MSG
-        limit = collection_limit_message(notice.get("cap_field"), notice.get("cap_value"))
+        limit = collection_limit_message(
+            notice.get("cap_field"), notice.get("cap_value"),
+            used=notice.get("used"), available_total=notice.get("available_total"),
+        )
         if limit:
             key, limit_parameters = limit
             parameters["detail"] = _message(key, **limit_parameters)

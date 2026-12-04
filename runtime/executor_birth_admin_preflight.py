@@ -913,7 +913,7 @@ _REQUIRED_MANIFEST_PATHS = {
 _BIRTH_CLOSED_SOURCE_REVIEW_DOMAIN = (
     b"metnos.executor-birth.closed-python-source-review/v1\0"
 )
-_BIRTH_CLOSED_SOURCE_REVIEW_SHA256 = "sha256:8b91e9757f4b62deb595113f3d4faed689757ddda21326de1bea90ec4afbc3fe"
+_BIRTH_CLOSED_SOURCE_REVIEW_SHA256 = "sha256:bb62fa76a49a133c14e772083161d82d08a40cb313a12d2f50a5f723b03b375c"
 _SOURCE_REVIEW_PIN_VALUE_V1 = (
     rb'(?:(?:"sha256:" \+ "0" \* 64)|(?:"sha256:[0-9a-f]{64}"))'
 )

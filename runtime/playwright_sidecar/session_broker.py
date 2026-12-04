@@ -4439,19 +4439,62 @@ def _page_identity(url: str, context: str, text: str) -> str:
     return sites_collection_sources.page_identity(url, context, text)
 
 
-async def _continuation_snapshot(entry: dict) -> dict:
+_COLLECTION_TABLES = """(body, maxChars) => {
+    const text = body.innerText;
+    const tables = [];
+    const selector = 'table:not([role="presentation"]):not([role="none"]), [role="table"], [role="grid"]';
+    const visible = node => node.getClientRects().length &&
+        getComputedStyle(node).visibility === 'visible' &&
+        !node.closest('[aria-hidden="true"]');
+    for (const table of body.querySelectorAll(selector)) {
+        const rendered = table.innerText.trim();
+        const start = rendered && text.indexOf(rendered);
+        if (!visible(table) || table.querySelector(selector) ||
+            !rendered || start < 0 || start + rendered.length > maxChars ||
+            text.indexOf(rendered, start + 1) !== -1) continue;
+        const rows = [...table.querySelectorAll('tr, [role="row"]')].filter(visible);
+        const cells = row => [...row.children].filter(visible);
+        const header = cell => cell.getAttribute('role') === 'columnheader' ||
+            (cell.matches('th') && cell.scope !== 'row' && cell.scope !== 'rowgroup');
+        const merged = cell => cell.colSpan > 1 || cell.rowSpan !== undefined && cell.rowSpan !== 1 ||
+            Number(cell.getAttribute('aria-colspan')) > 1 ||
+            Number(cell.getAttribute('aria-rowspan')) > 1;
+        const matrix = rows.map(cells);
+        if (matrix.length < 2 || !matrix[0].length || !matrix[0].every(header) ||
+            matrix.some((row, i) => row.length !== matrix[0].length ||
+                row.some(cell => merged(cell) || (i > 0 && (header(cell) ||
+                    !cell.matches('td, th, [role="cell"], [role="gridcell"], [role="rowheader"]')))))) continue;
+        const headings = matrix[0].map(cell => cell.innerText.trim());
+        if (headings.some(label => !label)) continue;
+        tables.push({text: rendered, headings, rows: rows.slice(1).map((row, i) => ({
+            text: row.innerText.trim(), cells: matrix[i + 1].map(cell => cell.innerText.trim())
+        }))});
+    }
+    return {text: text.slice(0, maxChars), truncated: text.length > maxChars,
+        ...(tables.length ? {_source_tables: tables} : {})};
+}"""
+
+
+async def _continuation_snapshot(entry: dict, *, tables: bool = False) -> dict:
     page = entry["page"]
-    try:
-        text = await page.locator("body").inner_text(timeout=1500)
-    except Exception:
-        text = ""
+    max_chars = 100000
+    content = None
+    if tables:
+        try:
+            content = await page.locator("body").evaluate(_COLLECTION_TABLES, max_chars, timeout=1500)
+        except Exception:
+            pass
+    if not isinstance(content, dict):
+        try:
+            text = str(await page.locator("body").inner_text(timeout=1500) or "")
+        except Exception:
+            text = ""
+        content = {"text": text[:max_chars], "truncated": len(text) > max_chars}
     try:
         title = await page.title()
     except Exception:
         title = ""
-    return {"url": scrub_url(page.url), "title": title,
-            "text": str(text or "")[:100000],
-            "truncated": len(str(text or "")) > 100000}
+    return {"url": scrub_url(page.url), "title": title, **content}
 
 
 def _parse_reduced_site_goal(raw: str, query: str) -> str:
@@ -5606,15 +5649,15 @@ async def _discover_collection(entry: dict, session_id: str,
         finally:
             spend("enumerate", started)
 
-    async def read_text():
+    async def read_text(*, tables=True):
         started = _monotonic()
         try:
-            return await _continuation_snapshot(entry)
+            return await _continuation_snapshot(entry, tables=tables)
         finally:
             spend("snapshot", started)
 
     async def verify_scene(snapshot, candidates, expected):
-        raw = await read_text()
+        raw = await read_text(tables=False)
         fresh = await read_controls(entry["page"])
         if scene_key(raw, fresh) != expected:
             sites_audit.record("collection_decision_reobserved", session_id=session_id,
@@ -7134,7 +7177,7 @@ async def _discover_collection(entry: dict, session_id: str,
             reason = "unsettled"
         elif page.url != saved.get("url"):
             reason = "elsewhere"
-        elif hashlib.sha256((await read_text())["text"].encode()).hexdigest() != saved["content_key"]:
+        elif hashlib.sha256((await read_text(tables=False))["text"].encode()).hexdigest() != saved["content_key"]:
             reason = "changed"
         sites_audit.record("collection_return_back", session_id=session_id, outcome=not reason,
                            reason=reason or None, elapsed_ms=round((_monotonic() - started) * 1000),

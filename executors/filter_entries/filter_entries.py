@@ -605,7 +605,7 @@ def _invoke(args):
 
 
 def invoke(args):
-    """Preserve source evidence even when filtering removes every record."""
+    """Keep collection completeness and evidence scoped to the retained rows."""
     try:
         inherited = merge_source_metadata(args.get("source_metadata"))
     except ValueError:
@@ -614,6 +614,11 @@ def invoke(args):
                 "error": _msg("ERR_ARG_INVALID", arg="source_metadata",
                               reason="invalid_source_metadata")}
     result = _invoke(args)
+    if result.get("ok") is True and result["metadata"]["count_out"] < result["metadata"]["count_in"]:
+        # Collection limits still affect the selection. Aggregate row counts
+        # describe the input population and cannot describe a narrowed set.
+        inherited = [item for item in inherited
+                     if item.get("reason_code") not in {"record_enrichment", "identifier_merge"}]
     local = []
     if result.get("partial") is True:
         # The filter's own count domain remains independent of source counts.

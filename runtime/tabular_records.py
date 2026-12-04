@@ -28,19 +28,30 @@ _COLLECTION_LIMIT_MESSAGES = {
 }
 
 
-def collection_limit_message(cap_field: object, cap_value: object) -> tuple[str, dict] | None:
+def collection_limit_message(cap_field: object, cap_value: object, *,
+                             used=None, available_total=None) -> tuple[str, dict] | None:
     """Describe a known reached limit, without inferring record cardinality.
 
     Only closed field names select a catalog key. The numeric parameter is
     validated separately, so page/model prose cannot become a message or key.
     Zero denotes no positive limit and is never presented as one reached.
     """
-    if (not isinstance(cap_field, str) or cap_field not in _COLLECTION_LIMIT_MESSAGES
+    if cap_field == "model_output":
+        return "MSG_COLLECTION_LIMIT_MODEL_OUTPUT", {}
+    if (not isinstance(cap_field, str)
             or isinstance(cap_value, bool) or not isinstance(cap_value, (int, float))
             or not 0 < cap_value <= 2**63 - 1 or not math.isfinite(cap_value)):
         return None
     value = int(cap_value) if isinstance(cap_value, float) and cap_value.is_integer() else cap_value
-    return _COLLECTION_LIMIT_MESSAGES[cap_field], {"cap_value": value}
+    if cap_field == "max_per_text" and type(used) is int and used > 0:
+        if type(available_total) is int and available_total > used:
+            return "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE", {
+                "cap_value": value, "used": used, "available_total": available_total,
+            }
+        return "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE_UNKNOWN", {"cap_value": value, "used": used}
+    if cap_field in _COLLECTION_LIMIT_MESSAGES:
+        return _COLLECTION_LIMIT_MESSAGES[cap_field], {"cap_value": value}
+    return None
 
 
 _SOURCE_KEYS = frozenset({"producer", "scope", "source_ref", "partial",

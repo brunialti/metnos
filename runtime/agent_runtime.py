@@ -3905,11 +3905,19 @@ class TurnLog:
                     continue
             except Exception as _e:
                 log.debug("output_policy ranked-skip noop: %r", _e)
-            used = res.get("used") or res.get("ok_count") or res.get("count")
-            available = res.get("available_total")
+            # A source can describe a narrower, recoverable cut alongside
+            # the number of records its consumer actually received.
+            cut = next((item for item in res.get("truncations") or []
+                        if isinstance(item, dict) and item.get("cap_expandable") is True
+                        and not item.get("truncated_intentional")
+                        and type(item.get("available_total")) is int
+                        and type(item.get("used")) is int
+                        and item["available_total"] > item["used"]), res)
+            used = cut.get("used") or cut.get("ok_count") or cut.get("count")
+            available = cut.get("available_total")
             if not available or not used or available <= used:
                 continue
-            tw = res.get("truncated_what") or ""
+            tw = cut.get("truncated_what") or ""
             if tw in _NARRATIVE_NO_CAP_EXPAND and used >= 10:
                 continue
             if s.chosen_tool == "describe_entries":
@@ -3920,10 +3928,10 @@ class TurnLog:
             # §7.3 detection generale (qualifier suffix), no whitelist hardcoded.
             if s.chosen_tool and s.chosen_tool.endswith("_empty"):
                 continue
-            cap_field = res.get("cap_field") or self._CAP_FIELD_FALLBACK.get(s.chosen_tool)
+            cap_field = cut.get("cap_field") or self._CAP_FIELD_FALLBACK.get(s.chosen_tool)
             if not cap_field:
                 continue
-            cap_current = res.get("cap_value") or used  # used coincide col cap usato
+            cap_current = cut.get("cap_value") or used  # used coincide col cap usato
             # suggested = available_total + 10% buffer, arrotondato per eccesso
             # a una potenza "umana" (200, 500, 1000, 2000, 5000, ...).
             target = int(available * 1.1)
@@ -4412,30 +4420,29 @@ class TurnLog:
                 used = (res["used"] if "used" in res else
                         res.get("ok_count") or res.get("count"))
                 available = res.get("available_total")
-            # Se extract_entries tocca il token cap, la cardinalità reale è
-            # ignota: available_total e used descrivono entrambi i record già
-            # salvati. Evita «hai 759, ne considero 759» e dichiara il limite
-            # per sorgente con il template no-total già localizzato.
-            if (s.chosen_tool == "extract_entries"
-                    and res.get("output_truncated_sources")):
-                # The records cap, not whichever cap was declared last (live
-                # 597237b3, 3/11/2026: «more than 12000 sources» was the
-                # 12000-character text cap).
-                cut = next((t for t in res.get("truncations") or []
-                            if isinstance(t, dict)
-                            and t.get("cap_field") == "max_per_text"), {})
-                what = _resolve_i18n_payload_value(cut.get("truncated_what") or what)
-                used = cut.get("cap_value") or res.get("cap_value") or used
-                key = (what, used, "extract_output")
-                if key not in seen:
-                    seen.add(key)
-                    _note(s, msg(
-                        "MSG_TRUNCATED_NO_TOTAL", used=used, what=what))
+            # Stored observations from earlier releases used the per-source
+            # row limit to describe a model output interruption.
+            limits = [cut for cut in res.get("truncations") or [] if isinstance(cut, dict)]
+            if res.get("output_truncated_sources") and not any(
+                cut.get("cap_field") == "model_output" for cut in limits
+            ):
+                row_limits = [collection_limit_message("model_output", None)]
+            else:
+                row_limits = [collection_limit_message(
+                    cut.get("cap_field"), cut.get("cap_value"),
+                    used=cut.get("used"), available_total=cut.get("available_total"),
+                ) for cut in limits if cut.get("cap_field") in ("model_output", "max_per_text")]
+            if any(row_limits):
+                for limit_key, parameters in (limit for limit in row_limits if limit):
+                    key = (limit_key, tuple(parameters.items()))
+                    if key not in seen:
+                        seen.add(key)
+                        _note(s, msg(limit_key, **parameters))
                 continue
             limit = collection_limit_message(res.get("cap_field"), res.get("cap_value"))
             if available is None and limit:
                 limit_key, limit_parameters = limit
-                key = ("collection_limit", limit_key, limit_parameters["cap_value"])
+                key = ("collection_limit", limit_key, tuple(limit_parameters.items()))
                 if key not in seen:
                     seen.add(key)
                     _note(s, msg("MSG_COLLECTION_COMPLETENESS_UNVERIFIED",

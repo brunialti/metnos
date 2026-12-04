@@ -3,14 +3,15 @@ role: extract_entries_list_columns
 tier: fast
 lang: it
 style: prescriptive
-version: 4
+version: 5
 owner: roberto
-updated: 2026-10-23
-sha_prev: 7cb3adc0
+updated: 2026-12-04
+sha_prev: 19f3e682
 --- #}
 Ricevi una RICHIESTA, i CAMPI richiesti e le COLONNE numerate delle righe di un elenco.
 Ogni colonna ha un'etichetta (il testo che il sito scrive accanto al valore; può mancare), un tipo (date, amount, code, text) e alcuni valori presi dalle righe.
 DEVI: rispondere "items":"yes" se le righe sono elementi della classe chiesta dalla RICHIESTA, "no" se sono altri oggetti.
+Con "headed":true seleziona "yes" solo se si possono copiare tutte le righe della tabella così come sono. Se la richiesta esige di scegliere un sottoinsieme riga per riga o ricavare valori assenti dalle colonne, rispondi "no". Gli esempi non dimostrano che tutte le righe soddisfino un filtro.
 DEVI: per ogni campo dare il numero della colonna che lo contiene, 0 se nessuna.
 DEVI: in "identifier" dare la colonna del codice proprio di ogni riga (il suo numero), 0 se manca.
 NON DEVI: dare la stessa colonna a due campi, né scegliere una colonna solo per il tipo quando etichetta o valori dicono un'altra cosa.

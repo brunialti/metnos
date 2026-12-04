@@ -126,6 +126,27 @@ def list_rows(page: dict) -> list[tuple[int, int, list[str]]]:
     return sorted((start, end, _segments(text)) for start, end, text in kept)
 
 
+def _table_rows(page: dict):
+    """Align the browser's headed cells with their observed page text."""
+    text = page["text"]
+    for table in page.get("_source_tables") or ():
+        rendered, headings = table["text"], table["headings"]
+        start = text.find(rendered)
+        if start < 0 or text.find(rendered, start + 1) >= 0:
+            continue
+        rows, cursor = [], start
+        limit = start + len(rendered)
+        for row in table["rows"]:
+            value = row["text"]
+            place = text.find(value, cursor, limit) if value else -1
+            if place < 0:
+                break
+            cursor = place + len(value)
+            rows.append((place, cursor, row["cells"], headings))
+        else:
+            yield from rows
+
+
 def _unique_resource_row(page: dict, resource: str):
     # Native href plus an observed successful edge, not URL/content equality.
     if (not isinstance(resource, str) or not resource.startswith(("https://", "http://"))
@@ -200,13 +221,15 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
 
     def source(page, ordinal, text, partition, child_key=None, rank=0, rows=()):
         ref = _opaque(session_id, "source", ordinal, page.get("key"), partition)
-        result = {**page, "text": text, "_source_snapshot_ref": ref}
+        result = {key: value for key, value in page.items() if key != "_source_tables"}
+        result.update(text=text, _source_snapshot_ref=ref)
         if rows:
-            # Private: the page's bound rows inside this text; every source of
+            # Private: the page's observed rows inside this text; every source of
             # one page carries the same list reference.
             result["_source_list"] = {"ref": _opaque(session_id, "list", ordinal, page.get("key")),
-                                      "rows": [{"segments": segments, "start": start, "end": end}
-                                               for start, end, segments in rows]}
+                                      "rows": [{"segments": segments, "start": start, "end": end,
+                                                **({"headings": headings} if headings else {})}
+                                               for start, end, segments, headings in rows]}
         if child_key is not None:
             group = _opaque(session_id, "view", child_key)
             result["_source_record_view"] = {"group": group, "source": ref,
@@ -221,7 +244,12 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
     for ordinal, page in native:
         key = page.get("key")
         items = sorted(spans.get(key, []))
-        rows = list_rows(page) if isinstance(page.get("text"), str) else []
+        rows = []
+        if isinstance(page.get("text"), str):
+            rows = list(_table_rows(page))
+            headed_spans = [(start, end) for start, end, _cells, _labels in rows]
+            rows.extend((start, end, segments, None) for start, end, segments in list_rows(page)
+                        if not any(start < b and a < end for a, b in headed_spans))
         # A detail containing another linked collection is not proven 1:1.
         if key in groups and items:
             result.append(source(page, ordinal, page["text"], "whole", rows=rows))
@@ -242,13 +270,15 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
                 offset += b - a
             return None
         if residual:
-            residual_rows = [(*place, segments) for start, end, segments in rows
+            residual_rows = [(*place, segments, headings) for start, end, segments, headings in rows
                              if (place := kept(start, end)) is not None]
             result.append(source(page, ordinal, residual, "residual",
                                  key if key in groups else None, 1, rows=residual_rows))
         for start, end, child_key, row in items:
+            fields = next(((cells, headings) for a, b, cells, headings in rows
+                           if start == a and end == b), (_segments(row), None))
             result.append(source(page, ordinal, row, (start, end), child_key,
-                                 rows=[(0, len(row), _segments(row))]))
+                                 rows=[(0, len(row), *fields)]))
     return result
 
 

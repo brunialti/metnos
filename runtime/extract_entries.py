@@ -28,6 +28,7 @@ from uuid import uuid4
 from datetime import date
 
 from executor_workers import assigned_workers, map_ordered
+from executor_progress import update as _progress_update
 from llm_helpers import call_llm
 from logging_setup import get_logger
 from messages import get as _msg
@@ -1204,8 +1205,13 @@ def _redundant_snapshots(sources: list) -> tuple[set[int], dict[int, str]]:
         key = _page_key(entry)
         if key is None or entry.get("readable") is False:
             continue
-        if isinstance(entry.get("_source_list"), dict):
-            lines = _text_lines(_pick_model_text(entry)[:_MAX_TEXT_CHARS])
+        listed = entry.get("_source_list")
+        if isinstance(listed, dict):
+            text = _pick_model_text(entry)
+            if not any(isinstance(row, dict) and row.get("headings")
+                       for row in listed.get("rows") or ()):
+                text = text[:_MAX_TEXT_CHARS]
+            lines = _text_lines(text)
             if lines:
                 keyed.append((index, key, lines))
             continue
@@ -1436,7 +1442,8 @@ def _drill_fetch(urls, max_links) -> str:
 
 
 def _declare_truncation(result: dict, *, what: str, cap_field: str,
-                        cap_value: int, intentional: bool = False,
+                        cap_value: int | None = None, intentional: bool = False,
+                        cut_used: int | None = None, cut_total: int | None = None,
                         **details) -> None:
     """Aggiunge un motivo senza sovrascrivere gli altri cap raggiunti.
 
@@ -1446,21 +1453,25 @@ def _declare_truncation(result: dict, *, what: str, cap_field: str,
     item = {
         "truncated_what": what,
         "cap_field": cap_field,
-        "cap_value": cap_value,
         "truncated_intentional": bool(intentional),
-        **details,
     }
-    result.setdefault("truncations", []).append(item)
-    result.update({
-        "truncated": True,
-        "truncated_what": what,
-        "cap_field": cap_field,
-        "cap_value": cap_value,
-        **details,
-    })
+    if cap_value is not None:
+        item["cap_value"] = cap_value
+    result.update(truncated=True, truncated_what=what, cap_field=cap_field, **details)
+    if cap_value is None:
+        result.pop("cap_value", None)
+    else:
+        result["cap_value"] = cap_value
     if intentional:
         result["truncated_intentional"] = True
-    else:
+    cut = item | details
+    if cut_used is not None:
+        cut["used"] = cut_used
+    if cut_total is not None:
+        cut["available_total"] = cut_total
+        cut["cap_expandable"] = True
+    result.setdefault("truncations", []).append(cut)
+    if not intentional:
         result["partial"] = True
 
 
@@ -1817,7 +1828,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
             in_tok += int(meta.get("in_tokens") or 0)
             out_tok += emitted
             lat += int(meta.get("latency_ms") or 0)
-            if final and emitted >= token_cap - 16:
+            if final and (emitted >= token_cap - 16
+                          or meta.get("finish_reason") in ("length", "max_tokens")):
                 out_truncated += 1
 
     class _ObservedRecords(list):
@@ -1853,6 +1865,9 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         nonlocal gap_readings, gap_filled
         per_text: dict = {}
         for record, field in _gap_cells(records, [f for f in fields if f in model_fields]):
+            if (record.get("_record_extraction") == "copied"
+                    and field in (record.get("_record_field_labels") or {})):
+                continue  # The observed cell is empty.
             ref = record.get("_record_source")
             text = source_texts.get(ref)
             if (not isinstance(text, str) or per_text.get(ref, 0) >= _GAP_MAX_READINGS
@@ -2080,6 +2095,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         return projected_result
 
     total_capped = False
+    row_cap_used = row_cap_total = 0
+    row_cap_known = True
 
     # A snapshot another one of the same page shows whole adds no record:
     # reading it again costs one more extraction of the same rows.
@@ -2095,6 +2112,10 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     observations = {id(source): index for index, source in enumerate(sources)}
     observation_scope = uuid4().hex
 
+    def report_progress(processed: int) -> None:
+        _progress_update(_msg("MSG_EXTRACT_SOURCES_PROGRESS", done=processed, total=len(sources)))
+
+    report_progress(0)
     # Listed records are copied from their rows: the model only indicates the
     # columns, once per list shape (list_columns). Copied rows leave the text
     # the model reads; a source with nothing else dated or priced is not read.
@@ -2102,7 +2123,9 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     listed = copy_listed_rows(
         sources, model_fields, instruction, tier, call_llm=call_llm,
         date_field=lambda name: _field_temporal_kind(
-            name, lexicon=reconciliation_lexicon) is not None)
+            name, lexicon=reconciliation_lexicon) is not None,
+        field_key=lambda name: _field_identity(
+            name, lexicon=reconciliation_lexicon) or _field_key(name))
 
     def _copied_records(source_index):
         records = listed.records[source_index]
@@ -2112,7 +2135,12 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     source_pages: dict = {}
 
     def _append_records(entry, text, records, *, copied: bool = False) -> None:
-        nonlocal total_capped
+        nonlocal total_capped, row_cap_used, row_cap_total, row_cap_known
+        observed = getattr(records, "total", len(records))
+        if observed > len(records):
+            row_cap_used += len(records)
+            row_cap_total += observed
+            row_cap_known &= records.complete and len(text) >= len(_source_text(entry))
         audit_values = (_extract_labeled_audit_values(
                             text, audit_fields,
                             lexicon=reconciliation_lexicon,
@@ -2284,13 +2312,7 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                             records = []
                     records_by_index[source_index] = records
                 processed += len(batch)
-                try:
-                    from executor_progress import update as _progress_update
-                    _progress_update(
-                        f"extract_entries: {processed}/{len(pending)} sorgenti "
-                        f"(batch {batch_number}/{len(batches)})")
-                except Exception:
-                    pass
+                report_progress(len(sources) - len(pending) + processed)
             next_batch += len(wave)
 
         pending_map = {
@@ -2320,6 +2342,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
 
     else:
         for source_index, entry in enumerate(sources):
+            if source_index:
+                report_progress(source_index)
             if isinstance(entry, dict) and entry.get("readable") is False:
                 # I metadata/path non sono contenuto estraibile: evita che il
                 # fallback testuale li mandi al modello e conserva direttamente
@@ -2478,14 +2502,14 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         # non e' installata → non ho potuto drillare.
         res["drill_unavailable"] = True
     if out_truncated:
-        # §2.7/§2.11 visibility: l'output LLM ha toccato il token-cap su ≥1
-        # sorgente → qualche record oltre il cap puo' mancare (il parser tollerante
-        # ha salvato i completi). `truncated:True` fa scattare la NOTIFICA del
-        # runtime (mai silenzio §2.8). Cura: alza max_per_text / spezza la sorgente.
+        _declare_truncation(
+            res, what=_msg("MSG_OBJECT_ENTRIES"),
+            cap_field="model_output", output_truncated_sources=out_truncated)
+    if row_cap_used:
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"),
             cap_field="max_per_text", cap_value=max_per_text,
-            output_truncated_sources=out_truncated)
+            cut_used=row_cap_used, cut_total=row_cap_total if row_cap_known else None)
     if text_truncated_sources:
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_SOURCES"),
@@ -2573,7 +2597,7 @@ def handle_extract_entries(args, *, verbose: bool = False) -> dict:
                 "source_ref": str(index), "truncated": True,
                 "partial": truncation.get("truncated_intentional") is not True,
                 "reason_code": "extraction_limit"}
-        for key in ("cap_field", "cap_value"):
+        for key in ("cap_field", "cap_value", "used", "available_total"):
             if key in truncation:
                 item[key] = truncation[key]
         local.append(item)

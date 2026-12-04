@@ -482,7 +482,7 @@ def compile_workbook(source, spec: dict | None, capabilities: Capabilities, *, m
                           "detail": _text(detail)}
                 if runtime_evidence:
                     notice["reason_code"] = item.get("reason_code", "")
-                    for field in ("cap_field", "cap_value"):
+                    for field in ("cap_field", "cap_value", "used", "available_total"):
                         if field in item:
                             notice[field] = item[field]
                 notices.append(notice)

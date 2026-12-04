@@ -122,7 +122,7 @@ def _matches(template: _Template, row: list[str], months: dict | None = None) ->
 
 
 def _choice(template: _Template, rows: list[list[str]], fields: list[str], instruction: str,
-            tier: str, date_field, call_llm) -> dict | None:
+            tier: str, date_field, call_llm, *, headed: bool = False) -> dict | None:
     """The model's closed choice for one template, checked; None if unusable."""
     import i18n
     import prompt_loader
@@ -133,9 +133,11 @@ def _choice(template: _Template, rows: list[list[str]], fields: list[str], instr
                                       if _value(row, column)))[:3]
         columns.append({"n": n, "label": column.label, "kind": column.kind, "examples": examples})
     try:
+        request = {"request": instruction, "fields": fields, "columns": columns}
+        if headed:
+            request["headed"] = True
         raw, _meta = call_llm(
-            json.dumps({"request": instruction, "fields": fields, "columns": columns},
-                       ensure_ascii=False),
+            json.dumps(request, ensure_ascii=False),
             prompt_loader.get("extract_entries_list_columns", i18n.current_lang()),
             tier=tier, max_tokens=64 + 12 * len(fields))
         found = re.search(r"\{.*\}", str(raw or ""), re.S)
@@ -157,7 +159,9 @@ def _choice(template: _Template, rows: list[list[str]], fields: list[str], instr
     # run Fastweb, 10/11/2026: fields date, amount, description, status; the
     # model named the number column, the choice was refused and nine rows
     # lost their identity). `_record` keeps it under `own_code_field()`.
-    if len(used) != len(set(used)) or len(used) < 2:
+    if len(used) != len(set(used)) or (len(used) < 2 and not headed):
+        return None
+    if headed and set(fields) != {name for name, n in chosen.items() if n}:
         return None
     for name, n in chosen.items():
         if n and date_field(name) and template.columns[n - 1].kind != "date":
@@ -170,6 +174,31 @@ def _choice(template: _Template, rows: list[list[str]], fields: list[str], instr
         return None
     return {"items": "yes", "fields": {name: n for name, n in chosen.items() if n},
             "identifier": identifier}
+
+
+def _headed_template(headings, rows, months) -> _Template:
+    columns = []
+    for i, label in enumerate(headings[:_MAX_COLUMNS]):
+        values = {kind(row[i], months) for row in rows if row[i]}
+        columns.append(_Column(i, label=label, kind=values.pop() if len(values) == 1 else "text"))
+    return _Template(tuple(c.kind for c in columns), dict(enumerate(headings)), columns)
+
+
+def _heading_choice(template, fields, field_key, date_field):
+    """Unambiguous projection when the caller supplied a schema alone."""
+    numbers: dict[str, list[int]] = {}
+    for n, column in enumerate(template.columns, 1):
+        numbers.setdefault(field_key(column.label), []).append(n)
+    chosen = {}
+    for name in fields:
+        candidates = numbers.get(field_key(name), [])
+        if len(candidates) != 1:
+            return None
+        n = candidates[0]
+        if n in chosen.values() or (date_field(name) and template.columns[n - 1].kind != "date"):
+            return None
+        chosen[name] = n
+    return {"items": "yes", "fields": chosen, "identifier": 0}
 
 
 def own_code_field() -> str:
@@ -229,7 +258,7 @@ class Listed:
 
 
 def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: str,
-                     *, call_llm, date_field=lambda _name: False) -> Listed:
+                     *, call_llm, date_field=lambda _name: False, field_key=_fold) -> Listed:
     """Copy the requested fields of every bound row of the listed sources.
 
     Rows of one page are grouped by their shape; a shape seen in two rows or
@@ -244,7 +273,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     def note(key, n=1):
         meta[key] = meta.get(key, 0) + n
 
-    pages: dict[str, list] = {}
+    pages: dict[tuple, list] = {}
     for index, source in enumerate(sources):
         rows = source.get("_source_list") if isinstance(source, dict) else None
         if not (isinstance(rows, dict) and isinstance(rows.get("ref"), str)
@@ -254,24 +283,37 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         for row in rows["rows"]:
             segments = row.get("segments") if isinstance(row, dict) else None
             start, end = (row.get("start"), row.get("end")) if isinstance(row, dict) else (None, None)
+            labels = row.get("headings") if isinstance(row, dict) else None
+            headings = (tuple(labels) if isinstance(labels, list) and isinstance(segments, list)
+                        and len(labels) == len(segments) and all(isinstance(s, str) and s for s in labels)
+                        else ())
             if (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)
                     and type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
-                pages.setdefault(rows["ref"], []).append((index, start, end, segments))
+                pages.setdefault((rows["ref"], headings), []).append((index, start, end, segments))
     if not pages:
         return listed
     groups, singles, templates = [], [], {}
-    for rows in pages.values():
+    for (_ref, headings), rows in pages.items():
+        if headings:
+            groups.append((rows, headings))
+            continue
         by_shape: dict[tuple, list] = {}
         for item in rows:
             by_shape.setdefault(tuple(kind(value, months) for value in item[3]), []).append(item)
         for items in by_shape.values():
-            (groups if len(items) > 1 else singles).append(items)
+            (groups if len(items) > 1 else singles).append((items, ()))
     choices: dict[tuple, dict | None] = {}
 
-    def choose(template, rows):
-        key = template.signature
+    def choose(template, rows, *, headed=False):
+        key = headed, template.signature
         if key not in choices:
-            choices[key] = _choice(template, rows, fields, instruction, tier, date_field, call_llm)
+            if headed and not instruction:
+                choice = _heading_choice(template, fields, field_key, date_field)
+                if choice:
+                    choices[key] = choice
+                    return choice
+            choices[key] = _choice(template, rows, fields, instruction, tier, date_field, call_llm,
+                                   headed=headed)
             note("list_choice_calls")
             # Diagnostics: the kind of the column each field took, never values.
             choice = choices[key]
@@ -286,10 +328,12 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
 
     copied: dict[int, list] = {}
     page_labels: dict[tuple, set] = {}
-    for items in groups:
-        template = _template([item[3] for item in items], months)
-        templates.setdefault(template.signature, template)
-        choice = choose(template, [item[3] for item in items])
+    for items, headings in groups:
+        rows = [item[3] for item in items]
+        template = _headed_template(headings, rows, months) if headings else _template(rows, months)
+        if not headings:
+            templates.setdefault(template.signature, template)
+        choice = choose(template, rows, headed=bool(headings))
         if choice is None:
             note("list_unusable_choices")
             continue
@@ -307,10 +351,10 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     changes = sum(1 for names in page_labels.values() if len(names) > 1)
     if changes:
         meta["list_choice_changes"] = changes
-    for items in singles:
+    for items, _ in singles:
         index, start, end, segments = items[0]
         template = next((t for t in templates.values() if _matches(t, segments, months)), None)
-        choice = choices.get(template.signature) if template else None
+        choice = choices.get((False, template.signature)) if template else None
         if not choice or choice.get("items") != "yes":
             continue
         copied.setdefault(index, []).append((start, end, _record(segments, template, choice, fields)))
@@ -328,7 +372,9 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
             tail = end
         pieces.append(text[tail:])
         left = "\n".join(piece.strip() for piece in pieces if piece.strip())
-        listed.residual[index] = left if _has_value(left, months) else ""
+        unread_headed = len(rows) < len(declared) and any(
+            isinstance(row, dict) and row.get("headings") for row in declared)
+        listed.residual[index] = left if unread_headed or _has_value(left, months) else ""
         if len(rows) < len(declared):
             note("list_rows_left_to_model", len(declared) - len(rows))
     return listed
