@@ -7483,14 +7483,17 @@ def _site_person_filter(query: str, label: dict):
     field = label.get("field")
     person = _literal_site_selector(name)
     selector = _literal_site_selector(restriction)
-    if (not _site_selector_field(field)
+    if ((field is not None and not _site_selector_field(field))
             or not person or not selector
             or not person.search(restriction) or not selector.search(query)):
         return None
     remaining_request = selector.sub("", query).strip()
     if not remaining_request or person.search(remaining_request):
         return None
-    return person, selector, {"where_field": field, "where_name": name.strip()}
+    predicate = {"where_name": name.strip()}
+    if field is not None:
+        predicate["where_field"] = field
+    return person, selector, predicate
 
 
 def _site_direction_filter(query: str, label: dict):
@@ -7579,10 +7582,11 @@ def _apply_site_record_selection(framework: Framework, query: str, label: dict) 
                 predicates.append(predicate)
         if not predicates:
             continue
-        extraction.args["required_fields"] = list(dict.fromkeys([
-            *extraction.args.get("required_fields", []),
-            *(predicate["where_field"] for predicate in predicates),
-        ]))
+        selected_fields = [predicate["where_field"] for predicate in predicates if "where_field" in predicate]
+        if selected_fields:
+            extraction.args["required_fields"] = list(dict.fromkeys([
+                *extraction.args.get("required_fields", []), *selected_fields,
+            ]))
         filtered_position = position + len(predicates)
         insert_steps(framework, position, [
             StepSpec(tool="filter_entries", args={"from_step": parent, **predicate})

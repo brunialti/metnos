@@ -16,7 +16,7 @@ en = "SCOPO: Extracts structured records from already observed entries. PATTERN:
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:7369dbf5fbc69170f3bd9dcc325acbe8b992910f030b65d657714f6543d3c3d9"
+digest = "sha256:24f68f0547eef4802b47a95cd6c09f8fd5b6ebe5c1327e91b34a88768d720767"
 
 [args]
 type = "object"

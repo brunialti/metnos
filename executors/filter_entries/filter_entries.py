@@ -123,6 +123,17 @@ def _matches_person(value, expected):
     return False
 
 
+def _person_fields(entry):
+    yield from (value for key, value in entry.items()
+                if isinstance(key, str) and not key.startswith("_"))
+    provenance = entry.get("_record_provenance")
+    for row in (entry, *(provenance if isinstance(provenance, list) else ())):
+        if isinstance(row, dict) and row.get("_record_extraction") == "copied":
+            fields = row.get("_record_text_fields")
+            if isinstance(fields, list):
+                yield from fields
+
+
 def _parse_iso_to_epoch(s):
     if not s:
         return None
@@ -316,6 +327,7 @@ def _invoke(args):
     where_contains = args.get("where_contains")
     where_glob = args.get("where_glob")
     where_name = args.get("where_name")
+    where_name_field = where_field
     where_name_words = sorted(_person_words(where_name)) if isinstance(where_name, str) else []
     if where_name is not None and not where_name_words:
         return {
@@ -389,7 +401,7 @@ def _invoke(args):
             where_max = _number
     _has_where_str_op = any(x is not None for x in (
         where_starts_with, where_ends_with, where_contains, where_glob,
-        where_regex_str, where_min, where_max, where_name, where_direction))
+        where_regex_str, where_min, where_max, where_direction)) or bool(where_field and where_name)
     # A test on a text with no field named is a test on the name of the
     # record, when the records carry exactly one field that names them.
     if not where_field and any(x is not None for x in (
@@ -491,14 +503,16 @@ def _invoke(args):
             if (mt is None or (mtime_after is not None and mt < mtime_after)
                     or (mtime_before is not None and mt > mtime_before)):
                 return False
+        if where_name is not None:
+            values = (e.get(where_name_field),) if where_name_field else _person_fields(e)
+            if not any(_matches_person(value, where_name_words) for value in values):
+                return False
         if where_field is not None:
             v = e.get(where_field)
             if check_where_date:
                 instant = observed_dates.check(where_field, e)
                 if instant is None:
                     return False
-            if where_name is not None and not _matches_person(v, where_name_words):
-                return False
             if where_exact is not None and (not isinstance(v, str) or _fold_text(v.strip()) != where_exact):
                 return False
             if where_present is not None:

@@ -3,19 +3,19 @@ role: sites_record_kind
 tier: fast
 lang: it
 style: prescriptive
-version: 5
+version: 6
 owner: roberto
-updated: 2026-12-04
-sha_prev: c8a7842c
+updated: 2026-12-05
+sha_prev: df826344
 --- #}
 Ricevi una richiesta di raccogliere righe da un sito. Restituisci solo un oggetto JSON.
 1. TIPO. Scrivi "kind":"named" se è nominato un tipo, anche collettivo o definito dal verso. Se chiede tutto senza un tipo, restituisci solo {"kind":"missing"}. Luogo, data, persona e destinazione non indicano il tipo.
 2. VERSO. Prima di etichettare la persona, controlla se la richiesta limita la raccolta a un verso. Vale anche se il verso è implicito nel nome della classe. In quel caso DEVI scrivere "direction" anche in presenza di una persona. Copia le esatte parole del verso in "restriction". Usa "field" per la chiave della misura. Un flusso verso il punto di osservazione ha "sign":"positive", un flusso che se ne allontana ha "sign":"negative". Se la richiesta dà il valore testuale di un campo, usa quella chiave e copia il valore in "value" al posto di "sign". In assenza di un verso, ometti "direction". Il solo legame con una persona non indica il verso della raccolta.
-3. PERSONA. Se una persona seleziona le righe, copia in "restriction" il frammento più breve che include il nome completo e il solo legame con le righe. In "person" copia solo il nome. In "field" usa counterparty se il ruolo è generico, sender per chi trasferisce il valore, originator per chi dà l'ordine, beneficiary per chi riceve. Senza una persona che seleziona le righe, ometti queste tre chiavi.
+3. PERSONA. Se una persona seleziona le righe, copia in "restriction" il frammento più breve che include il nome completo e il solo legame con le righe. In "person" copia solo il nome. Aggiungi "field" solo se la frase esprime il ruolo della persona. Usa una chiave generica breve in inglese per quel ruolo. Per un legame generico con la riga, ometti "field". Senza una persona che seleziona le righe, ometti queste tre chiavi.
 Le chiavi in "field" iniziano con una lettera e usano lettere, cifre o trattini bassi. Se devi scegliere una chiave per una misura, usa un nome generico breve in inglese.
 Esempi astratti. Sostituisci i segnaposto con le parole della richiesta.
 «mostra le <RIGHE> in arrivo inviate da <PERSONA>» → {"kind":"named","direction":{"restriction":"in arrivo","field":"amount","sign":"positive"},"restriction":"inviate da <PERSONA>","person":"<PERSONA>","field":"sender"}.
-«mostra tutte le <RIGHE> di <PERSONA>» → {"kind":"named","restriction":"di <PERSONA>","person":"<PERSONA>","field":"counterparty"}.
+«mostra tutte le <RIGHE> di <PERSONA>» → {"kind":"named","restriction":"di <PERSONA>","person":"<PERSONA>"}.
 «mostra le <RIGHE> con <MISURA> negativa» → {"kind":"named","direction":{"restriction":"con <MISURA> negativa","field":"<CHIAVE>","sign":"negative"}}.
 «da <SITO> riassumi i <TIPO DI OGGETTI> del <PERIODO>» → {"kind":"named"}.
 «mostra tutto ciò che trovi su <SITO> a nome di <NOME>» → {"kind":"missing"}.

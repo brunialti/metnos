@@ -21,12 +21,12 @@ from copy import deepcopy
 from datetime import date, datetime, time
 from functools import lru_cache
 from itertools import combinations
+from unicodedata import category, normalize
 
 # Numbers joined by separators are values (dates, amounts, times), not keys.
 _VALUE = re.compile(r"\d+(?:[.,:/\-]\d+)+")
 _TERM = re.compile(r"\d+(?:[.,:/\-]\d+)+|[^\W_]+")
 _TOKEN = re.compile(r"[^\W_]+(?:[-_/][^\W_]+)*")
-_SCOPED_LETTER_CODE = re.compile(r"[A-Z]{2,}(?:[-_/][A-Z]+)+")
 _EMPTY = (None, "", [])
 
 
@@ -86,6 +86,16 @@ def _identifier_matches(value: str):
 
 def _literal_code(value: str) -> str | None:
     return next((code for match, code in _identifier_matches(value) if match.group() == value), None)
+
+
+def _scoped_letter_code(value: str) -> bool:
+    """Segmented capital letters, including scripts with no change of case."""
+    parts = re.split(r"[-_/]", normalize("NFC", value))
+    return (len(parts) > 1 and sum(char.isalpha() for char in parts[0]) >= 2
+            and all(part and part[0].isalpha() for part in parts)
+            and all(category(char).startswith("M")
+                    or (char.isalpha() and (char.isupper() or char.lower() == char.upper()))
+                    for part in parts for char in part))
 
 
 def _value_evidence(value) -> tuple[set[str], set[str]]:
@@ -334,7 +344,7 @@ def _qualified_identifier_facts(record: dict):
                 # Short numbers and segmented letter codes need producer scope.
                 and (_literal_code(value)
                      or (value.isdecimal() and len(value) < 6 and not _period(value))
-                     or (_SCOPED_LETTER_CODE.fullmatch(value)
+                     or (_scoped_letter_code(value)
                          and isinstance(fact.get("quote"), str) and value in fact["quote"]))):
             yield fact
 

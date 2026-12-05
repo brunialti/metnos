@@ -1207,9 +1207,13 @@ def _redundant_snapshots(sources: list) -> tuple[set[int], dict[int, str]]:
             continue
         listed = entry.get("_source_list")
         if isinstance(listed, dict):
+            if listed.get("repeated") is True:
+                # The row copier still reads the text around those rows.
+                continue
             text = _pick_model_text(entry)
-            if not any(isinstance(row, dict) and row.get("headings")
-                       for row in listed.get("rows") or ()):
+            if not (listed.get("observed") is True
+                    or any(isinstance(row, dict) and row.get("headings")
+                           for row in listed.get("rows") or ())):
                 text = text[:_MAX_TEXT_CHARS]
             lines = _text_lines(text)
             if lines:
@@ -2178,7 +2182,7 @@ def _handle_extract_entries(args, *, verbose: bool = False,
             ))
             # Private: values copied from a listed row, and the labels the
             # site writes beside them (list_columns).
-            for key in ("_record_extraction", "_record_field_labels"):
+            for key in ("_record_extraction", "_record_field_labels", "_record_text_fields"):
                 if extracted.get(key):
                     admitted[-1][key] = (dict(extracted[key]) if isinstance(extracted[key], dict)
                                          else extracted[key])
@@ -2362,7 +2366,7 @@ def _handle_extract_entries(args, *, verbose: bool = False,
                 if total_capped:
                     break
                 nonlocal_drill = False
-                full_text = listed.residual[source_index]
+            full_text = listed.residual.get(source_index, full_text)
             text = full_text[:_MAX_TEXT_CHARS]
             if not text.strip() and not nonlocal_drill:
                 # Un documento osservato ma non decodificabile non scompare
@@ -2506,6 +2510,13 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"),
             cap_field="model_output", output_truncated_sources=out_truncated)
+    if listed.unread_rows:
+        # The model's fallback can still recover values, but could not prove
+        # that it read each of the structurally observed rows.
+        res.pop("available_total", None)
+        _declare_truncation(
+            res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_output",
+            cut_used=len(out), unread_rows=listed.unread_rows)
     if row_cap_used:
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"),

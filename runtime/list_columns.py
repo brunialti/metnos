@@ -210,7 +210,8 @@ def own_code_field() -> str:
     return name if name and not name.startswith("<missing:") else "MSG_RECORD_OWN_CODE_FIELD"
 
 
-def _record(row: list[str], template: _Template, choice: dict, fields: list[str]) -> dict:
+def _record(row: list[str], template: _Template, choice: dict, fields: list[str],
+            *, observed: bool = False) -> dict:
     record = {name: "" for name in fields}
     facts, labels = [], {}
     columns = dict(choice["fields"])
@@ -232,6 +233,9 @@ def _record(row: list[str], template: _Template, choice: dict, fields: list[str]
                           "quote": row[column.position]})
     record["_identity_facts"] = facts
     record["_record_extraction"] = "copied"
+    if observed:
+        # A roleless restriction can match any cell of this observed row.
+        record["_record_text_fields"] = list(row)
     if labels:
         record["_record_field_labels"] = labels
     return record
@@ -255,6 +259,7 @@ class Listed:
     records: dict = dataclass_field(default_factory=dict)    # source index -> copied records
     residual: dict = dataclass_field(default_factory=dict)   # source index -> text for the model
     meta: dict = dataclass_field(default_factory=dict)       # closed diagnostics counters
+    unread_rows: int = 0                                    # bound rows with no usable reading
 
 
 def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: str,
@@ -274,6 +279,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         meta[key] = meta.get(key, 0) + n
 
     pages: dict[tuple, list] = {}
+    observed, skipped = {}, {}
     for index, source in enumerate(sources):
         rows = source.get("_source_list") if isinstance(source, dict) else None
         if not (isinstance(rows, dict) and isinstance(rows.get("ref"), str)
@@ -289,8 +295,13 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
                         else ())
             if (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)
                     and type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
+                if rows.get("observed") is True:
+                    observed[index] = observed.get(index, 0) + 1
+                    if rows.get("repeated") is True:
+                        skipped.setdefault(index, []).append((start, end))
+                        continue
                 pages.setdefault((rows["ref"], headings), []).append((index, start, end, segments))
-    if not pages:
+    if not pages and not skipped:
         return listed
     groups, singles, templates = [], [], {}
     for (_ref, headings), rows in pages.items():
@@ -339,9 +350,13 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
             continue
         if choice["items"] == "no":
             note("list_not_items")
+            for index, start, end, _segments in items:
+                if index in observed:
+                    skipped.setdefault(index, []).append((start, end))
             continue
         for index, start, end, segments in items:
-            copied.setdefault(index, []).append((start, end, _record(segments, template, choice, fields)))
+            copied.setdefault(index, []).append((
+                start, end, _record(segments, template, choice, fields, observed=index in observed)))
         # The same label read as two different fields on one page is declared.
         page = items[0][0]
         for name, n in choice["fields"].items():
@@ -357,24 +372,33 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         choice = choices.get((False, template.signature)) if template else None
         if not choice or choice.get("items") != "yes":
             continue
-        copied.setdefault(index, []).append((start, end, _record(segments, template, choice, fields)))
+        copied.setdefault(index, []).append((
+            start, end, _record(segments, template, choice, fields, observed=index in observed)))
         note("list_single_rows")
-    for index, rows in copied.items():
+    for index in copied.keys() | skipped.keys() | observed.keys():
         source = sources[index]
         declared = source["_source_list"]["rows"]
         text = source["text"]
-        rows.sort(key=lambda item: item[0])
-        listed.records[index] = [record for _start, _end, record in rows]
-        note("list_copied_rows", len(rows))
+        rows = sorted(copied.get(index, ()), key=lambda item: item[0])
+        ignored = skipped.get(index, [])
+        if rows:
+            listed.records[index] = [record for _start, _end, record in rows]
+            note("list_copied_rows", len(rows))
+        if index in observed:
+            listed.unread_rows += observed[index] - len(rows) - len(ignored)
+        if not rows and not ignored:
+            continue
         pieces, tail = [], 0
-        for start, end, _record_ in rows:
+        for start, end in sorted([*(item[:2] for item in rows), *ignored]):
             pieces.append(text[tail:start])
             tail = end
         pieces.append(text[tail:])
         left = "\n".join(piece.strip() for piece in pieces if piece.strip())
+        left_rows = len(declared) - len(rows) - len(ignored)
         unread_headed = len(rows) < len(declared) and any(
             isinstance(row, dict) and row.get("headings") for row in declared)
-        listed.residual[index] = left if unread_headed or _has_value(left, months) else ""
-        if len(rows) < len(declared):
-            note("list_rows_left_to_model", len(declared) - len(rows))
+        unread_observed = index in observed and left_rows > 0
+        listed.residual[index] = left if unread_observed or unread_headed or _has_value(left, months) else ""
+        if left_rows:
+            note("list_rows_left_to_model", left_rows)
     return listed

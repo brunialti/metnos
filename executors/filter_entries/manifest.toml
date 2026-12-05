@@ -5,7 +5,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "filter_entries"
-version     = "0.4.4"
+version     = "0.4.5"
 author      = "Roberto Brunialti"
 affinity    = ["filter", "filtra", "select", "where", "criterio", "subset", "match", "partiziona", "scarta", "tieni", "solo"]
 
@@ -211,8 +211,8 @@ type        = "string"
 runtime_resolved = true
 
 [args.properties.where_name.description]
-it = "Nome completo da cercare nel campo del ruolo. Richiede where_field e trova le parole intere del nome insieme, in qualsiasi ordine e senza distinzione di maiuscole."
-en = "Full name to find in the role field. Requires where_field and matches the whole words of the name together, in any order and regardless of case."
+it = "Nome completo da cercare nel campo where_field quando indicato, altrimenti nei campi di testo della riga. Trova le parole intere del nome insieme nello stesso campo, in qualsiasi ordine e senza distinzione di maiuscole."
+en = "Full name to find in where_field when specified, otherwise in the row's text fields. Matches the whole words of the name together in one field, in any order and regardless of case."
 
 [args.properties.where_direction]
 type = "object"

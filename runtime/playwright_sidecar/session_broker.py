@@ -4439,9 +4439,9 @@ def _page_identity(url: str, context: str, text: str) -> str:
     return sites_collection_sources.page_identity(url, context, text)
 
 
-_COLLECTION_TABLES = """(body, maxChars) => {
+_COLLECTION_ROWS = """(body, maxChars) => {
     const text = body.innerText;
-    const tables = [];
+    const tables = [], groups = [];
     const selector = 'table:not([role="presentation"]):not([role="none"]), [role="table"], [role="grid"]';
     const visible = node => node.getClientRects().length &&
         getComputedStyle(node).visibility === 'visible' &&
@@ -4470,8 +4470,38 @@ _COLLECTION_TABLES = """(body, maxChars) => {
             text: row.innerText.trim(), cells: matrix[i + 1].map(cell => cell.innerText.trim())
         }))});
     }
+    // A read-only list may have no actionable row and no table headers.
+    // Bind repeated rendered sibling blocks, keeping the innermost groups.
+    const ancestors = new Set();
+    const parents = tables.length ? [] :
+        [...body.querySelectorAll('main, div, section, article, ul, ol, tbody, [role]')].reverse().concat(body);
+    for (const parent of parents) {
+        if (parent.children.length < 2) continue;
+        const byShape = new Map(), rows = [];
+        for (const row of parent.children) {
+            if (ancestors.has(row) || !visible(row) || typeof row.innerText !== 'string') continue;
+            const value = row.innerText.trim();
+            if (!/[\\n\\t]/.test(value)) continue;
+            const cells = [...row.children].filter(visible).map(cell => (cell.innerText || '').trim());
+            const shape = [row.tagName, row.getAttribute('role'),
+                ...[...row.children].map(cell => cell.tagName)].join('/');
+            byShape.set(shape, (byShape.get(shape) || 0) + 1);
+            rows.push({shape, text: value, cells});
+        }
+        const repeated = rows.filter(row => byShape.get(row.shape) >= 2);
+        if (!repeated.length) continue;
+        const rendered = parent.innerText.trim();
+        const start = rendered && text.indexOf(rendered);
+        if (!rendered || start < 0 || start + rendered.length > maxChars ||
+            text.indexOf(rendered, start + 1) !== -1) continue;
+        groups.push({text: rendered, rows: repeated.map(({text, cells}) => ({text, cells}))});
+        for (let node = parent; node && !ancestors.has(node); node = node.parentElement) {
+            ancestors.add(node);
+        }
+    }
     return {text: text.slice(0, maxChars), truncated: text.length > maxChars,
-        ...(tables.length ? {_source_tables: tables} : {})};
+        ...(tables.length ? {_source_tables: tables} : {}),
+        ...(groups.length ? {_source_row_groups: groups} : {})};
 }"""
 
 
@@ -4481,7 +4511,7 @@ async def _continuation_snapshot(entry: dict, *, tables: bool = False) -> dict:
     content = None
     if tables:
         try:
-            content = await page.locator("body").evaluate(_COLLECTION_TABLES, max_chars, timeout=1500)
+            content = await page.locator("body").evaluate(_COLLECTION_ROWS, max_chars, timeout=1500)
         except Exception:
             pass
     if not isinstance(content, dict):

@@ -3,19 +3,19 @@ role: sites_record_kind
 tier: fast
 lang: en
 style: prescriptive
-version: 5
+version: 6
 owner: roberto
-updated: 2026-12-04
-sha_prev: 545724ca
+updated: 2026-12-05
+sha_prev: 78b60873
 --- #}
 You receive a request to collect rows from a site. Return only a JSON object.
 1. TYPE. Write "kind":"named" if the request names a type, including a collective noun or a type defined by direction. If it asks for everything without a type, return only {"kind":"missing"}. Place, date, person and destination do not identify a type.
 2. DIRECTION. Before labelling a person, check whether the request limits the collection to one direction. This includes a direction implied by the name of the type. In that case you MUST write "direction" even if a person is also named. Copy the exact direction wording to "restriction". Use "field" for the measurement key. A flow toward the point of observation has "sign":"positive" and a flow away has "sign":"negative". If the request states a field's text value, use that field's key and copy the value to "value" in place of "sign". Omit "direction" when no direction is selected. A relationship to a person alone does not set the direction of the collection.
-3. PERSON. If a person selects the rows, copy the shortest phrase with their full name and only that link to the rows to "restriction". Copy just the name to "person". In "field" use counterparty for a generic role, sender for the person transferring value, originator for the person issuing the order, beneficiary for the recipient. Omit these three keys without a person selecting the rows.
+3. PERSON. If a person selects the rows, copy the shortest phrase with their full name and only that link to the rows to "restriction". Copy just the name to "person". Add "field" only if the phrase expresses the person's role. Use a short generic English key for that role. For a generic link to the row, omit "field". Omit these three keys without a person selecting the rows.
 Keys in "field" start with a letter and use only letters, digits or underscores. If you need to choose a measurement key, use a short generic English name.
 Abstract examples. Replace the placeholders with wording from the request.
 «show the incoming <ITEMS> sent by <PERSON>» → {"kind":"named","direction":{"restriction":"incoming","field":"amount","sign":"positive"},"restriction":"sent by <PERSON>","person":"<PERSON>","field":"sender"}.
-«show all <ITEMS> involving <PERSON>» → {"kind":"named","restriction":"involving <PERSON>","person":"<PERSON>","field":"counterparty"}.
+«show all <ITEMS> involving <PERSON>» → {"kind":"named","restriction":"involving <PERSON>","person":"<PERSON>"}.
 «show the <ITEMS> with a negative <MEASURE>» → {"kind":"named","direction":{"restriction":"with a negative <MEASURE>","field":"<KEY>","sign":"negative"}}.
 «from <SITE>, summarize the <TYPE OF ITEMS> from <PERIOD>» → {"kind":"named"}.
 «show everything you find on <SITE> under <NAME>» → {"kind":"missing"}.

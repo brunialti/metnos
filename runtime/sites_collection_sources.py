@@ -126,23 +126,26 @@ def list_rows(page: dict) -> list[tuple[int, int, list[str]]]:
     return sorted((start, end, _segments(text)) for start, end, text in kept)
 
 
-def _table_rows(page: dict):
-    """Align the browser's headed cells with their observed page text."""
+def _rendered_rows(page: dict, key: str):
+    """Align the browser's cells with their observed page text."""
     text = page["text"]
-    for table in page.get("_source_tables") or ():
-        rendered, headings = table["text"], table["headings"]
+    for group in page.get(key) or ():
+        rendered, headings = group["text"], group.get("headings")
         start = text.find(rendered)
         if start < 0 or text.find(rendered, start + 1) >= 0:
             continue
         rows, cursor = [], start
         limit = start + len(rendered)
-        for row in table["rows"]:
+        for row in group["rows"]:
             value = row["text"]
             place = text.find(value, cursor, limit) if value else -1
             if place < 0:
                 break
             cursor = place + len(value)
-            rows.append((place, cursor, row["cells"], headings))
+            cells = row["cells"]
+            if not headings:
+                cells = [" ".join(cell.split()) for cell in cells] if len(cells) > 1 else _segments(value)
+            rows.append((place, cursor, cells, headings))
         else:
             yield from rows
 
@@ -219,14 +222,16 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
         for start, end, child_key, _row in items:
             groups.setdefault(child_key, {child_key}).add(f"{parent_key}:{start}:{end}")
 
-    def source(page, ordinal, text, partition, child_key=None, rank=0, rows=()):
+    def source(page, ordinal, text, partition, child_key=None, rank=0, rows=(), observed=False):
         ref = _opaque(session_id, "source", ordinal, page.get("key"), partition)
-        result = {key: value for key, value in page.items() if key != "_source_tables"}
+        result = {key: value for key, value in page.items()
+                  if key not in ("_source_tables", "_source_row_groups")}
         result.update(text=text, _source_snapshot_ref=ref)
         if rows:
             # Private: the page's observed rows inside this text; every source of
             # one page carries the same list reference.
             result["_source_list"] = {"ref": _opaque(session_id, "list", ordinal, page.get("key")),
+                                      **({"observed": True} if observed else {}),
                                       "rows": [{"segments": segments, "start": start, "end": end,
                                                 **({"headings": headings} if headings else {})}
                                                for start, end, segments, headings in rows]}
@@ -244,15 +249,18 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
     for ordinal, page in native:
         key = page.get("key")
         items = sorted(spans.get(key, []))
-        rows = []
+        rows, observed = [], False
         if isinstance(page.get("text"), str):
-            rows = list(_table_rows(page))
+            rows = list(_rendered_rows(page, "_source_tables"))
             headed_spans = [(start, end) for start, end, _cells, _labels in rows]
             rows.extend((start, end, segments, None) for start, end, segments in list_rows(page)
                         if not any(start < b and a < end for a, b in headed_spans))
+            if not rows:
+                rows = sorted(_rendered_rows(page, "_source_row_groups"))
+                observed = bool(rows)
         # A detail containing another linked collection is not proven 1:1.
         if key in groups and items:
-            result.append(source(page, ordinal, page["text"], "whole", rows=rows))
+            result.append(source(page, ordinal, page["text"], "whole", rows=rows, observed=observed))
             continue
         pieces, tail = [], 0
         for start, end, _child, _row in items:
@@ -273,12 +281,29 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
             residual_rows = [(*place, segments, headings) for start, end, segments, headings in rows
                              if (place := kept(start, end)) is not None]
             result.append(source(page, ordinal, residual, "residual",
-                                 key if key in groups else None, 1, rows=residual_rows))
+                                 key if key in groups else None, 1, rows=residual_rows,
+                                 observed=observed))
         for start, end, child_key, row in items:
             fields = next(((cells, headings) for a, b, cells, headings in rows
                            if start == a and end == b), (_segments(row), None))
             result.append(source(page, ordinal, row, (start, end), child_key,
                                  rows=[(0, len(row), *fields)]))
+    growing = {}
+    for item in reversed(result):
+        listed = item.get("_source_list", {})
+        if not (listed.get("observed") and _context_observed(item)
+                and not item.get("_source_record_view")):
+            continue
+        location = (urldefrag(item["url"])[0], item.get("context"), item.get("partition_ref"))
+        row_values = [row["segments"] for row in listed["rows"]]
+        # A later photograph with the same ordered rows and more beside
+        # them already supplies these occurrences. Keep other earlier text.
+        n = len(row_values)
+        if any(len(later) > n and (later[:n] == row_values or later[-n:] == row_values)
+               for later in growing.setdefault(location, [])):
+            listed["repeated"] = True
+        else:
+            growing[location].append(row_values)
     return result
 
 
