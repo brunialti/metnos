@@ -16,6 +16,8 @@ COMMON_SUPPORT_FILES = (
     'spreadsheet_cells.py',
     'path_alias.py',
     'observed_dates.py',
+    'record_dates.py',
+    'field_synonyms.py',
     'tabular_records.py',
     'sites_observed.py',
     'tabular/__init__.py',

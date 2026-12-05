@@ -62,7 +62,7 @@ CONTEXT_CATALOG_V1: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
         "productive",
     ),
     (
-        "property_catalog", "7",
+        "property_catalog", "8",
         (
             'executor_birth_properties.py',
             'executor_birth_property_runner.py',
@@ -78,6 +78,8 @@ CONTEXT_CATALOG_V1: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
             'spreadsheet_cells.py',
             'path_alias.py',
             'observed_dates.py',
+            'record_dates.py',
+            'field_synonyms.py',
             'tabular_records.py',
             'sites_observed.py',
             'tabular/__init__.py',

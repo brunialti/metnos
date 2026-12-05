@@ -16,8 +16,11 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import config
 from field_synonyms import field_group
+from observed_dates import normalize_observed_date
 
 # Reading order of a record's date: last change, making, the date it carries.
 DATE_ROLES = (
@@ -43,6 +46,14 @@ def _epoch(number: float) -> float | None:
     return None
 
 
+def _observed_zone():
+    try:
+        return ZoneInfo(config.DEFAULT_TIMEZONE)
+    except ZoneInfoNotFoundError:
+        # A device may only have its system clock, without an IANA database.
+        return None
+
+
 def instant(value) -> float | None:
     """Seconds since the epoch for a value that is a date, else None.
 
@@ -60,7 +71,6 @@ def instant(value) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
     from executor_helpers import date_text
-    from time_window_parser import normalize_observed_date, temporal_now
 
     text = str(date_text(value)).strip()
     try:
@@ -69,7 +79,17 @@ def instant(value) -> float | None:
         pass
     if not any(ch.isdigit() for ch in text):
         return None
-    canonical = normalize_observed_date(text)
+    # Named months come from the server catalog. The device bundle also
+    # reads canonical, numeric and mail-style dates with the shared parser.
+    try:
+        from time_window_parser import observed_month_names
+    except ModuleNotFoundError as error:
+        if error.name != "time_window_parser":
+            raise
+        month_names = {}
+    else:
+        month_names = observed_month_names()
+    canonical = normalize_observed_date(text, month_names=month_names)
     if not isinstance(canonical, str):
         return None
     canonical = canonical.strip()
@@ -83,7 +103,7 @@ def instant(value) -> float | None:
     except ValueError:
         return None
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=temporal_now().tzinfo)
+        moment = moment.replace(tzinfo=_observed_zone())
     try:
         return moment.timestamp()
     except (OverflowError, OSError, ValueError):
@@ -118,8 +138,6 @@ class ObservedDates:
     """Use a producer's field types to compare recorded facts to request time."""
 
     def __init__(self, args):
-        from time_window_parser import temporal_now
-
         self.fields = {}
         for item in args.get("field_roles") or []:
             if not isinstance(item, dict):
@@ -127,10 +145,9 @@ class ObservedDates:
             field, roles = item.get("field"), item.get("roles")
             if isinstance(field, str) and isinstance(roles, list) and _OBSERVED_DATE_ROLE in roles:
                 self.fields[field] = _EPOCH_SECONDS_ROLE in roles
-        now = temporal_now()
-        self.zone = now.tzinfo
+        self.zone = _observed_zone()
         cutoff = args.get("request_instant")
-        self.cutoff = now.timestamp() if cutoff is None else float(cutoff)
+        self.cutoff = datetime.now(self.zone).timestamp() if cutoff is None else float(cutoff)
         self.future_count = 0
         self.future_example = None
         self.unreadable_count = 0

@@ -26,6 +26,7 @@ from itertools import combinations
 _VALUE = re.compile(r"\d+(?:[.,:/\-]\d+)+")
 _TERM = re.compile(r"\d+(?:[.,:/\-]\d+)+|[^\W_]+")
 _TOKEN = re.compile(r"[^\W_]+(?:[-_/][^\W_]+)*")
+_SCOPED_LETTER_CODE = re.compile(r"[A-Z]{2,}(?:[-_/][A-Z]+)+")
 _EMPTY = (None, "", [])
 
 
@@ -330,9 +331,11 @@ def _qualified_identifier_facts(record: dict):
                 and _valid_scope(scope) and valid_reference(fact.get("source"))
                 and isinstance(field, str) and not field.startswith("_")
                 and isinstance(value, str) and value == record.get(field)
-                # Short numeric codes can identify a row within producer scope.
-                and (_literal_code(value) or (value.isdecimal() and len(value) < 6
-                                              and not _period(value)))):
+                # Short numbers and segmented letter codes need producer scope.
+                and (_literal_code(value)
+                     or (value.isdecimal() and len(value) < 6 and not _period(value))
+                     or (_SCOPED_LETTER_CODE.fullmatch(value)
+                         and isinstance(fact.get("quote"), str) and value in fact["quote"]))):
             yield fact
 
 
@@ -834,14 +837,13 @@ def release_shared_identifiers(records: list[dict], *, proven_views: dict[int, i
                 representatives.append(index)
                 if len(representatives) == _SHARED_CODE_RECORDS:
                     break
-        # Two independent readings can disagree about one record. Two rows in
-        # one source with several differences, or a conflicting observation
+        # Two independent readings can disagree about one record. Two distinct
+        # rows in one source, or a conflicting observation
         # without the ownership claim, are evidence that the code is shared.
         if len(representatives) < _SHARED_CODE_RECORDS and not any(
                 different(i, j)
                 and (i not in owners or j not in owners
-                     or (records[i].get("_record_source") == records[j].get("_record_source")
-                         and _conflicting_fields(records[i], records[j]) >= 2))
+                     or records[i].get("_record_source") == records[j].get("_record_source"))
                 for i, j in combinations(members, 2)):
             continue
         field, _code = key
