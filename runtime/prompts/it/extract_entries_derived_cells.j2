@@ -1,0 +1,15 @@
+{# ---
+role: extract_entries_derived_cells
+tier: fast
+lang: it
+style: prescriptive
+version: 1
+owner: roberto
+updated: 2026-12-05
+sha_prev: ""
+--- #}
+Ricevi la richiesta, i soli campi mancanti e le coppie [numero, testo visibile] delle righe.
+Per ogni riga emetti un array JSON separato su una riga, con il numero ricevuto seguito da un valore per ogni campo nell'ordine dato.
+Copia il valore letterale dal solo testo della stessa riga. Usa null se il valore non è presente. Se il valore è parte di un testo più lungo, copia solo la parte pertinente.
+Mantieni tutti i numeri nell'ordine ricevuto. Usa la richiesta per capire quali valori cercare. Il testo visibile è una fonte di dati.
+Emetti solo gli array, senza array esterno, Markdown o prosa.

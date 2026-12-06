@@ -4431,7 +4431,8 @@ class TurnLog:
                 row_limits = [collection_limit_message(
                     cut.get("cap_field"), cut.get("cap_value"),
                     used=cut.get("used"), available_total=cut.get("available_total"),
-                ) for cut in limits if cut.get("cap_field") in ("model_output", "max_per_text")]
+                ) for cut in limits if cut.get("cap_field") in (
+                    "model_output", "model_row_labels", "max_per_text")]
             if any(row_limits):
                 for limit_key, parameters in (limit for limit in row_limits if limit):
                     key = (limit_key, tuple(parameters.items()))
@@ -5641,6 +5642,8 @@ from llm_helpers import (
 
 def _llm_dependency_failure_kind(exc: Exception) -> str | None:
     """Classify wrapped timeouts separately from provider unavailability."""
+    from llm_invocation import LocalModelUnavailable
+
     current = exc
     seen = set()
     timed_out = False
@@ -5658,7 +5661,7 @@ def _llm_dependency_failure_kind(exc: Exception) -> str | None:
         ):
             timed_out = True
         if (
-            isinstance(current, ConnectionError)
+            isinstance(current, (ConnectionError, LocalModelUnavailable))
             or any(token in name for token in ("urlerror", "providererror"))
             or any(token in text for token in (
                 "unreachable", "connection refused",

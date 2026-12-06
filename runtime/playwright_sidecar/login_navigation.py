@@ -214,6 +214,44 @@ async def discover(state: dict, *, observe, choose, execute, restore,
         seen.add(observation["key"])
         return True
 
+    def observe_replay_again(index: int, observation: dict) -> bool:
+        frame = frames[index]
+        saved = frame["observation"]
+        attempts = state.get("collection_replay_reobservations", 0)
+        if (not exhaustive or attempts >= MAX_REOBSERVE or observation.get("replay_recheck_blocked")
+                or saved.get("page") is None
+                or saved["page"] is not observation.get("page") or not saved.get("url")
+                or saved["url"] != observation.get("url")):
+            return False
+        # A fresh collection decision can requalify the unfinished branch.
+        # Drop its old observations and handles, preserving evidence and budgets.
+        path = frames[index:]
+        revisit = {parent["observation"]["key"]: child["via"]
+                   for parent, child in zip(path, path[1:])}
+        resume_at = None
+        if len(path) > 1:
+            fork = path[-1]["observation"]
+            revisit.setdefault(fork["key"], None)
+            # A different control can lead to the same verified fork. A
+            # same-address transition needs the exact observation instead.
+            fork_url = fork.get("url")
+            if fork_url == path[-2]["observation"].get("url"):
+                fork_url = None
+            resume_at = (fork["key"], fork_url, fork.get("context_key"))
+        frame.setdefault("restore_observation", saved)
+        del frames[index + 1:]
+        state["collection_replay_reobservations"] = attempts + 1
+        state["replay_recovery"] = {"revisit": revisit, "refresh": True,
+                                    "resume_at": resume_at, "advanced": False}
+        state.pop("replay", None)
+        return True
+
+    def exhausted() -> dict:
+        recovery = state.get("replay_recovery")
+        if recovery and not recovery.get("covered"):
+            return _failure("target_changed")
+        return {"ok": True, "exhausted": True, "depth_limited": bool(state.get("depth_limited"))}
+
     while True:
         if guard is not None and (state.get("replay") or {}).get("index") == -1:
             # The decision to return was taken on an already observed page;
@@ -227,6 +265,12 @@ async def discover(state: dict, *, observe, choose, execute, restore,
         else:
             observation = await observe()
             if observation.get("terminal") is not None:
+                if observation.get("rejection"):
+                    state["rejection"] = observation["rejection"]
+                if observation.get("replay_changed"):
+                    index = (state.get("replay") or {}).get("index", -1)
+                    if 0 <= index < len(frames) and observe_replay_again(index, observation):
+                        continue
                 return observation["terminal"]
             key = observation["key"]
         if observation is not None and state.pop("refreshed", False) and frames:
@@ -285,6 +329,8 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                     state["rejection"] = {"phase": "replay_page", "index": index,
                         **replay_page_diagnostics(frames[index]["observation"], observation,
                                                   producer="nav_refresh")}
+                    if observe_replay_again(index, observation):
+                        continue
                     if not restart_on_replay_change:
                         return _failure("target_changed")
                     root = frames[0]
@@ -304,6 +350,8 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                         state["rejection"] = {"phase": "replay_control",
                             "index": index, "match_count": len(matches),
                             **_replay_mismatch(choice["candidate"], observation["candidates"])}
+                        if not matches and observe_replay_again(index, observation):
+                            continue
                         return _failure("target_changed")
                     if not spend(state, max_actions):
                         return _failure("login_step_limit")
@@ -316,6 +364,16 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                 continue
 
         pending = state.pop("pending", None)
+        recovery = state.get("replay_recovery")
+        revisit = recovery["revisit"] if recovery else {}
+        if recovery and recovery.pop("refresh", False):
+            frame = frames[-1]
+            saved = frame["observation"]
+            if saved.get("page") is not observation.get("page") or saved.get("url") != observation.get("url"):
+                return _failure("target_changed")
+            revisit[key] = revisit.pop(saved["key"], None)
+            refresh(frame, observation, own_change=True)
+            frame.update(observation=observation, cycle=False)
         if not frames or pending is not None:
             if not frames or key != frames[-1]["observation"]["key"]:
                 # Pagination and a button that changes the page in place (a
@@ -330,7 +388,16 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                          if frames and pending else 0)
                 frames.append({"observation": observation, "via": pending,
                                "depth": depth,
-                               "cycle": key in seen})
+                               "cycle": key in seen and key not in revisit})
+                if recovery and pending is not None and not frames[-1]["cycle"]:
+                    resume_at = recovery["resume_at"]
+                    if resume_at is None:
+                        recovery["advanced"] = True
+                    else:
+                        fork_key, fork_url, fork_context = resume_at
+                        if key == fork_key or (fork_url and fork_url == observation.get("url")
+                                               and fork_context == observation.get("context_key")):
+                            recovery["covered"] = True
                 seen.add(key)
                 if len(frames) > 1 and in_place(frames[-1], frames[-2]):
                     share_attempts(frames[-2], frames[-1], pending)
@@ -356,6 +423,10 @@ async def discover(state: dict, *, observe, choose, execute, restore,
         if at_limit and not exhaustive:
             state["depth_limited"] = True
         attempted = tried.setdefault(key, set())
+        abandoned_edge = revisit.get(key) or {}
+        if abandoned_edge:
+            attempted.discard(abandoned_edge["key"])
+        observation["abandoned_replay_control"] = abandoned_edge.get("candidate")
         attempted.update((state.get("no_effect") or {}).get(
             observation.get("location_key") or key, ()))
         try:
@@ -373,6 +444,7 @@ async def discover(state: dict, *, observe, choose, execute, restore,
             state["reobserving"] = True
             continue
         state.pop("reobserved", None)
+        revisit.pop(key, None)
         if at_limit and choice is not None and not choice.get("continuation"):
             # Pagination stays at the same depth. A deeper relevant branch
             # is left unexplored, so exhaustion cannot certify completeness.
@@ -414,8 +486,7 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                     "depth_limited": bool(state.get("depth_limited"))}
         if len(frames) == 1:
             if exhaustive:
-                return {"ok": True, "exhausted": True,
-                        "depth_limited": bool(state.get("depth_limited"))}
+                return exhausted()
             return _failure("login_step_limit" if state.get("depth_limited")
                             else "login_entry_stalled" if state.get("actions")
                             else "selector_missing")
@@ -440,8 +511,7 @@ async def discover(state: dict, *, observe, choose, execute, restore,
             root["candidates"], tried.get(root["key"], ()))
         returned = aside_return is not None and await aside_return(popped, frames[-1], ending)
         if ending:
-            return {"ok": True, "exhausted": True,
-                    "depth_limited": bool(state.get("depth_limited"))}
+            return exhausted()
         if returned:
             state["aside_returned"] = True
             continue

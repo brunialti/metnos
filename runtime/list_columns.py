@@ -5,12 +5,9 @@ A list page shows its records as repeated rows whose fields the browser lays
 out on separate lines or table cells (`sites_collection_sources.list_rows`).
 The code finds the columns: rows of one shape align field by field; a field
 equal in every row and followed by a changing one is that column's label.
-The model only indicates, once per list shape, which numbered column holds
-each requested field and which one is each row's own code; the code copies
-every row's literal value. The shared model is not reproducible over time
-(real runs en25c, 22/10/2026: the dates of one list whole at 19:25, month only
-at 20:35, same code and pages); a closed choice is short and checked, a
-rewritten value is neither.
+The model can identify columns once per shape, then read one of the fields
+absent from those columns from the visible text of each numbered row.
+The code copies every column value independently of those answers.
 """
 from __future__ import annotations
 
@@ -23,6 +20,8 @@ from time_window_parser import first_observed_date, normalize_observed_date, obs
 
 _MAX_COLUMNS = 24
 _MAX_EXAMPLE_CHARS = 60
+_DERIVED_BATCH_ROWS = 24
+_DERIVED_QUERY_CHARS = 12000
 _ITEMS = frozenset({"yes", "no"})
 
 
@@ -122,7 +121,8 @@ def _matches(template: _Template, row: list[str], months: dict | None = None) ->
 
 
 def _choice(template: _Template, rows: list[list[str]], fields: list[str], instruction: str,
-            tier: str, date_field, call_llm, *, headed: bool = False) -> dict | None:
+            tier: str, date_field, call_llm, *, headed: bool = False,
+            project: bool = False, matched_fields: dict | None = None) -> dict | None:
     """The model's closed choice for one template, checked; None if unusable."""
     import i18n
     import prompt_loader
@@ -136,6 +136,10 @@ def _choice(template: _Template, rows: list[list[str]], fields: list[str], instr
         request = {"request": instruction, "fields": fields, "columns": columns}
         if headed:
             request["headed"] = True
+        if project:
+            request["project"] = True
+        if matched_fields:
+            request["matched_fields"] = matched_fields
         raw, _meta = call_llm(
             json.dumps(request, ensure_ascii=False),
             prompt_loader.get("extract_entries_list_columns", i18n.current_lang()),
@@ -154,14 +158,15 @@ def _choice(template: _Template, rows: list[list[str]], fields: list[str], instr
             or any(type(n) is not int or not 0 <= n <= count for n in chosen.values())
             or type(identifier) is not int or not 0 <= identifier <= count):
         return None
+    if matched_fields:
+        chosen = {name: n for name, n in chosen.items() if n not in matched_fields.values()}
+        chosen.update(matched_fields)
     used = [n for n in chosen.values() if n]
     # The row's own code may sit in a column no requested field takes (real
     # run Fastweb, 10/11/2026: fields date, amount, description, status; the
     # model named the number column, the choice was refused and nine rows
     # lost their identity). `_record` keeps it under `own_code_field()`.
-    if len(used) != len(set(used)) or (len(used) < 2 and not headed):
-        return None
-    if headed and set(fields) != {name for name, n in chosen.items() if n}:
+    if len(used) != len(set(used)) or len(used) < (1 if headed else 2):
         return None
     for name, n in chosen.items():
         if n and date_field(name) and template.columns[n - 1].kind != "date":
@@ -185,20 +190,22 @@ def _headed_template(headings, rows, months) -> _Template:
 
 
 def _heading_choice(template, fields, field_key, date_field):
-    """Unambiguous projection when the caller supplied a schema alone."""
+    """Unambiguous projection from the headings and requested schema."""
     numbers: dict[str, list[int]] = {}
     for n, column in enumerate(template.columns, 1):
         numbers.setdefault(field_key(column.label), []).append(n)
     chosen = {}
     for name in fields:
         candidates = numbers.get(field_key(name), [])
+        if not candidates:
+            continue
         if len(candidates) != 1:
             return None
         n = candidates[0]
         if n in chosen.values() or (date_field(name) and template.columns[n - 1].kind != "date"):
             return None
         chosen[name] = n
-    return {"items": "yes", "fields": chosen, "identifier": 0}
+    return {"items": "yes", "fields": chosen, "identifier": 0} if chosen else None
 
 
 def own_code_field() -> str:
@@ -260,6 +267,95 @@ class Listed:
     residual: dict = dataclass_field(default_factory=dict)   # source index -> text for the model
     meta: dict = dataclass_field(default_factory=dict)       # closed diagnostics counters
     unread_rows: int = 0                                    # bound rows with no usable reading
+    derived: list = dataclass_field(default_factory=list)   # copied record, missing fields, row text
+
+
+def _derived_replies(raw: str):
+    """Keep every complete numbered reply, even when the last line is cut."""
+    decoder = json.JSONDecoder()
+    raw = raw.lstrip()
+    if raw.startswith("```"):
+        raw = raw.partition("\n")[2].lstrip()
+    if re.match(r"\[\s*\[", raw):
+        raw = raw[1:].lstrip()
+    while raw.startswith("["):
+        try:
+            reply, end = decoder.raw_decode(raw)
+        except ValueError:
+            raw = raw.partition("\n")[2].lstrip()
+        else:
+            yield reply
+            raw = raw[end:].lstrip(", \t\r\n")
+
+
+def _derived_batches(rows: dict, room: int):
+    batch = []
+    used = 0
+    for number, (_record, row_text) in rows.items():
+        size = len(json.dumps([number, row_text], ensure_ascii=False)) + 2
+        if size > room:
+            continue
+        if len(batch) == _DERIVED_BATCH_ROWS or used + size > room:
+            yield batch
+            batch, used = [], 0
+        batch.append(number)
+        used += size
+    if batch:
+        yield batch
+
+
+def fill_derived_cells(listed: Listed, instruction: str, tier: str, *, call_llm,
+                       record_usage, progress) -> tuple[int, str | None]:
+    """Read only the missing cells. A reply is bound to this row and batch."""
+    if not listed.derived:
+        return 0, None
+    import i18n
+    import prompt_loader
+    from llm_invocation import LocalModelUnavailable
+
+    by_fields: dict = {}
+    for number, (record, fields, row_text) in enumerate(listed.derived, 1):
+        by_fields.setdefault(fields, {})[number] = (record, row_text)
+    total = len(listed.derived)
+    done = 0
+    progress(done, total)
+    prompt = prompt_loader.get("extract_entries_derived_cells", i18n.current_lang())
+    for fields, rows in by_fields.items():
+        envelope = {"request": instruction, "fields": fields, "rows": []}
+        room = _DERIVED_QUERY_CHARS - len(json.dumps(envelope, ensure_ascii=False))
+        for batch in _derived_batches(rows, room):
+            pending = dict.fromkeys(batch)
+            for _attempt in range(2):
+                query = json.dumps({**envelope, "rows": [[n, rows[n][1]] for n in pending]},
+                                   ensure_ascii=False)
+                cap = min(4096, 32 + 28 * len(pending) * len(fields))
+                try:
+                    raw, usage = call_llm(query, prompt, tier=tier, max_tokens=cap,
+                                          max_query_chars=_DERIVED_QUERY_CHARS)
+                except LocalModelUnavailable as exc:
+                    return total - done, str(exc)
+                except Exception:  # an unread batch leaves the copied rows usable
+                    continue
+                record_usage(usage, cap)
+                for reply in _derived_replies(str(raw or "")):
+                    if (not isinstance(reply, list) or len(reply) != len(fields) + 1
+                            or type(reply[0]) is not int or reply[0] not in pending):
+                        continue
+                    number, *values = reply
+                    record, row_text = rows[number]
+                    witness = _fold(row_text)
+                    if any(value is not None and (not isinstance(value, str) or not _fold(value)
+                                                  or _fold(value) not in witness)
+                           for value in values):
+                        continue
+                    record.update((field, value) for field, value in zip(fields, values)
+                                  if value is not None)
+                    pending.pop(number)
+                    done += 1
+                progress(done, total)
+                if not pending:
+                    break
+    return total - done, None
 
 
 def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: str,
@@ -315,16 +411,16 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
             (groups if len(items) > 1 else singles).append((items, ()))
     choices: dict[tuple, dict | None] = {}
 
-    def choose(template, rows, *, headed=False):
-        key = headed, template.signature
+    def choose(template, rows, *, headed=False, project=False):
+        key = headed, project, template.signature
         if key not in choices:
-            if headed and not instruction:
-                choice = _heading_choice(template, fields, field_key, date_field)
-                if choice:
-                    choices[key] = choice
-                    return choice
+            heading_choice = _heading_choice(template, fields, field_key, date_field) if headed else None
+            if heading_choice and not instruction:
+                choices[key] = heading_choice
+                return heading_choice
             choices[key] = _choice(template, rows, fields, instruction, tier, date_field, call_llm,
-                                   headed=headed)
+                                   headed=headed, project=project,
+                                   matched_fields=heading_choice["fields"] if heading_choice else None)
             note("list_choice_calls")
             # Diagnostics: the kind of the column each field took, never values.
             choice = choices[key]
@@ -339,12 +435,27 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
 
     copied: dict[int, list] = {}
     page_labels: dict[tuple, set] = {}
+
+    def copy_row(index, start, end, segments, template, choice, *, headed=False):
+        observed_row = index in observed or headed
+        record = _record(segments, template, choice, fields, observed=observed_row)
+        if observed_row:
+            missing = tuple(name for name in fields if name not in choice["fields"])
+            if missing:
+                record["_record_derived_fields"] = missing
+                row_text = "\n".join(_value(segments, column) for column in template.columns
+                                     if column.kind == "text" and _value(segments, column))
+                if row_text:
+                    listed.derived.append((record, missing, row_text))
+        copied.setdefault(index, []).append((start, end, record))
+
     for items, headings in groups:
         rows = [item[3] for item in items]
         template = _headed_template(headings, rows, months) if headings else _template(rows, months)
         if not headings:
             templates.setdefault(template.signature, template)
-        choice = choose(template, rows, headed=bool(headings))
+        choice = choose(template, rows, headed=bool(headings),
+                        project=bool(headings) or any(item[0] in observed for item in items))
         if choice is None:
             note("list_unusable_choices")
             continue
@@ -355,8 +466,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
                     skipped.setdefault(index, []).append((start, end))
             continue
         for index, start, end, segments in items:
-            copied.setdefault(index, []).append((
-                start, end, _record(segments, template, choice, fields, observed=index in observed)))
+            copy_row(index, start, end, segments, template, choice, headed=bool(headings))
         # The same label read as two different fields on one page is declared.
         page = items[0][0]
         for name, n in choice["fields"].items():
@@ -369,11 +479,10 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     for items, _ in singles:
         index, start, end, segments = items[0]
         template = next((t for t in templates.values() if _matches(t, segments, months)), None)
-        choice = choices.get((False, template.signature)) if template else None
+        choice = choices.get((False, index in observed, template.signature)) if template else None
         if not choice or choice.get("items") != "yes":
             continue
-        copied.setdefault(index, []).append((
-            start, end, _record(segments, template, choice, fields, observed=index in observed)))
+        copy_row(index, start, end, segments, template, choice)
         note("list_single_rows")
     for index in copied.keys() | skipped.keys() | observed.keys():
         source = sources[index]

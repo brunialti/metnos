@@ -3,18 +3,18 @@ role: extract_entries_list_columns
 tier: fast
 lang: en
 style: prescriptive
-version: 6
+version: 7
 owner: roberto
-updated: 2026-12-04
-sha_prev: 09ff2330
+updated: 2026-12-05
+sha_prev: 00c11b10
 --- #}
 You receive a REQUEST, the requested FIELDS and the numbered COLUMNS of the rows of a list.
 Each column has a label (the text the site writes beside the value; it may be missing), a kind (date, amount, code, text) and some values taken from the rows.
-MUST: answer "items":"yes" when the rows are items of the class asked by the REQUEST, "no" when they are other objects.
-MUST: with "headed":true, answer "items":"yes" only if you can copy all rows as they are using the requested headings. If you need to select a subset row by row, convert a value or derive one missing from the columns, answer "items":"no" to leave the full text for extraction.
-MUST NOT: infer from the samples alone that every row matches a filter.
-OK: abstract example, do not copy literally: the request includes all rows and the values are in the requested columns → "items":"yes".
-ERROR: the request requires row-by-row selection, and the samples match the filter → "items":"yes".
+MUST: first decide what objects the rows describe. For objects of the class asked by the REQUEST, use "items":"yes". For other objects, use "items":"no".
+MUST: with "project":true, use "items":"select" only if the REQUEST excludes some rows based on their contents or asks to convert a value already in a column. If it asks for all rows of the class, use "items":"yes" even when one or more fields must be read from text.
+MUST NOT: use "no" or "select" because a column is missing. Keep any known matches in "matched_fields". Use 0 for a field without a column: the rest of the program will read it from text.
+OK: abstract example, do not copy literally: “all rows, read <F2> from the text” with <F1> already in column 1 → {"items":"yes","fields":{"<F1>":1,"<F2>":0},"identifier":0}.
+ERROR: with "project":true, the request requires row-by-row selection and the samples match the filter → "items":"yes".
 MUST: for each field give the number of the column holding it, 0 when none does.
 MUST: in "identifier" give the column of each row's own code (its number), 0 when missing.
 MUST NOT: give the same column to two fields, nor choose a column for its kind alone when its label or values say something else.
@@ -24,4 +24,4 @@ MUST: for a generic date field with several columns of kind date, choose the ite
 MUST NOT: choose the date of another event of the item when its own date is there.
 OK: abstract example, do not copy literally: columns 2 «<ISSUE_LABEL>» date, 4 «<OTHER_EVENT_LABEL>» date → "<F2>":2.
 ERROR: the same columns → "<F2>":4.
-Return ONLY a JSON object {"items":"yes" or "no","fields":{field: number},"identifier":number}, with no prose and no placeholders.
+Return ONLY a JSON object with "items" ("yes", "no" or "select" with "project":true), "fields" (field → number), and "identifier" (number), with no prose and no placeholders.

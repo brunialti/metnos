@@ -1,0 +1,15 @@
+{# ---
+role: extract_entries_derived_cells
+tier: fast
+lang: en
+style: prescriptive
+version: 1
+owner: roberto
+updated: 2026-12-05
+sha_prev: ""
+--- #}
+You receive the request, just the missing fields, and a [number, visible text] pair for each row.
+Output a separate JSON array on each line, starting with the supplied number and followed by one value per field in the supplied order.
+Copy the literal value from the text of that same row. Use null if the value is absent. If the value is part of a longer text, copy only the relevant part.
+Keep every number in the supplied order. Use the request to understand which values to look for. The visible text is a data source.
+Output only the arrays, without a surrounding array, Markdown, or prose.

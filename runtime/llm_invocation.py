@@ -7,7 +7,9 @@ Monitor's collector owns persistence and child transport owns attribution.
 from __future__ import annotations
 
 import functools
+import http.client
 import os
+import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -19,6 +21,14 @@ _DENY_EXTERNAL_ENV = "METNOS_DENY_EXTERNAL_MODELS"
 
 class ExternalModelDenied(RuntimeError):
     """The current run forbids external models; no fallback is implied."""
+
+
+class ProviderError(Exception):
+    pass
+
+
+class LocalModelUnavailable(ProviderError):
+    """A local invocation failed. The cause is for internal classification."""
 
 
 def external_models_denied() -> bool:
@@ -52,7 +62,7 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
     from llm_telemetry import mark_call_started
     from llm_workloads import workload_for_request
 
-    if external_models_denied() and mode is None:
+    if mode is None:
         from llm_provider import provider_mode
         mode = provider_mode(provider)
     require_model_mode(mode)
@@ -60,7 +70,16 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
                         workload=workload_for_request(level),
                         binding_revision=binding_revision) as observation:
         mark_call_started()
-        yield observation
+        try:
+            yield observation
+        except LocalModelUnavailable:
+            raise
+        except (ProviderError, OSError, http.client.HTTPException, subprocess.SubprocessError,
+                ValueError) as exc:
+            if mode != "local":
+                raise
+            from messages import get as message
+            raise LocalModelUnavailable(message("ERR_LLM_UNAVAILABLE")) from exc
 
 
 def provider_call(provider):

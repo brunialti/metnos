@@ -53,6 +53,14 @@ def outcome(result: dict, state: dict, texts: list[str]) -> tuple[dict, set[str]
         chunks = [text for text in texts if text]
         if chunks:
             result = {**result, "collection_partial": True, "text": "\n\n".join(chunks)}
+            rejection = state.get("rejection") or {}
+            if result.get("error_class") == "target_changed" and (
+                    state.get("replay_recovery") or rejection.get("phase") in {
+                        "replay_page", "replay_control", "replay_context"}):
+                result.update(truncated=True, truncated_what="MSG_TRUNCATED_DEFAULT_WHAT",
+                              used=len(chunks), available_total=None,
+                              cap_field="continuation_pages", cap_value=len(chunks),
+                              cap_expandable=False)
     if (state.get("record_scope") or {}).get("kind") in {"limit", "single"}:
         # Presence is not an identity/count witness. Until extraction confirms
         # the requested bound, do not claim that the numeric/entity goal ended.

@@ -25,6 +25,7 @@ _COLLECTION_LIMIT_MESSAGES = {
     "max_actions": "MSG_COLLECTION_LIMIT_ACTIONS",
     "max_pages": "MSG_COLLECTION_LIMIT_PAGES",
     "max_depth": "MSG_COLLECTION_LIMIT_DEPTH",
+    "continuation_pages": "MSG_COLLECTION_LIMIT_CONTINUATION",
 }
 
 
@@ -38,6 +39,9 @@ def collection_limit_message(cap_field: object, cap_value: object, *,
     """
     if cap_field == "model_output":
         return "MSG_COLLECTION_LIMIT_MODEL_OUTPUT", {}
+    if (cap_field == "model_row_labels" and type(used) is int
+            and type(available_total) is int and 0 <= used < available_total):
+        return "MSG_COLLECTION_LIMIT_ROW_LABELS", {"used": used, "available_total": available_total}
     if (not isinstance(cap_field, str)
             or isinstance(cap_value, bool) or not isinstance(cap_value, (int, float))
             or not 0 < cap_value <= 2**63 - 1 or not math.isfinite(cap_value)):

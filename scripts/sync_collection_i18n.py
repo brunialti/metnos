@@ -50,6 +50,12 @@ COLLECTION_TRANSLATIONS = {
     "MSG_COLLECTION_LIMIT_MODEL_OUTPUT": (
         "La lettura di alcune sorgenti si è interrotta. Il totale delle righe non è noto.",
         "Reading stopped before some sources were complete. The total row count is unknown."),
+    "MSG_COLLECTION_LIMIT_ROW_LABELS": (
+        "Campi ricavati dal testo per {used} righe su {available_total}. Le righe copiate restano disponibili.",
+        "Fields were read from text for {used} of {available_total} rows. The copied rows are still available."),
+    "MSG_COLLECTION_LIMIT_CONTINUATION": (
+        "Pagine lette: {cap_value}. Restano pagine da leggere, il totale non è noto.",
+        "Pages read: {cap_value}. More pages remain, and the total is unknown."),
     "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE": (
         "Nelle sorgenti oltre il limite di {cap_value} righe ciascuna sono state lette {used} righe su {available_total}.",
         "In sources exceeding the limit of {cap_value} rows each, {used} of {available_total} rows were read."),
@@ -59,6 +65,9 @@ COLLECTION_TRANSLATIONS = {
     "MSG_EXTRACT_SOURCES_PROGRESS": (
         "Lettura delle fonti. Completate {done} su {total}.",
         "Reading sources. {done} of {total} completed."),
+    "MSG_EXTRACT_ROWS_PROGRESS": (
+        "Lettura delle righe. Elaborate {done} su {total}.",
+        "Reading rows. {done} of {total} processed."),
     "MSG_COLLECTION_COMPLETENESS_UNVERIFIED": (
         "Completezza della raccolta non verificata. {detail}",
         "Collection completeness has not been verified. {detail}"),

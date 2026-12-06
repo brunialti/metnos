@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 import llm_telemetry as _telemetry  # universal pass-through observability hook
 import llm_invocation as _monitor
 from llm_content import provider_content
+from llm_invocation import ProviderError
 
 
 REASONING_EFFORTS = {
@@ -103,10 +104,6 @@ class ToolUseResult:
     # Native assistant blocks preserve signed thinking across tool results.
     # Internal transport state only: never copy them into the user response.
     content_blocks: list = field(default_factory=list, repr=False)
-
-
-class ProviderError(Exception):
-    pass
 
 
 def metnos_llamacpp_slot_id(value=None) -> int:
@@ -457,13 +454,10 @@ class LlamaCppProvider:
             data=body, headers={"Content-Type": "application/json"}, method="POST",
         )
         t0 = time.time()
-        try:
-            with urllib.request.urlopen(
-                    req, timeout=_request_timeout(request_timeout_s, 600)) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                _monitor.observe_response(data)
-        except urllib.error.URLError as e:
-            raise ProviderError(f"llama-server unreachable at {self.endpoint}: {e}") from e
+        with urllib.request.urlopen(
+                req, timeout=_request_timeout(request_timeout_s, 600)) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            _monitor.observe_response(data)
         latency = int((time.time() - t0) * 1000)
 
         choice = (data.get("choices") or [{}])[0]

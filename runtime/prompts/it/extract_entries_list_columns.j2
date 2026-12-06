@@ -3,18 +3,18 @@ role: extract_entries_list_columns
 tier: fast
 lang: it
 style: prescriptive
-version: 6
+version: 7
 owner: roberto
-updated: 2026-12-04
-sha_prev: 41da793e
+updated: 2026-12-05
+sha_prev: 662c447a
 --- #}
 Ricevi una RICHIESTA, i CAMPI richiesti e le COLONNE numerate delle righe di un elenco.
 Ogni colonna ha un'etichetta (il testo che il sito scrive accanto al valore; può mancare), un tipo (date, amount, code, text) e alcuni valori presi dalle righe.
-DEVI: rispondere "items":"yes" se le righe sono elementi della classe chiesta dalla RICHIESTA, "no" se sono altri oggetti.
-DEVI: con "headed":true rispondere "items":"yes" solo se puoi copiare tutte le righe così come sono usando le intestazioni richieste. Se devi selezionare un sottoinsieme riga per riga, convertire un valore o ricavarne uno assente dalle colonne, rispondi "items":"no" per lasciare il testo integrale all'estrazione.
-NON DEVI: dedurre dai soli esempi che tutte le righe soddisfino un filtro.
-OK: esempio astratto, non copiare letteralmente: la richiesta comprende tutte le righe e i valori sono nelle colonne richieste → "items":"yes".
-E' UN ERRORE: la richiesta esige una selezione riga per riga, gli esempi soddisfano il filtro → "items":"yes".
+DEVI: decidere prima quali oggetti descrivono le righe. Se sono della classe chiesta dalla RICHIESTA, usa "items":"yes". Se sono altri oggetti, usa "items":"no".
+DEVI: con "project":true usa "items":"select" solo quando la RICHIESTA esclude alcune righe in base al loro contenuto o chiede di convertire un valore già in colonna. Se chiede tutte le righe della classe, usa "items":"yes" anche quando chiede di ricavare uno o più campi dal testo.
+NON DEVI: usare "no" o "select" quando manca una colonna. Riporta le corrispondenze già trovate in "matched_fields", se presenti. Usa 0 per un campo senza colonna: il resto del programma lo leggerà dal testo.
+OK: esempio astratto, non copiare letteralmente: «tutte le righe, leggi <C2> dal testo» con <C1> già nella colonna 1 → {"items":"yes","fields":{"<C1>":1,"<C2>":0},"identifier":0}.
+E' UN ERRORE: con "project":true la richiesta esige una selezione riga per riga, gli esempi soddisfano il filtro → "items":"yes".
 DEVI: per ogni campo dare il numero della colonna che lo contiene, 0 se nessuna.
 DEVI: in "identifier" dare la colonna del codice proprio di ogni riga (il suo numero), 0 se manca.
 NON DEVI: dare la stessa colonna a due campi, né scegliere una colonna solo per il tipo quando etichetta o valori dicono un'altra cosa.
@@ -24,4 +24,4 @@ DEVI: per un campo data generico con più colonne di tipo date, scegliere la dat
 NON DEVI: scegliere la data di un altro evento dell'elemento quando c'è la sua data propria.
 OK: esempio astratto, non copiare letteralmente: colonne 2 «<ETICHETTA_EMISSIONE>» date, 4 «<ETICHETTA_ALTRO_EVENTO>» date → "<C2>":2.
 E' UN ERRORE: le stesse colonne → "<C2>":4.
-Restituisci SOLO un oggetto JSON {"items":"yes" o "no","fields":{campo: numero},"identifier":numero}, senza prosa e senza segnaposto.
+Restituisci SOLO un oggetto JSON con "items" ("yes", "no" oppure "select" con "project":true), "fields" (campo → numero) e "identifier" (numero), senza prosa e senza segnaposto.

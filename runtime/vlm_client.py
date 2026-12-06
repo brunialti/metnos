@@ -23,6 +23,8 @@ import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
+from llm_invocation import LocalModelUnavailable
+
 
 def _resolve_vlm_url(env_val: str | None) -> str:
     """Normalizza l'URL VLM: base (http://h:port) → +/v1/chat/completions."""
@@ -304,22 +306,22 @@ def describe_image(img_path, *, lang: str | None = None,
         started_at = time.perf_counter()
         raw = _monitor_vlm_read(req, request_timeout,
             provider=str(_VLM.get("provider") or "llamacpp"), model=str(model))
-    except urllib.error.URLError as e:
-        if (allow_lazy_start and _looks_like_connection_refused(e)
+    except (LocalModelUnavailable, OSError) as exc:
+        transport = exc.__cause__ if isinstance(exc, LocalModelUnavailable) else exc
+        if not (allow_lazy_start and isinstance(transport, urllib.error.URLError)
+                and _looks_like_connection_refused(transport)
                 and _lazy_start_vlm(deadline_at=deadline_at)):
-            try:
-                request_timeout = _remaining_timeout()
-                if request_timeout <= 0:
-                    return _vlm_fail("deadline_exhausted")
-                raw = _monitor_vlm_read(req, request_timeout,
-                    provider=str(_VLM.get("provider") or "llamacpp"), model=str(model))
-            except (urllib.error.URLError, urllib.error.HTTPError,
-                    TimeoutError, OSError) as e2:
-                return _vlm_fail(f"http_failed_after_lazy_start: {e2!r}")
-        else:
-            return _vlm_fail(f"http_failed: {e!r}")
-    except (urllib.error.HTTPError, TimeoutError, OSError) as e:
-        return _vlm_fail(f"http_failed: {e!r}")
+            return _vlm_fail(str(exc) if isinstance(exc, LocalModelUnavailable) else "http_failed")
+        try:
+            request_timeout = _remaining_timeout()
+            if request_timeout <= 0:
+                return _vlm_fail("deadline_exhausted")
+            raw = _monitor_vlm_read(req, request_timeout,
+                provider=str(_VLM.get("provider") or "llamacpp"), model=str(model))
+        except LocalModelUnavailable as exc:
+            return _vlm_fail(str(exc))
+        except OSError:
+            return _vlm_fail("http_failed_after_lazy_start")
 
     try:
         out = json.loads(raw)

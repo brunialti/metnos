@@ -1448,7 +1448,7 @@ def _drill_fetch(urls, max_links) -> str:
 def _declare_truncation(result: dict, *, what: str, cap_field: str,
                         cap_value: int | None = None, intentional: bool = False,
                         cut_used: int | None = None, cut_total: int | None = None,
-                        **details) -> None:
+                        expandable: bool = True, **details) -> None:
     """Aggiunge un motivo senza sovrascrivere gli altri cap raggiunti.
 
     I campi top-level restano per retrocompatibilità; ``truncations`` è la
@@ -1473,7 +1473,7 @@ def _declare_truncation(result: dict, *, what: str, cap_field: str,
         cut["used"] = cut_used
     if cut_total is not None:
         cut["available_total"] = cut_total
-        cut["cap_expandable"] = True
+        cut["cap_expandable"] = expandable
     result.setdefault("truncations", []).append(cut)
     if not intentional:
         result["partial"] = True
@@ -1869,9 +1869,11 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         nonlocal gap_readings, gap_filled
         per_text: dict = {}
         for record, field in _gap_cells(records, [f for f in fields if f in model_fields]):
-            if (record.get("_record_extraction") == "copied"
-                    and field in (record.get("_record_field_labels") or {})):
-                continue  # The observed cell is empty.
+            if record.get("_record_extraction") == "copied" and (
+                field in (record.get("_record_field_labels") or {})
+                or field in (record.get("_record_derived_fields") or ())
+            ):
+                continue
             ref = record.get("_record_source")
             text = source_texts.get(ref)
             if (not isinstance(text, str) or per_text.get(ref, 0) >= _GAP_MAX_READINGS
@@ -2123,13 +2125,19 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     # Listed records are copied from their rows: the model only indicates the
     # columns, once per list shape (list_columns). Copied rows leave the text
     # the model reads; a source with nothing else dated or priced is not read.
-    from list_columns import copy_listed_rows
+    from list_columns import copy_listed_rows, fill_derived_cells
     listed = copy_listed_rows(
         sources, model_fields, instruction, tier, call_llm=call_llm,
         date_field=lambda name: _field_temporal_kind(
             name, lexicon=reconciliation_lexicon) is not None,
         field_key=lambda name: _field_identity(
             name, lexicon=reconciliation_lexicon) or _field_key(name))
+    derived_unread, derived_error = fill_derived_cells(
+        listed, instruction, tier, call_llm=call_llm,
+        record_usage=lambda usage, cap: _record_llm_meta(usage, cap, final=False),
+        progress=lambda done, total: _progress_update(
+            _msg("MSG_EXTRACT_ROWS_PROGRESS", done=done, total=total)),
+    )
 
     def _copied_records(source_index):
         records = listed.records[source_index]
@@ -2182,7 +2190,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
             ))
             # Private: values copied from a listed row, and the labels the
             # site writes beside them (list_columns).
-            for key in ("_record_extraction", "_record_field_labels", "_record_text_fields"):
+            for key in ("_record_extraction", "_record_field_labels", "_record_text_fields",
+                        "_record_derived_fields"):
                 if extracted.get(key):
                     admitted[-1][key] = (dict(extracted[key]) if isinstance(extracted[key], dict)
                                          else extracted[key])
@@ -2435,6 +2444,7 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     for record in out:
         record.pop("_observation", None)
         record.pop("_source_complete", None)
+        record.pop("_record_derived_fields", None)
         for witness in record.get("_record_provenance") or ():
             if isinstance(witness, dict):
                 witness.pop("_source_complete", None)
@@ -2472,6 +2482,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
     if listed.meta:
         # Diagnostics: listed rows copied, choices asked and their outcomes.
         res["list_columns"] = dict(listed.meta)
+    if derived_error:
+        res.update(partial=True, partial_reason=derived_error)
     if heading_labels:
         # Private diagnostics: the label of each input page, in input order.
         res["source_heading_labels"] = heading_labels
@@ -2517,6 +2529,12 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_output",
             cut_used=len(out), unread_rows=listed.unread_rows)
+    if derived_unread:
+        total_to_label = len(listed.derived)
+        _declare_truncation(
+            res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_row_labels",
+            cut_used=total_to_label - derived_unread, cut_total=total_to_label,
+            expandable=False)
     if row_cap_used:
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"),

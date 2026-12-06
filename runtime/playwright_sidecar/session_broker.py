@@ -5754,6 +5754,14 @@ async def _discover_collection(entry: dict, session_id: str,
         entry.setdefault("collected_partitions", {})[snapshot["key"]] = state.get(
             "partition_active_key", "")
 
+    def retain_snapshot(snapshot):
+        added = collection_evidence.retain(entry, snapshot)
+        recovery = state.get("replay_recovery")
+        if added and recovery and recovery["resume_at"] is None and not recovery.get("refresh") and (
+                state.get("pending") is not None or recovery["advanced"]):
+            recovery["covered"] = True
+        return added
+
     def preserve_snapshot(snapshot, status, *, parent=None, actor=None):
         observed_collection = status in {"matching_items", "unmatched_items"}
         if observed_collection and state.get("partition_transition"):
@@ -5763,7 +5771,7 @@ async def _discover_collection(entry: dict, session_id: str,
             state["found"] = True
         if observed_collection:
             state["found"] = True
-            if collection_evidence.retain(entry, snapshot):
+            if retain_snapshot(snapshot):
                 remember_partition(snapshot)
                 if parent:
                     collection_evidence.add_view(entry, parent, snapshot["key"])
@@ -6239,6 +6247,7 @@ async def _discover_collection(entry: dict, session_id: str,
             verified_contexts = collection_context.rebind_controls(saved, context_controls)
             if verified_contexts is None:
                 return {"terminal": {"ok": False, "error_class": "target_changed"},
+                        "replay_changed": True, "page": entry["page"], "url": entry["page"].url,
                         "rejection": {"phase": "replay_context", "reason": "context_control_changed"}}
             # The context state describes this page, so the comparison with
             # the saved page is meaningful; values that differ fail it.
@@ -6303,6 +6312,7 @@ async def _discover_collection(entry: dict, session_id: str,
         page = entry["page"]
         index = (state.get("replay") or {}).get("index", -1)
         frames = state.get("frames", [])
+        replay_read_stalled = False
         if 0 <= index < len(frames) - 1:
             expected = frames[index + 1]["via"]["key"]
             location = frames[index]["observation"]["url"]
@@ -6326,10 +6336,14 @@ async def _discover_collection(entry: dict, session_id: str,
                         ((semantic or {}).get("context_controls") or verified_contexts or []), candidates)
                     if fresh_contexts is None:
                         return {"terminal": {"ok": False, "error_class": "target_changed"},
+                                "replay_changed": True, "page": page, "url": page.url,
                                 "rejection": {"phase": "replay_context", "reason": "context_control_changed"}}
                     candidates = collection_context.navigation_candidates(candidates, controls=fresh_contexts)
                 except asyncio.TimeoutError:
                     read_timeout = True
+                    # The last poll can simply run out of time after earlier
+                    # reads succeeded. A first poll that stalls is different.
+                    replay_read_stalled = reads == 1
                     break
             if reads:
                 sites_audit.record("collection_replay_observed", session_id=session_id,
@@ -6352,9 +6366,10 @@ async def _discover_collection(entry: dict, session_id: str,
         # A saved ambiguous edge still fails replay immediately. New choices
         # must see ambiguous controls to assess relevance; a selected one is
         # rejected at binding without hiding the other available branches.
-        if not (0 <= index < len(frames) - 1 and sum(
+        ambiguous_replay = 0 <= index < len(frames) - 1 and sum(
                 login_navigation.candidate_key(c) == expected
-                for c in candidates) > 1):
+                for c in candidates) > 1
+        if not ambiguous_replay:
             candidates = _collapse_collection_links(candidates)
         sites_audit.record("collection_controls", session_id=session_id,
                            observed_count=len(observed), navigation_count=len(candidates),
@@ -6411,6 +6426,7 @@ async def _discover_collection(entry: dict, session_id: str,
                 pass
         controls_key = login_navigation.state_key(page.url, controls)
         observation = {"key": controls_key + content_key, "controls_key": controls_key,
+                "replay_recheck_blocked": replay_read_stalled or ambiguous_replay,
                 "cutoff_actions": cutoff_actions,
                 "cutoff_streams": streams,
                 "cutoff_context": snapshot_context,
@@ -6489,13 +6505,17 @@ async def _discover_collection(entry: dict, session_id: str,
                     {"parent": observation["snapshot"]["key"], "record": c["_record_context_key"]}):
                 tried.discard(login_navigation.candidate_key(c))
         root = state["frames"][0]["observation"]["url"]
-        opened = state.setdefault("opened_links", set()) | {
-            _link_destination({"href": root}, root)}
+        root_destination = _link_destination({"href": root}, root)
+        opened = state.setdefault("opened_links", set()) | {root_destination}
+        unfinished = _link_destination(observation.get("abandoned_replay_control") or {},
+                                       observation["url"])
         pages = {p.get("key"): p for p in entry.get("collected_pages", [])}
         unlinked_details = set()
         for c in observation["candidates"]:
             destination = _link_destination(c, observation["url"])
             if destination in opened - {""}:
+                if destination == unfinished and destination != root_destination:
+                    continue  # The unfinished branch needs a fresh, fully bound decision.
                 if c.get("_record_context_key") and collection_evidence.detail_empty(
                         entry, observation["snapshot"].get("context"), c["_record_context_key"]) and not (
                         reopen_in_place({"parent": observation["snapshot"]["key"],
@@ -6555,7 +6575,7 @@ async def _discover_collection(entry: dict, session_id: str,
             if candidate.get("collection_observed") and not state.get("partition_transition"):
                 state["found"] = True
                 snapshot = observation["snapshot"]
-                if collection_evidence.retain(entry, snapshot):
+                if retain_snapshot(snapshot):
                     remember_partition(snapshot)
                     if observation.get("record_parent"):
                         parent = observation["record_parent"]
@@ -7407,6 +7427,11 @@ async def _discover_collection(entry: dict, session_id: str,
     if result.get("error_class") == "target_changed" and state.get("rejection"):
         sites_audit.record("collection_navigation_rejected", session_id=session_id,
                            steps=int(state.get("actions", 0)), **state["rejection"])
+    if state.get("collection_replay_reobservations"):
+        recovery = state["replay_recovery"]
+        sites_audit.record("collection_replay_reobserved", session_id=session_id,
+                           attempts=state["collection_replay_reobservations"],
+                           unresolved=not recovery.get("covered", False))
     result, reasons = collection_outcome.outcome(
         result, state, [item["text"] for item in entry.get("collected_pages", [])
                         if isinstance(item, dict) and item.get("text")])
