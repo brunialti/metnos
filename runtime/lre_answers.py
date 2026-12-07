@@ -176,6 +176,25 @@ def describe_admission_start(admitted, *, owner_user_id: str, channel: str) -> b
     return True
 
 
+class _ResumePlan:
+    """Keep the grounding query with the owner's continuation plan."""
+
+    def __init__(self, framework):
+        self.framework = framework
+
+    def to_dict(self) -> dict:
+        plan = self.framework.to_dict()
+        if (query := getattr(self.framework, "file_path_query", None)) is not None:
+            plan["_file_path_query"] = query
+        return plan
+
+
+def submit_rows_for_resume(executor, args, context, framework, replay, query):
+    from lre_submission import submit_rows
+
+    return submit_rows(executor, args, context, _ResumePlan(framework), replay, query)
+
+
 def remember_request(
         admitted, framework, *, catalog_by_name, owner_user_id: str, channel: str,
         actor: str, conversation_id: str, turn_id: str, query: str,
@@ -209,7 +228,7 @@ def remember_request(
     plain_tool = executor is not None and not getattr(executor, "lre_plan", "")
     rest = len(steps) > 1 or bool(getattr(framework, "fillers", None))
     workload_id = str(admitted["workload_id"])
-    plan = framework.to_dict() if rest and plain_tool else None
+    plan = _ResumePlan(framework).to_dict() if rest and plain_tool else None
     if plan is not None and request_instant is not None:
         plan["_request_instant"] = request_instant
     recorded = remember(
@@ -513,7 +532,7 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
                 if step.tool in catalog and row_policy(catalog[step.tool])}
     if not bindings:
         return None
-    saved = {**framework.to_dict(), "_row_bindings": bindings,
+    saved = {**_ResumePlan(framework).to_dict(), "_row_bindings": bindings,
              "_rows_replay": [[step.tool, step.result] for step in run.steps[:-1]]}
     from engine.executor import _resolve_from_step, _resolve_stepref, _resolve_runtime_placeholders
     count = max((len(step.result.get("entries", [])) for step in run.steps[:-1]), default=0)
@@ -578,6 +597,7 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     # The question is part of the plan on both runs, so the steps keep their
     # numbers: after the consent it lets the plan through instead of asking.
     saved = json.loads(entry["plan_json"])
+    path_query = saved.pop("_file_path_query", None)
     if (request_instant := saved.pop("_request_instant", None)) is not None:
         context["request_instant"] = request_instant
     if saved.pop("_row_freeze_failed", False):
@@ -593,6 +613,8 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     framework = _ask_before_removing(
         Framework.from_dict(saved), entry,
         {**context, "_gate_approved": False}, catalog)
+    if isinstance(path_query, str):
+        framework.file_path_query = path_query
     unasked = _removals_never_asked(framework)
     waiting = list(replay)
     answered = []
@@ -633,9 +655,8 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
             if consent_used:
                 args.pop("_pre_approved", None)
             consent_used = True
-        from lre_submission import submit_rows
         executor = next((item for item in catalog if getattr(item, "name", None) == tool), None)
-        handed = submit_rows(executor, args, context, framework, observed, entry["query"])
+        handed = submit_rows_for_resume(executor, args, context, framework, observed, entry["query"])
         if handed is not None:
             return handed
         value = agent_runtime.invoke_tool_by_name(
@@ -668,8 +689,11 @@ def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
         sender, run.gate_dialog_id, owner_user_id=entry["owner_user_id"])
     if not state:
         return False
-    frozen = freeze_row_consent(Framework.from_dict(json.loads(entry["plan_json"])),
-                               run, entry, entry["query"], catalog=catalog)
+    saved = json.loads(entry["plan_json"])
+    framework = Framework.from_dict(saved)
+    if isinstance(path_query := saved.get("_file_path_query"), str):
+        framework.file_path_query = path_query
+    frozen = freeze_row_consent(framework, run, entry, entry["query"], catalog=catalog)
     if run.final_kind == "error":
         return False
     before = state.get("on_complete") or {}

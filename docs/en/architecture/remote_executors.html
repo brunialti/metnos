@@ -254,6 +254,11 @@ interface controls.</p>
 
 <h2 id="invocation">What happens during an action</h2>
 
+<p>If the device is unavailable, Metnos can offer to run the command when
+it comes back online. The person must approve. The form and the queued
+command use the same configured lifetime of 24 hours by default. If the
+form closes while the page is open, chat shows its status.</p>
+
 <ol>
  <li>The server creates a unique job identity, adds an expiry, and signs the
  executor, arguments, destination, and expected code hashes.</li>
@@ -270,6 +275,9 @@ interface controls.</p>
  and resumes the plan.</li>
 </ol>
 
+<p>The record keeps the signed details of an execution failure. When the
+result is unreadable, chat names the action that failed and the device.</p>
+
 <h3>Is the executor deleted after the action?</h3>
 
 <p>No. In the current implementation, a verified executor remains in a local
@@ -283,6 +291,10 @@ a signed invocation, valid arguments, an acceptable expiry, and the server's
 ordinary controls.</p>
 
 <h2 id="folders">Comparing and grouping by folder</h2>
+
+<p>The device profile resolves the folder name the person asked for. An
+absolute path used by a local file executor must come from the request or
+the data returned by a successful step.</p>
 
 <p>When a search names a single folder, its rows carry that folder as
 <code>partition</code>. Destinations built from this field stay inside the

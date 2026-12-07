@@ -20,7 +20,7 @@ _RUNTIME = os.environ.get("METNOS_RUNTIME") or next(
     if (parent / "runtime" / "config.py").is_file())
 sys.path.insert(0, _RUNTIME)
 
-from executor_helpers import run_stdio  # noqa: E402
+from executor_helpers import directory_problem, run_stdio, walk_failure  # noqa: E402
 from image_index_build import (  # noqa: E402
     DESCRIPTION_SCHEMA, IMAGE_EXTENSIONS, MAX_SOURCE_BYTES, MAX_SOURCE_DEPTH,
     ImageIndexBuild, ImageIndexBuildError,
@@ -300,14 +300,21 @@ def invoke(args):
     phase = args.get("phase")
     dry_run = bool(args.get("dry_run")) or os.environ.get("METNOS_DRY_RUN") == "1"
     if phase in (None, "discover") or dry_run:
-        if not base.exists():
-            return _error("base_path_missing", key="ERR_PATH_NOT_FOUND", path=str(base))
-        if not base.is_dir():
-            return _error("base_path_invalid", key="ERR_PATH_WRONG_TYPE", expected="dir", actual="file", path=str(base))
+        problem = directory_problem(base, expected="dir")
+        if problem:
+            if problem["error_code"] == "ERR_PATH_NOT_FOUND":
+                return _error("base_path_missing", key="ERR_PATH_NOT_FOUND", path=str(base))
+            if problem["error_code"] == "ERR_PATH_WRONG_TYPE":
+                return _error("base_path_invalid", key="ERR_PATH_WRONG_TYPE",
+                              expected="dir", actual="file", path=str(base))
+            return {"entries": [], **problem}
     if dry_run:
         scan = _scan_image_corpus(base, bool(args.get("recursive", True)))
         if scan["errors"]:
-            return _error("source_unreadable", key="ERR_FILE_READ_FAILED", path=str(scan["errors"][0].path))
+            error = scan["errors"][0]
+            if error.reason == "permission_denied":
+                return {"ok": False, "entries": [], **walk_failure(error.path, error.reason)}
+            return _error("source_unreadable", key="ERR_FILE_READ_FAILED", path=str(error.path))
         return {"ok": True, "entries": [], "dry_run": True,
                 "schema_version": INDEX_SCHEMA_VERSION, "base_path": str(base),
                 "would_index_count": scan["n_image"], "n_other_files": scan["n_other"],
@@ -358,6 +365,8 @@ def invoke(args):
             if phase == "merge":
                 return {"ok": True, "entries": [store.merge(entries)]}
             return store.publish(entries, expected_count=args.get("expected_count"))
+    except PermissionError as error:
+        return {"ok": False, "entries": [], **walk_failure(error.filename or base, "permission_denied")}
     except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
         log.warning("Image-index phase %s failed (%s)", phase, type(error).__name__)
         return _error(str(error) if isinstance(error, ImageIndexBuildError) else "image_index_phase_failed")

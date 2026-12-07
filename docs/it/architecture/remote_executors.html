@@ -269,6 +269,12 @@ istruzioni o controlli dell’interfaccia.</p>
 
 <h2 id="invocazione">Che cosa accade durante un'azione</h2>
 
+<p>Se il dispositivo non è raggiungibile, Metnos può offrire di eseguire il
+comando quando torna online. Il consenso è necessario. La domanda e il
+comando in coda hanno la stessa durata configurata, 24 ore per impostazione
+predefinita. Se la domanda si chiude mentre la pagina è aperta, in chat compare
+il suo stato.</p>
+
 <ol>
  <li>Il server crea un'identità univoca per il lavoro, aggiunge una scadenza e
  firma executor, argomenti, destinazione e impronte del codice atteso.</li>
@@ -285,6 +291,9 @@ istruzioni o controlli dell’interfaccia.</p>
  il piano.</li>
 </ol>
 
+<p>Il dettaglio firmato di un guasto resta nel registro. Se manca un esito
+leggibile, la chat dice quale azione non è riuscita e su quale dispositivo.</p>
+
 <h3>L'executor viene cancellato dopo l'azione?</h3>
 
 <p>No. Nell'implementazione attuale, un executor già verificato rimane in una
@@ -299,6 +308,10 @@ un'invocazione firmata, argomenti validi, una scadenza accettabile e i normali
 controlli del server.</p>
 
 <h2 id="cartelle">Confrontare e raggruppare per cartella</h2>
+
+<p>Il profilo del dispositivo risolve il nome della cartella indicato dalla
+persona. Un percorso assoluto usato da uno strumento sui file locali deve
+venire dalla richiesta o dai dati di un passo riuscito.</p>
 
 <p>Quando la ricerca riguarda una sola cartella nominata, le righe portano quella
 cartella come <code>partition</code>. Le destinazioni costruite con questo campo

@@ -85,7 +85,7 @@ def _scope_args_for(args: dict, schema: dict) -> set:
 
 
 def resolve_scope_args(executor_name: str, args: dict, schema: dict | None,
-                       *, actor: str, query: str) -> dict:
+                       *, actor: str, query: str, resolved: dict | None = None) -> dict:
     """Ritorna una COPIA di `args` con gli scope-arg mancanti/placeholder
     risolti per precedenza. Idempotente; non solleva. Non chiede (form a valle)."""
     if not isinstance(args, dict):
@@ -116,6 +116,8 @@ def resolve_scope_args(executor_name: str, args: dict, schema: dict | None,
                or _config_default(domain, arg))
         if val:
             out[arg] = val
+            if resolved is not None and isinstance(val, str):
+                resolved[(arg,)] = val
     return out
 
 

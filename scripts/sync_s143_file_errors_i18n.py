@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Update the catalog with S-143's file and device messages."""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TRANSLATIONS = {
+    "ERR_DEVICE_OUTPUT_UNREADABLE": (
+        "Su «{device}» non è riuscita l’operazione «{action}».",
+        "The action “{action}” failed on “{device}”."),
+    "ERR_FILE_PATH_NOT_GROUNDED": (
+        "Indica la cartella o il percorso da usare per questa operazione.",
+        "Specify the folder or path to use for this action."),
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, default=ROOT / "install/data/i18n_seed.sqlite")
+    args = parser.parse_args()
+    sys.path.insert(0, str(ROOT / "runtime"))
+    import i18n
+
+    i18n.DB_PATH = args.db
+    i18n._SEED_DB_PATH = args.db
+    for key, (it, en) in TRANSLATIONS.items():
+        i18n.set_catalog_translations(key, {"it": it, "en": en}, source_lang="it")
+
+
+if __name__ == "__main__":
+    main()

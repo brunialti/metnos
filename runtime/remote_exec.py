@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import invocations  # noqa: E402
 from messages import get as _msg  # noqa: E402
+from manifest_lint import description_purpose  # noqa: E402
 
 from logging_setup import get_logger
 log = get_logger(__name__)
@@ -210,6 +211,24 @@ def invoke_remote(executor, args: dict, device_id: str, *,
     # I metadati di trasporto (sandbox, elapsed_ms) vanno sotto `_remote`,
     # namespaced per non collidere con le chiavi dell'executor.
     payload = result.get("payload")
+    readable_failure = isinstance(payload, dict) and (
+        isinstance(payload.get("ok"), bool) or bool(payload.get("error_code"))
+    )
+    if not result.get("ok") and not readable_failure:
+        # complete_invocation has stored the authenticated original, including
+        # diagnostics. Only the localized failure crosses back into the turn.
+        error_class = result.get("error_class")
+        code = "ERR_DEVICE_OUTPUT_UNREADABLE"
+        action = description_purpose(getattr(executor, "description", "")) or executor.name
+        return {
+            "ok": False,
+            "error_class": (error_class if error_class in (
+                "timeout", "non_json", "execution_interrupted") else "device_error"),
+            "error_code": code,
+            "error": _msg(code, action=action, device=" ".join(dev_name.split())),
+            "invocation_id": invocation_id,
+            "device_id": device_id,
+        }
     if isinstance(payload, dict) and payload:
         merged = dict(payload)
         # Closed native error codes are localized at the server boundary;

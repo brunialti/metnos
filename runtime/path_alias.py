@@ -99,10 +99,14 @@ def _safe_is_dir(p: Path) -> bool:
         return False
 
 
-def _safe_exists(p: Path) -> bool:
+def _safe_exists(p: Path, *, report_denied: bool = False) -> bool:
     """`p.exists()` che non ALZA (stessa ragione di `_safe_is_dir`)."""
     try:
         return p.exists()
+    except PermissionError:
+        if report_denied:
+            raise
+        return False
     except OSError:
         return False
 
@@ -188,7 +192,7 @@ def count_files_recursive(path: Path, cap: int = 10000) -> int:
         return 0
 
 
-def resolve_path_with_alias(base_path: str) -> tuple[Path, Optional[str]]:
+def resolve_path_with_alias(base_path: str, *, report_denied: bool = False) -> tuple[Path, Optional[str]]:
     """Risolve `base_path` provando alias bilingue e root multipli.
 
     Strategia (verbi LETTURA, auto-pick OK):
@@ -202,7 +206,7 @@ def resolve_path_with_alias(base_path: str) -> tuple[Path, Optional[str]]:
     Ritorna (resolved_path, alias_note | None).
     """
     expanded = normalize_input_path(base_path)
-    if _safe_exists(expanded):
+    if _safe_exists(expanded, report_denied=report_denied):
         return expanded, None
     alias_map = _user_dir_aliases()
     name_key = expanded.name.casefold()
@@ -237,6 +241,18 @@ def resolve_path_with_alias(base_path: str) -> tuple[Path, Optional[str]]:
         f"Altri: {others}"
     )
     return chosen, note
+
+
+def resolve_search_directory(base_path: str, *, expected: str = "directory") -> tuple[Path, str | None, dict | None]:
+    """Resolve a named directory and report its filesystem status to the tool."""
+    from executor_helpers import directory_problem, walk_failure
+
+    try:
+        base, note = resolve_path_with_alias(base_path, report_denied=True)
+    except PermissionError:
+        base = Path(base_path)
+        return base, None, {"ok": False, **walk_failure(base, "permission_denied")}
+    return base, note, directory_problem(base, expected=expected)
 
 
 def list_alias_candidates(name: str) -> list[dict]:
@@ -287,14 +303,21 @@ def check_mutating_path_ambiguity(
         (move src, delete_*). False per verbi che creano il path (write,
         create_dirs): in quel caso si controlla l'esistenza del PARENT.
 
-    Ritorna error dict con `ERR_AMBIGUOUS_PATH` se il check fallisce e
-    ci sono candidates alias da disambiguare. Ritorna None altrimenti
-    (caller usa ERR_PATH_NOT_FOUND normale).
+    Ritorna il rifiuto del filesystem o `ERR_AMBIGUOUS_PATH` se il percorso
+    manca e ci sono alias. Negli altri casi il chiamante prosegue.
     """
-    p = normalize_input_path(input_path)
+    from executor_helpers import walk_failure
+
+    try:
+        p = normalize_input_path(input_path)
+    except PermissionError:
+        return {"ok": False, **walk_failure(input_path, "permission_denied")}
     check_path = p if target_must_exist else p.parent
-    if _safe_exists(check_path):
-        return None
+    try:
+        if _safe_exists(check_path, report_denied=True):
+            return None
+    except PermissionError:
+        return {"ok": False, **walk_failure(p, "permission_denied")}
     if _user_dir_aliases() is None:
         from messages import get as _msg  # §11 i18n
         return {

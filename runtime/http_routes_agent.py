@@ -18,6 +18,7 @@ import re
 import socket
 import time
 import urllib.parse
+from dataclasses import replace
 from pathlib import Path
 
 import monitor_capture as _monitor
@@ -1341,8 +1342,9 @@ def _dialog_presentation(message: str | None, admin_key: str, *,
     def field(value, key, default=None):
         return value.get(key, default) if isinstance(value, dict) else getattr(value, key, default)
 
-    owner = owner_user_id or str(field(record, "owner_user_id", "") or "")
-    if not owner:
+    record_owner = str(field(record, "owner_user_id", "") or "")
+    owner = owner_user_id or record_owner
+    if not owner or (record_owner and owner != record_owner):
         return text, []
     from orchestration import dialog_ids_from_turn
     candidates = set(dialog_ids_from_turn(record)) | set(inline_dialog_ids)
@@ -1355,9 +1357,11 @@ def _dialog_presentation(message: str | None, admin_key: str, *,
         if dialog_id not in candidates:
             return match.group(0)
         state = _resolve_dialog_state(None, dialog_id)
-        if (not state or str(state.get("owner_user_id") or "") != owner
-                or state.get("fmt") != "form"):
+        if state and (str(state.get("owner_user_id") or "") != owner
+                      or state.get("fmt") != "form"):
             return match.group(0)
+        if _dialog_lifecycle(state) != "active":
+            return _msg("MSG_DIALOG_QUESTION_CLOSED")
         url = path + "?cap=" + _dialog_cap_sign(dialog_id, admin_key)
         if url not in forms:
             forms.append(url)
@@ -1366,12 +1370,40 @@ def _dialog_presentation(message: str | None, admin_key: str, *,
     return _DIALOG_FORM_MARKER_RE.sub(replace, text), forms
 
 
+def _final_dialog_fields(message, admin_key, *, record=None,
+                         owner_user_id="", replayable=False):
+    if replayable:
+        # Retain provenance in the event log. A form can close between emission
+        # and a replay, and a capability minted at emission may have expired.
+        from orchestration import dialog_ids_from_turn
+        ids = dialog_ids_from_turn(record)
+        if isinstance(message, _DialogMessage):
+            ids = sorted(set(ids) | set(message.inline_dialog_ids))
+        if ids:
+            return {"final_message": str(message or ""), "_inline_dialog_ids": ids}
+    text, forms = _dialog_presentation(
+        message, admin_key, record=record, owner_user_id=owner_user_id)
+    return {"final_message": text, "inline_forms": forms,
+            "final_message_html": _safe_final_html(text)}
+
+
+def _render_turn_event_payload(payload, admin_key, owner):
+    if "_inline_dialog_ids" not in payload:
+        return payload
+    payload = dict(payload)
+    text, forms = _dialog_presentation(
+        payload["final_message"], admin_key, owner_user_id=owner,
+        inline_dialog_ids=payload.pop("_inline_dialog_ids"))
+    return {**payload, "final_message": text, "inline_forms": forms,
+            "final_message_html": _safe_final_html(text)}
+
+
 def _step_cloud(result) -> bool:
     """A step whose executor reported decisions sent to a cloud model."""
     return isinstance(result, dict) and bool(result.get("cloud_llm_calls"))
 
 
-def _build_final_event_payload(log_obj, admin_key: str) -> dict:
+def _build_final_event_payload(log_obj, admin_key: str, *, replayable=False) -> dict:
     """Payload unico dell'evento `final` (SSE inline + event-log resumable).
     Condiviso da `_turn_sse` e `turn_submit`: ogni path espone gli stessi
     campi — inclusi attachments/gallery per i turni con immagini. Salta gli
@@ -1387,13 +1419,10 @@ def _build_final_event_payload(log_obj, admin_key: str) -> dict:
         res = s.result if isinstance(s.result, dict) else {}
         path_summary.append({"tool": tool, "ok": bool(res.get("ok", True)),
                              "cloud": _step_cloud(res)})
-    final_message, inline_forms = _dialog_presentation(
-        log_obj.final_message, admin_key, record=log_obj)
     return {
         "turn_id": log_obj.turn_id,
-        "final_message": final_message,
-        "inline_forms": inline_forms,
-        "final_message_html": _safe_final_html(final_message),
+        **_final_dialog_fields(log_obj.final_message, admin_key,
+                               record=log_obj, replayable=replayable),
         "final_kind": log_obj.final_kind,
         "outcome": _semantic_turn_outcome(log_obj),
         # Destinazione risolta (ADR 0034): None = server, altrimenti nome device.
@@ -2114,9 +2143,7 @@ def _dialog_access_error(request: web.Request, dialog_id: str,
     if _dialog_cap_verify(dialog_id, cap, admin_key):
         return None
 
-    owner_id = str(state.get("owner_user_id") or "")
-    current_id = str(request.get("authenticated_user_id") or "")
-    if owner_id and current_id and hmac.compare_digest(owner_id, current_id):
+    if _dialog_has_owner(request, state):
         return None
 
     return web.json_response(
@@ -2126,10 +2153,19 @@ def _dialog_access_error(request: web.Request, dialog_id: str,
     )
 
 
-def _dialog_cap_query(request: web.Request, dialog_id: str) -> str:
-    """Propaga soltanto una capability valida nelle URL interne al form."""
+def _dialog_has_owner(request: web.Request, state: dict) -> bool:
+    owner_id = str(state.get("owner_user_id") or "")
+    current_id = str(request.get("authenticated_user_id") or "")
+    return bool(owner_id and current_id and hmac.compare_digest(owner_id, current_id))
+
+
+def _dialog_cap_query(request: web.Request, dialog_id: str, *,
+                      active_state: dict | None = None) -> str:
+    """Renew only when rendering an active form to its authenticated owner."""
     token = request.query.get("cap", "")
     admin_key = app_get(request.app, APP_ADMIN_KEY, "")
+    if active_state is not None and admin_key and _dialog_has_owner(request, active_state):
+        return "?cap=" + _dialog_cap_sign(dialog_id, admin_key)
     return f"?cap={token}" if _dialog_cap_verify(
         dialog_id, token, admin_key) else ""
 
@@ -2335,12 +2371,13 @@ async def dialog_form(request: web.Request) -> web.Response:
         notice=_oauth_return_notice(request, state),
         expired_message=_resolve_i18n_str("MSG_DIALOG_EXPIRED"),
         dialog=dialog_steps,
-        dialog_cap_query=_dialog_cap_query(request, dialog_id),
+        dialog_cap_query=_dialog_cap_query(request, dialog_id, active_state=state),
         role=request.get("role", "user"),
     )
     response = web.Response(
         text=html, content_type="text/html",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "X-Metnos-Dialog-State": "active",
                  "Content-Security-Policy": "frame-ancestors 'self'"},
     )
     if watch:
@@ -3725,13 +3762,10 @@ async def turn_submit(request: web.Request) -> web.Response:
     # Risposta immediata (dialog/cap pending): nessun run_turn, append `final`
     # nel log e chiudi. Il client si attacca e riceve subito l'esito.
     if immediate_msg is not None:
-        immediate_http, inline_forms = _dialog_presentation(
-            immediate_msg, admin_key, owner_user_id=user_id)
         event_log.append(turn_id, "final", {
             "turn_id": turn_id,
-            "final_message": immediate_http,
-            "inline_forms": inline_forms,
-            "final_message_html": _safe_final_html(immediate_http),
+            **_final_dialog_fields(immediate_msg, admin_key,
+                                   owner_user_id=user_id, replayable=True),
             "final_kind": "answer",
             "outcome": "completed",
             "total_ms": immediate_elapsed_ms,
@@ -3790,13 +3824,10 @@ async def turn_submit(request: web.Request) -> web.Response:
                 )
                 deferred_immediate = runtime_data["immediate_msg"]
                 if deferred_immediate is not None:
-                    immediate_http, inline_forms = _dialog_presentation(
-                        deferred_immediate, admin_key, owner_user_id=user_id)
                     event_log.append(turn_id, "final", {
                         "turn_id": turn_id,
-                        "final_message": immediate_http,
-                        "inline_forms": inline_forms,
-                        "final_message_html": _safe_final_html(immediate_http),
+                        **_final_dialog_fields(deferred_immediate, admin_key,
+                                               owner_user_id=user_id, replayable=True),
                         "final_kind": "answer",
                         "outcome": "completed",
                         "total_ms": int(
@@ -3849,7 +3880,7 @@ async def turn_submit(request: web.Request) -> web.Response:
                 sender_id, original_query, log_obj,
                 owner_user_id=user_id)
             event_log.append(turn_id, "final",
-                             _build_final_event_payload(log_obj, admin_key))
+                             _build_final_event_payload(log_obj, admin_key, replayable=True))
         except Exception as ex:
             _monitor.set_outcome("error")
             log.exception("turn_submit run failed: %s", turn_id)
@@ -3928,9 +3959,13 @@ async def turn_stream(request: web.Request) -> web.Response:
     )
     await response.prepare(request)
 
+    admin_key = app_get(request.app, APP_ADMIN_KEY, "")
+    owner = snapshot["owner_user_id"]
     try:
         async for ev in event_log.subscribe(turn_id, last_event_id=last_id):
             try:
+                if ev.event_type == "final" and "_inline_dialog_ids" in ev.payload:
+                    ev = replace(ev, payload=_render_turn_event_payload(ev.payload, admin_key, owner))
                 await response.write(format_sse(ev))
             except (ConnectionResetError, asyncio.CancelledError):
                 # Client disconnect: stop senza interrompere il turn.
@@ -3976,6 +4011,11 @@ async def turn_status(request: web.Request) -> web.Response:
                 if event.get("event_type") == "error":
                     snapshot_outcome = "failed"
                     break
+        admin_key = app_get(request.app, APP_ADMIN_KEY, "")
+        for event in snapshot["events"]:
+            if event["event_type"] == "final":
+                event["payload"] = _render_turn_event_payload(
+                    event["payload"], admin_key, snapshot["owner_user_id"])
         return web.json_response({
             "turn_id": turn_id,
             "state": "complete" if snapshot["closed"] else "running",

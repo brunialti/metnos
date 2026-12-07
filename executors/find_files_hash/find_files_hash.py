@@ -38,7 +38,7 @@ from executor_workers import (  # noqa: E402
 )
 from messages import get as _msg  # noqa: E402
 from parallel_walk import parallel_walk  # noqa: E402
-from path_alias import resolve_path_with_alias  # noqa: E402
+from path_alias import resolve_search_directory  # noqa: E402
 from record_dates import ObservedDates, observed_field  # noqa: E402
 
 
@@ -479,22 +479,13 @@ def invoke(args):
     if error:
         return error
 
-    base, alias_note = resolve_path_with_alias(base_path)
-    if not base.exists():
-        return {
-            "ok": False,
-            "error_class": "not_found",
-            "error_code": "ERR_PATH_NOT_FOUND",
-            "error": _msg("ERR_PATH_NOT_FOUND", path=str(base)),
-        }
-    if not base.is_dir():
-        return {
-            "ok": False,
-            "error_class": "wrong_type",
-            "error_code": "ERR_PATH_WRONG_TYPE",
-            "error": _msg("ERR_PATH_WRONG_TYPE", expected="directory",
-                          actual="file", path=str(base)),
-        }
+    base, alias_note, problem = resolve_search_directory(base_path)
+    if problem:
+        if problem["error_code"] == "ERR_PATH_NOT_FOUND":
+            problem["error_class"] = "not_found"
+        elif problem["error_code"] == "ERR_PATH_WRONG_TYPE":
+            problem["error_class"] = "wrong_type"
+        return problem
 
     entry_roles = [
         {"field": "path", "roles": ["path", "duplicate"]},
@@ -730,7 +721,7 @@ def invoke(args):
         out["date_exclusions"] = exclusions
     # Il confronto indeciso resta un fallimento; il ramo saltato no.
     if not unresolved:
-        apply_skipped_branches(out, skipped_branches, scanned_files)
+        apply_skipped_branches(out, skipped_branches, scanned_files, base=base)
     elif skipped_branches:
         out["skipped_branches"] = len(skipped_branches)
     if scan_truncated:

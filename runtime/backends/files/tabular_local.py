@@ -221,47 +221,51 @@ def write(workbook: Workbook, destination: dict, mode: str) -> dict:
         raise TableError("unsupported_backend_mode")
     # Import at the I/O boundary; the compiler remains independent of config.
     from backends.files.local import (_resolve_spreadsheet_output_path, _sanitize_filename,
-                                     _spreadsheet_out_dir)
+                                     _spreadsheet_out_dir, _spreadsheet_permission_error)
     from executor_helpers import backup_file_for_undo
     from path_alias import check_mutating_path_ambiguity
     raw_path = destination.get("path") or destination.get("spreadsheet_id")
-    path = (_resolve_spreadsheet_output_path(raw_path) if raw_path else
-            _spreadsheet_out_dir() / (_sanitize_filename(workbook.title) + (".csv" if backend == "csv" else ".xlsx")))
     expected_suffix = ".csv" if backend == "csv" else ".xlsx"
-    if path.suffix.lower() != expected_suffix:
-        raise TableError("destination_suffix_mismatch")
-    if path.is_symlink():
-        raise TableError("symlink_destination")
-    artifacts = [(path, workbook)]
-    if backend == "csv":
-        data_sheets = [sheet for sheet in workbook.sheets if not sheet.notes]
-        note_sheets = [sheet for sheet in workbook.sheets if sheet.notes]
-        if len(data_sheets) != 1 or len(note_sheets) > 1:
-            raise TableError("csv_multiple_data_sheets")
-        artifacts = [(path, data_sheets[0])]
-        if note_sheets:
-            note_path = path.with_name(path.stem + "_note.csv")
-            if destination.get("notes_path") and Path(destination["notes_path"]) != note_path:
-                raise TableError("notes_path_mismatch")
-            if note_path.exists() and mode != "create" and not destination.get("notes_path"):
-                raise TableError("existing_notes_scope_required")
-            artifacts.append((note_path, note_sheets[0]))
-        elif mode != "create" and path.with_name(path.stem + "_note.csv").exists():
-            raise TableError("existing_notes_need_explicit_replacement")
-    # Validate every path before backup, mkdir or writing either CSV artifact.
-    for artifact, _ in artifacts:
-        ambiguity = check_mutating_path_ambiguity(artifact, target_must_exist=mode != "create")
-        if ambiguity:
-            raise TableError("ambiguous_destination")
-        if artifact.is_symlink() or (artifact.exists() and not artifact.is_file()):
-            raise TableError("invalid_destination")
-        if mode == "create" and artifact.exists():
-            raise TableError("destination_exists")
-    if mode != "create" and not path.is_file():
-        raise TableError("destination_not_found")
+    path = (Path(str(raw_path)) if raw_path else
+            _spreadsheet_out_dir() / (_sanitize_filename(workbook.title) + expected_suffix))
     staged_files = []
     results = []
     try:
+        if raw_path:
+            path = _resolve_spreadsheet_output_path(raw_path)
+        if path.suffix.lower() != expected_suffix:
+            raise TableError("destination_suffix_mismatch")
+        if path.is_symlink():
+            raise TableError("symlink_destination")
+        artifacts = [(path, workbook)]
+        if backend == "csv":
+            data_sheets = [sheet for sheet in workbook.sheets if not sheet.notes]
+            note_sheets = [sheet for sheet in workbook.sheets if sheet.notes]
+            if len(data_sheets) != 1 or len(note_sheets) > 1:
+                raise TableError("csv_multiple_data_sheets")
+            artifacts = [(path, data_sheets[0])]
+            if note_sheets:
+                note_path = path.with_name(path.stem + "_note.csv")
+                if destination.get("notes_path") and Path(destination["notes_path"]) != note_path:
+                    raise TableError("notes_path_mismatch")
+                if note_path.exists() and mode != "create" and not destination.get("notes_path"):
+                    raise TableError("existing_notes_scope_required")
+                artifacts.append((note_path, note_sheets[0]))
+            elif mode != "create" and path.with_name(path.stem + "_note.csv").exists():
+                raise TableError("existing_notes_need_explicit_replacement")
+        # Validate every path before backup, mkdir or writing either CSV artifact.
+        for artifact, _ in artifacts:
+            ambiguity = check_mutating_path_ambiguity(artifact, target_must_exist=mode != "create")
+            if ambiguity:
+                if ambiguity.get("error_class") == "permission_denied":
+                    raise PermissionError
+                raise TableError("ambiguous_destination")
+            if artifact.is_symlink() or (artifact.exists() and not artifact.is_file()):
+                raise TableError("invalid_destination")
+            if mode == "create" and artifact.exists():
+                raise TableError("destination_exists")
+        if mode != "create" and not path.is_file():
+            raise TableError("destination_not_found")
         for artifact, table in artifacts:
             artifact.parent.mkdir(parents=True, exist_ok=True)
             existed = artifact.is_file()
@@ -309,12 +313,17 @@ def write(workbook: Workbook, destination: dict, mode: str) -> dict:
         # Committed artifacts remain visible and undoable if a later publish
         # failed. Never hide them or return an all-or-nothing success fiction.
         if results:
-            return {"ok": False, "partial": True, "partial_reason": "artifact_publish_failed",
+            failure = {"ok": False, "partial": True, "partial_reason": "artifact_publish_failed",
                     "error_code": "ERR_TABLE_WRITE", "error_reason":
                         "destination_exists" if isinstance(exc, FileExistsError) else getattr(exc, "reason", "io_error"),
                     "results": results, "used": len(results), "verified": False,
                     "n_created": sum(row["created"] for row in results), "n_written": len(results),
                     "files_source": "local", "_undo": _undo(results)}
+            if isinstance(exc, PermissionError):
+                failure.update(_spreadsheet_permission_error(path.parent), used=len(results))
+            return failure
+        if isinstance(exc, PermissionError):
+            return {**_spreadsheet_permission_error(path.parent), "results": [], "verified": False}
         if isinstance(exc, FileExistsError):
             raise TableError("destination_exists") from exc
         raise

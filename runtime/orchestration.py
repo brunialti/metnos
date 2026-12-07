@@ -843,8 +843,7 @@ def _dispatch_completion(sender_id: str, dialog_id: str,
                  (on_complete.get("device_name") or "?"))
         return _msg("MSG_DEFER_QUEUED",
                     device=on_complete.get("device_name") or "?",
-                    hours=int(float(os.environ.get(
-                        "METNOS_DEFER_TTL_H", "24"))))
+                    hours=f"{_dt.ttl_s() / 3600:g}")
 
     # github_analyze / github_send_reply: RITIRATI (flusso watcher legacy →
     # executor write/read/find_issues + comandi schedulati).
@@ -1858,6 +1857,7 @@ def _gate_tail_callback(gate: dict, parent_callback: dict,
         "gate_approve_value": gate.get("approve_value", "approve"),
         "gate_on_approve": approve_branch,
         "gate_on_reject": gate.get("on_reject"),
+        "file_path_query": parent_callback.get("file_path_query"),
     }
     for key in ("tail_steps", "tail_final_message", "original_query",
                 "conversation_id", "turn_id", "request_turn_id",
@@ -2042,6 +2042,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                 "tail_steps": raw_tail,
                 "tail_final_message": (
                     on_complete.get("tail_final_message") or ""),
+                "file_path_query": on_complete.get("file_path_query"),
                 "original_query": on_complete.get("original_query") or "",
                 "conversation_id": on_complete.get("conversation_id") or "",
                 "turn_id": continuation_id,
@@ -2113,6 +2114,8 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
         framework = Framework(
             steps=steps,
             final_message=str(on_complete.get("tail_final_message") or ""))
+        if isinstance(path_query := on_complete.get("file_path_query"), str):
+            framework.file_path_query = path_query
 
         def _invoke(tool_name: str, args: dict) -> dict:
             # Dispatch canonico: builtin-first, poi executor firmato. Stesso
@@ -2393,6 +2396,7 @@ def _process_resume_executor_values_tail(on_complete: dict, values: dict, *,
         "gate_on_reject": None,
         "tail_steps": list(on_complete.get("tail_steps") or ()),
         "tail_final_message": on_complete.get("tail_final_message") or "",
+        "file_path_query": on_complete.get("file_path_query"),
         "original_query": on_complete.get("original_query") or "",
         "conversation_id": on_complete.get("conversation_id") or "",
         "turn_id": on_complete.get("turn_id") or "",

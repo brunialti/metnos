@@ -16,7 +16,10 @@ import logging
 from typing import Optional
 
 from .types import Intent, RunResult
-from .terminator import TerminatorResponse, SimpleTerminator, _record_lacuna
+from .terminator import (
+    TerminatorResponse, SimpleTerminator, _first_step_error, _first_step_error_code,
+    _record_lacuna,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +52,8 @@ class MetisTerminator:
                     bit += f"\n  {snippet}"
                 lines.append(bit)
             text = header + "\n" + "\n".join(lines)
+            if _first_step_error_code(failed_run) == "ERR_DEVICE_OUTPUT_UNREADABLE":
+                text += "\n\n" + _first_step_error(failed_run)
             lid = _record_lacuna(query, intent, error_class or "wrong_args",
                                  "partial_results_presented", "present_partial")
             return TerminatorResponse(

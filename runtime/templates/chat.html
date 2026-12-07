@@ -947,6 +947,27 @@ function mergeDialogCompletionMeta(originMeta, eventTurnId, turnMeta){
   };
 }
 
+function appendDialogReask(container, bubble, turnId){
+  const action = document.createElement('button');
+  action.type = 'button';
+  action.className = 'btn';
+  action.textContent = {{ msg("MSG_DIALOG_ASK_AGAIN")|tojson }};
+  action.addEventListener('click', () => {
+    let nearest;
+    for(let node = bubble.previousElementSibling; node; node = node.previousElementSibling){
+      if(!node.matches('.msg.me') || !node.dataset.copytext) continue;
+      nearest ||= node;
+      if(turnId && node.dataset.historyTurnId === turnId){ nearest = node; break; }
+    }
+    if(nearest && !q.value.trim()){
+      q.value = nearest.dataset.copytext;
+      q.dispatchEvent(new Event('input', {bubbles:true}));
+    }
+    q.focus();
+  });
+  container.appendChild(action);
+}
+
 function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, historySink){
   const stick = (cls === 'me') || nearBottom();
   const d = document.createElement('div');
@@ -1060,6 +1081,19 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
       let dialogFetchRunning = false;
       let watchDialog = false;
       let submittingDialog = false;
+      let submissionPending = false;
+      const notRecorded = {{ msg("MSG_DIALOG_ANSWER_NOT_RECORDED")|tojson }};
+      const recordingUncertain = {{ msg("MSG_DIALOG_ANSWER_RECORDING_UNCERTAIN")|tojson }};
+      const banner = document.createElement('div');
+      banner.className = 'dialog-stale';
+      banner.setAttribute('role', 'status');
+      const showSubmissionNotice = (message) => {
+        const status = document.createElement('span');
+        status.textContent = message;
+        banner.replaceChildren(status);
+        appendDialogReask(banner, d, meta?.turn_id);
+        wrap.appendChild(banner);
+      };
       const stopDialogPoll = () => { clearTimeout(dialogPoll); dialogPoll = null; };
       const pollDialog = (watch = false) => {
         stopDialogPoll();
@@ -1083,8 +1117,14 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
         window.removeEventListener('message', onMsg);
         if(d.isConnected) d.remove();
         if(!alreadySettled){
-          add('bot', dialogMessage(state),
-              mergeDialogCompletionMeta(meta, '', null), true);
+          let failure = '';
+          if(submissionPending){
+            if(state === 'interrupted') failure = recordingUncertain;
+            if(['cancelled', 'expired', 'forbidden', 'missing'].includes(state)) failure = notRecorded;
+          }
+          const settledMeta = mergeDialogCompletionMeta(meta, '', null);
+          if(failure) settledMeta.dialog_reask = true;
+          add('bot', failure || dialogMessage(state), settledMeta, true);
         }
       };
       // Auto-resize iframe quando il contenuto cambia (mando un messaggio
@@ -1096,6 +1136,8 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
         if(ev.source !== ifr.contentWindow) return;
         if(ev.data?.type === 'metnos.dialog.submitting'){
           submittingDialog = true;
+          submissionPending = true;
+          banner.remove();
           stopDialogPoll();
         }
         if(ev.data?.type === 'metnos.dialog.idle'){
@@ -1154,6 +1196,7 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
           window.removeEventListener('message', onMsg);
         }
         if(ev.data && ev.data.type === 'metnos.dialog.cancelled'){
+          submissionPending = false;
           settleDialog('cancelled');
         }
         if(ev.data && ev.data.type === 'metnos.dialog.terminal'){
@@ -1167,6 +1210,10 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
           submittingDialog = false;
           if(dialogFetchRunning) pollDialog();
           else loadDialogForm();
+        }
+        if(ev.data?.type === 'metnos.dialog.unrecorded'){
+          submissionPending = false;
+          showSubmissionNotice(notRecorded);
         }
       };
       window.addEventListener('message', onMsg);
@@ -1203,8 +1250,11 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
             pollDialog();
             return;
           }
-          if(response.status === 404 || response.status === 410){
-            settleDialog(state || (response.status === 404 ? 'missing' : 'expired'));
+          if(response.status === 404 || response.status === 410 ||
+             (response.status === 403 && submissionPending)){
+            const fallback = response.status === 403 ? 'forbidden' :
+              (response.status === 404 ? 'missing' : 'expired');
+            settleDialog(state || fallback);
             return;
           }
           if(!response.ok) throw new Error('HTTP ' + response.status);
@@ -1212,6 +1262,10 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
           if(!d.isConnected) return;
           wrap.replaceChildren(ifr);
           ifr.srcdoc = formHtml;
+          if(submissionPending && state === 'active'){
+            submissionPending = false;
+            showSubmissionNotice(notRecorded);
+          }
           watchDialog = response.headers.get('X-Metnos-Dialog-Watch') === '1';
           if(watchDialog) pollDialog(true);
         } catch(ex){
@@ -1221,10 +1275,16 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
           }
           const unavailable = document.createElement('div');
           unavailable.className = 'dialog-stale';
-          unavailable.textContent = {{ msg("MSG_DIALOG_TEMPORARILY_UNAVAILABLE")|tojson }};
-          const ref = document.createElement('code');
-          ref.textContent = chatText('dialogReference', {dialog: dialogId || '?'});
-          unavailable.appendChild(ref);
+          unavailable.textContent = submissionPending ? recordingUncertain :
+            {{ msg("MSG_DIALOG_TEMPORARILY_UNAVAILABLE")|tojson }};
+          if(submissionPending){
+            unavailable.setAttribute('role', 'status');
+            appendDialogReask(unavailable, d, meta?.turn_id);
+          } else {
+            const ref = document.createElement('code');
+            ref.textContent = chatText('dialogReference', {dialog: dialogId || '?'});
+            unavailable.appendChild(ref);
+          }
           const retry = document.createElement('button');
           retry.type = 'button';
           retry.className = 'btn';
@@ -1312,7 +1372,7 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
         m.appendChild(right);
         // Feedback OK/Errore (E.1, 22/5/2026). Solo su messaggi bot con
         // turn_id valido. Inseriti DOPO il meta-right per non disturbare.
-        if(cls === 'bot' && meta.turn_id){
+        if(cls === 'bot' && meta.turn_id && !inlineFormWrap && !meta.dialog_reask){
           const fb = document.createElement('span');
           fb.className = 'msg-fb';
           fb.dataset.turnId = meta.turn_id;
@@ -1338,6 +1398,12 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
   // turn_id/executor restano visibili senza dover scorrere sotto l'iframe.
   if(inlineFormContext) d.appendChild(inlineFormContext);
   if(inlineFormWrap) d.appendChild(inlineFormWrap);
+  if(meta?.dialog_reask){
+    const actions = document.createElement('div');
+    actions.className = 'dialog-stale';
+    appendDialogReask(actions, d, meta.turn_id);
+    d.appendChild(actions);
+  }
   log.appendChild(d);
   {% if role == 'admin' %}
   if(cls === 'bot' && meta?.notice?.kind === 'change_candidate'){

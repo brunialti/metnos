@@ -1995,6 +1995,7 @@ def _offer_defer_dialog(*, query, device_id, device_name, actor, channel,
     try:
         import uuid as _uuid
         import dialog_pending as _dp
+        from deferred_turns import ttl_s as defer_ttl_s
         from messages import get as _m
         dialog_id = _uuid.uuid4().hex[:16]
         prompt = _m("MSG_DEFER_OFFER", device=device_name)
@@ -2013,11 +2014,12 @@ def _offer_defer_dialog(*, query, device_id, device_name, actor, channel,
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "actor": actor, "channel": channel,
             "owner_user_id": owner_user_id,
-            "timeout_s": 3600, "completed": False, "cancelled": False,
+            "timeout_s": defer_ttl_s(), "completed": False, "cancelled": False,
             "on_complete": {
                 "type": "defer_turn", "original_query": query,
                 "device_id": device_id, "device_name": device_name,
                 "conversation_id": conversation_id,
+                "owner_user_id": owner_user_id,
             },
         }
         _dp.save_pending(sender_id, dialog_id, state)
@@ -6410,14 +6412,23 @@ def _run_engine(
         import long_answers
         from durable_workloads.direct_invocation import is_intrinsically_long
         from record_dates import with_request_instant
+        from request_grounding import has_ungrounded_file_path
 
         # Freeze the expanded default with the job; never change admitted args.
         for step in framework.steps:
             executor = _catalog_by_name.get(step.tool)
             step.args = long_answers.complete_presentation_args(executor, step.args)
-            if executor is not None and is_intrinsically_long(executor):
+            intrinsically_long = executor is not None and is_intrinsically_long(executor)
+            if intrinsically_long:
                 step.args = with_request_instant(
                     executor.args_schema, step.args, runtime_ctx["request_instant"])
+            if (framework.file_path_query is not None
+                    and (intrinsically_long or getattr(executor, "lre_plan", ""))
+                    and has_ungrounded_file_path(executor, step.args, framework.file_path_query,
+                                                 seed_state or ())):
+                return {"ok": False, "error_class": "needs_user_action",
+                        "error_code": "ERR_FILE_PATH_NOT_GROUNDED",
+                        "error": msg("ERR_FILE_PATH_NOT_GROUNDED")}
         admitted = submit_automatic_lre(
             framework,
             catalog=catalog_v2,

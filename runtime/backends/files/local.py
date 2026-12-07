@@ -52,7 +52,7 @@ from record_dates import ObservedDates, observed_field  # noqa: E402
 from parallel_walk import parallel_map_ordered, parallel_walk  # noqa: E402
 from executor_helpers import (  # noqa: E402
     apply_skipped_branches as _apply_skipped_branches,
-    backup_file_for_undo, format_exact_integer, restore_file_from_undo_backup,
+    backup_file_for_undo, directory_problem, format_exact_integer, restore_file_from_undo_backup,
     vector_result, walk_failure as _walk_failure,
 )
 from tabular_projection import (  # noqa: E402
@@ -66,10 +66,10 @@ import pdf_extract  # noqa: E402
 # path_alias modulo riusabile (D.1, D.3). Re-export degli alias come moduli
 # locali per back-compat con test esistenti che mockano backends.files.local.
 from path_alias import (  # noqa: E402
-    resolve_path_with_alias as _resolve_path_with_alias,
     check_mutating_path_ambiguity as _check_mutating_path_ambiguity,
     home_dir_suggestions as _home_dir_suggestions,
     normalize_input_path as _normalize_input_path,
+    resolve_search_directory,
 )
 
 
@@ -921,29 +921,25 @@ def find(args: dict) -> dict:
         return {"ok": False, "error_code": "ERR_ARG_INVALID",
                 "error": _msg("ERR_ARG_INVALID", arg="max_depth", reason="must be >= 0")}
 
-    base, alias_note = _resolve_path_with_alias(base_path)
-    if not base.exists():
+    base, alias_note, problem = resolve_search_directory(base_path)
+    if problem and problem["error_code"] == "ERR_PATH_NOT_FOUND":
         # Suggerisci cartelle home esistenti: il planner puo' chiedere
         # all'utente quale intendeva, evitando loop_break generico.
         _sugg = _home_dir_suggestions(base.name)
-        out = {"ok": False, "error_code": "ERR_PATH_NOT_FOUND",
-               "error": _msg("ERR_PATH_NOT_FOUND", path=str(base)),
-               "suggested_paths": _sugg}
+        problem["suggested_paths"] = _sugg
         # §2.11 errore-runtime→form: il path non esiste MA ci sono candidati
         # plausibili → emetti il segnale `disambiguation` (l'executor conosce il
         # dominio: i path home esistenti). Il dispatch lo traduce in form
         # get_inputs; alla scelta ri-esegue la query con base_path=<scelto>.
         if _sugg:
-            out["disambiguation"] = {
+            problem["disambiguation"] = {
                 "prompt": f"Il percorso «{base}» non esiste. Quale intendevi?",
                 "var": "base_path",
                 "options": [{"value": p, "label": p} for p in _sugg],
                 "rerun": True,
             }
-        return out
-    if not base.is_dir():
-        return {"ok": False, "error_code": "ERR_PATH_WRONG_TYPE",
-                "error": _msg("ERR_PATH_WRONG_TYPE", expected="directory", actual="file", path=str(base))}
+    if problem:
+        return problem
 
     def name_matches(name: str) -> bool:
         if case_sensitive:
@@ -1019,7 +1015,7 @@ def find(args: dict) -> dict:
             **({"alias_resolved": alias_note} if alias_note else {}),
         },
     }
-    _apply_skipped_branches(out, failed, entries)
+    _apply_skipped_branches(out, failed, entries, base=base)
     if truncated:
         out["truncated"] = True
         out["truncated_what"] = "file"
@@ -1249,6 +1245,8 @@ def _move_failure(error_code: str, error: str) -> dict:
 
 def _move_alias_failure(payload: dict, *, prefix: str) -> dict:
     error_code = str(payload.get("error_code") or "ERR_AMBIGUOUS_PATH")
+    if error_code == "ERR_PERMISSION_DENIED":
+        return {**_move_failure(error_code, payload["error"]), "path": payload["path"]}
     error = f"{prefix}{payload.get('error') or ''}"
     out = _move_failure(error_code, error)
     for key in ("candidates", "input_path", "hint"):
@@ -1511,16 +1509,13 @@ def find_dirs(args: dict) -> dict:
         return {"ok": False, "error_code": "ERR_ARG_INVALID",
                 "error": _msg("ERR_ARG_INVALID", arg="max_depth", reason="must be >= 0")}
 
-    base, alias_note = _resolve_path_with_alias(base_path)
-    if not base.exists():
+    base, alias_note, problem = resolve_search_directory(base_path)
+    if problem and problem["error_code"] == "ERR_PATH_NOT_FOUND":
         # Suggerisci cartelle home esistenti: il planner puo' chiedere
         # all'utente quale intendeva, evitando loop_break generico.
-        return {"ok": False, "error_code": "ERR_PATH_NOT_FOUND",
-                "error": _msg("ERR_PATH_NOT_FOUND", path=str(base)),
-                "suggested_paths": _home_dir_suggestions(base.name)}
-    if not base.is_dir():
-        return {"ok": False, "error_code": "ERR_PATH_WRONG_TYPE",
-                "error": _msg("ERR_PATH_WRONG_TYPE", expected="directory", actual="file", path=str(base))}
+        problem["suggested_paths"] = _home_dir_suggestions(base.name)
+    if problem:
+        return problem
 
     def _scan_dir(d: Path) -> tuple[dict | None, str | None]:
         try:
@@ -1628,7 +1623,7 @@ def find_dirs(args: dict) -> dict:
             **({"alias_resolved": alias_note} if alias_note else {}),
         },
     }
-    _apply_skipped_branches(out, failed, entries)
+    _apply_skipped_branches(out, failed, entries, base=base)
     if truncated:
         out["truncated"] = True
         out["truncated_what"] = "directory"
@@ -1663,6 +1658,7 @@ def _dir_vector_result(results, failed):
             "error_class": (
                 "invalid_input" if code == "ERR_ARG_INVALID"
                 else "ambiguous_input" if code == "ERR_AMBIGUOUS_PATH"
+                else "permission_denied" if code == "ERR_PERMISSION_DENIED"
                 else "operation_failed"
             ),
             "error_code": code,
@@ -1670,13 +1666,16 @@ def _dir_vector_result(results, failed):
                 "ERR_DIR_OP_FAILED", op="directory", path=str(
                     primary.get("path") or "?"), reason="operation failed"),
         })
+        if code == "ERR_PERMISSION_DENIED":
+            out["path"] = primary["path"]
     return out
 
 
 def _create_one(path_arg, parents, exist_ok, mode):
-    target = _normalize_input_path(path_arg)
-    pre_existed = target.exists()
+    target = path_arg
     try:
+        target = _normalize_input_path(path_arg)
+        pre_existed = target.exists()
         kwargs = {"parents": bool(parents), "exist_ok": bool(exist_ok)}
         if mode is not None:
             kwargs["mode"] = mode
@@ -1685,6 +1684,8 @@ def _create_one(path_arg, parents, exist_ok, mode):
         return False, str(target), f"path already exists and is not a directory: {target}", False
     except FileNotFoundError as e:
         return False, str(target), f"missing parent (use parents=true to auto-create): {e}", False
+    except PermissionError:
+        return False, str(target), _walk_failure(target, "permission_denied"), False
     except OSError as e:
         if _write_refused(e):
             return False, str(target), f"permission denied (possibly outside allowed scope): {e}", False
@@ -1798,8 +1799,8 @@ def create_dirs(args: dict) -> dict:
                     pass
             results.append(entry)
         else:
-            failed.append({"index": i, "path": target,
-                           "error_code": "ERR_DIR_OP_FAILED", "error": info})
+            failure = info if isinstance(info, dict) else {"error_code": "ERR_DIR_OP_FAILED", "error": info}
+            failed.append({"index": i, "path": target, **failure})
 
     return _dir_vector_result(results, failed)
 
@@ -1812,18 +1813,15 @@ def reverse_create_dirs(plan, results):
     candidates.sort(key=lambda e: len(e["path"]), reverse=True)
     for i, entry in enumerate(candidates):
         path = Path(entry["path"])
-        if not path.exists():
-            failed.append({"index": i, "path": str(path),
-                           "error_code": "ERR_PATH_NOT_FOUND",
-                           "error": _msg("ERR_PATH_NOT_FOUND", path=str(path))})
-            continue
-        if not path.is_dir():
-            failed.append({"index": i, "path": str(path),
-                           "error_code": "ERR_PATH_WRONG_TYPE",
-                           "error": _msg("ERR_PATH_WRONG_TYPE", expected="directory", actual="file", path=str(path))})
+        problem = directory_problem(path)
+        if problem:
+            failed.append({"index": i, "path": str(path), **problem})
             continue
         try:
             children = list(path.iterdir())
+        except PermissionError:
+            failed.append({"index": i, **_walk_failure(path, "permission_denied")})
+            continue
         except OSError as e:
             failed.append({"index": i, "path": str(path),
                            "error_code": "ERR_DIR_OP_FAILED",
@@ -1838,6 +1836,8 @@ def reverse_create_dirs(plan, results):
         try:
             path.rmdir()
             out_results.append({"path": str(path), "removed": True})
+        except PermissionError:
+            failed.append({"index": i, **_walk_failure(path, "permission_denied")})
         except OSError as e:
             failed.append({"index": i, "path": str(path),
                            "error_code": "ERR_DIR_OP_FAILED",
@@ -1849,13 +1849,15 @@ def reverse_create_dirs(plan, results):
 
 
 def _remove_one(path_arg, force):
-    target = Path(os.path.expanduser(path_arg)).resolve()
-    if not target.exists():
-        return False, str(target), "path does not exist"
-    if not target.is_dir():
-        return False, str(target), "not a directory"
+    target = Path(os.path.expanduser(path_arg))
     try:
+        target = target.resolve()
+        problem = directory_problem(target)
+        if problem is not None:
+            return False, str(target), problem
         children = list(target.iterdir())
+    except PermissionError:
+        return False, str(target), _walk_failure(target, "permission_denied")
     except OSError as e:
         return False, str(target), f"cannot list: {e}"
     if children and not force:
@@ -1866,6 +1868,8 @@ def _remove_one(path_arg, force):
     # classified separately because this receipt cannot restore descendants.
     try:
         before = os.stat(target, follow_symlinks=False)
+    except PermissionError:
+        return False, str(target), _walk_failure(target, "permission_denied")
     except OSError as e:
         return False, str(target), f"cannot stat: {e}"
     receipt = None
@@ -1881,6 +1885,8 @@ def _remove_one(path_arg, force):
             shutil.rmtree(target)
         else:
             target.rmdir()
+    except PermissionError:
+        return False, str(target), _walk_failure(target, "permission_denied")
     except OSError as e:
         if _write_refused(e):
             return False, str(target), f"permission denied (possibly outside allowed scope): {e}"
@@ -2124,11 +2130,14 @@ def delete_files(args: dict) -> dict:
         primary = failed[0]
         error_code = primary.get("error_code") or "ERR_OP_FAILED"
         out.update({
-            "error_class": _DELETE_ERROR_CLASSES.get(error_code, "unknown"),
+            "error_class": primary.get("error_class") or _DELETE_ERROR_CLASSES.get(
+                error_code, "unknown"),
             "error_code": error_code,
             "error": primary.get("error") or _msg(
                 "ERR_OP_FAILED", reason="file deletion failed"),
         })
+        if error_code == "ERR_PERMISSION_DENIED":
+            out["path"] = primary["path"]
     return out
 
 
@@ -2167,8 +2176,8 @@ def delete_dirs(args: dict) -> dict:
             else:
                 irreversible_effect = True
         else:
-            failed.append({"index": i, "path": target,
-                           "error_code": "ERR_DIR_OP_FAILED", "error": info})
+            failure = info if isinstance(info, dict) else {"error_code": "ERR_DIR_OP_FAILED", "error": info}
+            failed.append({"index": i, "path": target, **failure})
 
     out = _dir_vector_result(results, failed)
     if not results:
@@ -2295,10 +2304,12 @@ def reverse_delete_dirs(_plan: dict, results: dict) -> dict:
 # locale `spreadsheet_id` == il PATH del file (non un Drive id).
 
 def _spreadsheet_out_dir() -> Path:
-    """Directory di default per i nuovi spreadsheet locali (auto-creata)."""
-    d = _C.PATH_USER_DATA / "spreadsheets"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    """Directory di default per gli spreadsheet locali."""
+    return _C.PATH_USER_DATA / "spreadsheets"
+
+
+def _spreadsheet_permission_error(folder: Path) -> dict:
+    return {"ok": False, **_walk_failure(folder, "permission_denied"), "used": 0}
 
 
 def _sanitize_filename(title: str) -> str:
@@ -2372,8 +2383,14 @@ def _resolve_xlsx_path(args: dict, *, must_exist: bool):
         return None, {"ok": False, "error_code": "ERR_ARG_MISSING",
                       "error": _msg("ERR_ARG_MISSING", arg="spreadsheet_id"),
                       "error_class": "invalid_args"}
-    p = _sheet_file(_resolve_spreadsheet_output_path(raw))
-    if must_exist and not p.is_file():
+    p = Path(raw)
+    try:
+        p = _resolve_spreadsheet_output_path(raw)
+        p = _sheet_file(p)
+        missing = must_exist and not p.is_file()
+    except PermissionError:
+        return None, _spreadsheet_permission_error(p.parent)
+    if missing:
         return None, {"ok": False, "error_code": "ERR_PATH_NOT_FOUND",
                       "error": _msg("ERR_PATH_NOT_FOUND", path=str(p)),
                       "error_class": "not_found"}
@@ -2768,16 +2785,18 @@ def create_spreadsheet(args: dict) -> dict:
         # planner verso write per "metti i valori in uno spreadsheet". Senza
         # title forzato, create ha la stessa bassa frizione di write.
         title = "spreadsheet_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    if explicit_path:
-        path = _resolve_spreadsheet_output_path(explicit_path)
-        # §2.4: un output senza estensione nota (o path-verbatim del planner,
-        # es. `C:\Windows\…` finito in `path` — turn a9ec3b06) produrrebbe un
-        # file che nessun reader riapre. Suffisso .xlsx di default.
-        if path.suffix.lower() not in (".xlsx", ".csv"):
-            path = path.with_name(_sanitize_filename(path.name) + ".xlsx")
-    else:
-        path = _spreadsheet_out_dir() / f"{_sanitize_filename(title)}.xlsx"
-    if path.exists():
+    path = (Path(str(explicit_path)) if explicit_path else
+            _spreadsheet_out_dir() / f"{_sanitize_filename(title)}.xlsx")
+    try:
+        if explicit_path:
+            path = _resolve_spreadsheet_output_path(explicit_path)
+            # Use a suffix the reader can open, including for a bare name.
+            if path.suffix.lower() not in _SHEET_SUFFIXES:
+                path = path.with_name(_sanitize_filename(path.name) + ".xlsx")
+        exists = path.exists()
+    except PermissionError:
+        return {**_spreadsheet_permission_error(path.parent), "results": [], "n_created": 0}
+    if exists:
         return {"ok": False, "error_code": "ERR_DST_EXISTS",
                 "error": _msg("ERR_DST_EXISTS", path=str(path)),
                 "error_class": "conflict",
@@ -2903,13 +2922,16 @@ def write_spreadsheet(args: dict) -> dict:
                 "error": _msg("ERR_ARG_NOT_STRING", arg="spreadsheet_id"),
                 "error_class": "invalid_args", "results": [], "used": 0, "n_written": 0}
     raw = (raw or "").strip()
-    if raw:
-        path = _sheet_file(_resolve_spreadsheet_output_path(raw))
-    else:
-        path = _spreadsheet_out_dir() / (
-            "spreadsheet_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".xlsx")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existed = path.is_file()
+    path = Path(raw) if raw else _spreadsheet_out_dir() / (
+        "spreadsheet_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ".xlsx")
+    try:
+        if raw:
+            path = _resolve_spreadsheet_output_path(raw)
+            path = _sheet_file(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existed = path.is_file()
+    except PermissionError:
+        return {**_spreadsheet_permission_error(path.parent), "results": [], "n_written": 0}
     # Undo §2.3: se il file ESISTE gia', backup blob dei bytes previ PRIMA di
     # modificarlo (overwrite o append), cosi' `restore_blob_backup` puo'
     # ripristinare lo stato pre-write. File NUOVO → niente blob (l'undo lo
@@ -2978,6 +3000,8 @@ def write_spreadsheet(args: dict) -> dict:
         return {"ok": False, "error_code": "ERR_DEPENDENCY_MISSING",
                 "error": _msg("ERR_DEPENDENCY_MISSING", what="openpyxl"),
                 "error_class": "dependency_missing", "results": [], "used": 0, "n_written": 0}
+    except PermissionError:
+        return {**_spreadsheet_permission_error(path.parent), "results": [], "n_written": 0}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error_code": "ERR_IO",
                 "error": _msg("ERR_IO", detail=str(e)),
@@ -3121,6 +3145,8 @@ def read_spreadsheet(args: dict) -> dict:
         return {"ok": False, "error_code": "ERR_DEPENDENCY_MISSING",
                 "error": _msg("ERR_DEPENDENCY_MISSING", what="openpyxl"),
                 "error_class": "dependency_missing", "entries": [], "used": 0}
+    except PermissionError:
+        return {**_spreadsheet_permission_error(path.parent), "entries": []}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error_code": "ERR_IO",
                 "error": _msg("ERR_IO", detail=str(e)),
@@ -3222,20 +3248,9 @@ def list_dirs(args: dict) -> dict:
     if sort_by not in ("name", "mtime", "size"):
         return {"ok": False, "error": _msg("ERR_ARG_ENUM", arg="sort", allowed="name | mtime | size")}
 
-    # path_alias resolver: workspace-default + bilingue IT/EN + multi-root.
-    base, alias_note = _resolve_path_with_alias(path)
-    # Un accesso fs puo' ALZARE (permessi/IO): sotto AppContainer una dir NON
-    # granted da' PermissionError (WinError 5), non False. Trattala come
-    # non-accessibile → errore pulito (§2.8), mai crash (stdout vuoto).
-    try:
-        if not base.exists():
-            return {"ok": False, "error_code": "ERR_PATH_NOT_FOUND",
-                    "error": _msg("ERR_PATH_NOT_FOUND", path=base)}
-        if not base.is_dir():
-            return {"ok": False, "error": _msg("ERR_PATH_WRONG_TYPE", expected="dir", actual="file", path=base)}
-    except OSError:
-        return {"ok": False, "error_code": "ERR_PATH_NOT_FOUND",
-                "error": _msg("ERR_PATH_NOT_FOUND", path=base)}
+    base, alias_note, problem = resolve_search_directory(path, expected="dir")
+    if problem:
+        return problem
 
     def _entry(path, ftype, _depth, directory_entry):
         if ftype == "other":
@@ -3333,7 +3348,7 @@ def list_dirs(args: dict) -> dict:
             symlinks=symlink_count_total,
             truncated=truncated,
         )
-    _apply_skipped_branches(out, failed, entries)
+    _apply_skipped_branches(out, failed, entries, base=base)
     if truncated:
         out.update({
             "truncated": True,

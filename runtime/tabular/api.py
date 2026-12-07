@@ -255,7 +255,7 @@ def write_table(source, spec: dict | None, destination: dict, mode: str = "creat
             # same localized text that was written into the Note artifact.
             reasons = ([result["partial_reason"]] if result.get("partial_reason") else []) + source_notices
             result["partial_reason"] = "\n".join(reasons)
-        if not result.get("ok"):
+        if not result.get("ok") and result.get("error_class") != "permission_denied":
             result["error"] = write_error
         return result
     except TabularProjectionError as exc:

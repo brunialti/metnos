@@ -142,6 +142,12 @@ def _chapter_span(desc: str, name: str) -> str:
     return desc[start:end].strip()
 
 
+def description_purpose(desc: str) -> str:
+    """Give the localized purpose as a short phrase for a result message."""
+    desc = " ".join((desc or "").split())
+    return render_head(_chapter_span(desc, CHAPTERS[0]) or desc).rstrip(".")
+
+
 def _chapter_problem(desc: str) -> tuple[str, Mapping[str, object]] | None:
     occurrences = {
         marker: tuple(match.start() for match in re.finditer(re.escape(marker), desc))

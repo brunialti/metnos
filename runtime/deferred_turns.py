@@ -48,7 +48,8 @@ def _write_all(descriptor: int, body: bytes) -> None:
         view = view[written:]
 
 
-def _ttl_s() -> float:
+def ttl_s() -> float:
+    """The configured lifetime of both an offer and a queued request."""
     try:
         return float(os.environ.get("METNOS_DEFER_TTL_H", "24")) * 3600
     except (TypeError, ValueError):
@@ -90,14 +91,15 @@ def add(*, device_id: str, device_name: str, query: str, actor: str,
     if not owner:
         raise ValueError("deferred turn owner_user_id is required")
     rid = uuid.uuid4().hex[:16]
+    created_at = time.time()
     _append({
         "id": rid, "state": "pending",
         "device_id": device_id, "device_name": device_name,
         "query": query, "actor": actor or "host",
         "owner_user_id": owner,
         "channel": channel or "", "conversation_id": conversation_id or "",
-        "created_at": time.time(),
-        "expires_at": time.time() + _ttl_s(),
+        "created_at": created_at,
+        "expires_at": created_at + ttl_s(),
     })
     return rid
 

@@ -234,7 +234,7 @@
       try {
         window.parent.postMessage({type:'metnos.dialog.submitting'}, parentOrigin);
         const r = await fetch(form.action, {method:'POST', body: fd});
-        if(r.status === 202 || r.status === 409 || r.status >= 500){
+        if(r.status === 202 || r.status === 403 || r.status === 409 || r.status >= 500){
           // The POST may have been accepted even when a proxy lost its reply.
           // Only the parent reconciles by GET; never automatically resubmit.
           window.parent.postMessage({type:'metnos.dialog.reconcile'}, parentOrigin);
@@ -285,15 +285,13 @@
                               + 'background:var(--err-soft);border-radius:6px;margin-top:.5rem;';
             form.parentNode.insertBefore(err, form.nextSibling);
           }
-          let detail = t.substring(0, 200) || String(r.status);
-          if(r.status === 404 || r.status === 410){
-            detail = {{ expired_message|tojson }};
-          }
+          const detail = t.substring(0, 200) || String(r.status);
           const refs = [
             form.dataset.turnId ? DIALOG_I18N.turnIdLabel + ' ' + form.dataset.turnId : '',
             DIALOG_I18N.dialogIdLabel + ' ' + (form.dataset.dialogId || '?'),
           ].filter(Boolean).join(' · ');
           err.textContent = dialogText('submitError', {detail, refs});
+          window.parent.postMessage({type:'metnos.dialog.unrecorded'}, parentOrigin);
         }
       } catch(ex) {
         window.parent.postMessage({type:'metnos.dialog.reconcile'}, parentOrigin);

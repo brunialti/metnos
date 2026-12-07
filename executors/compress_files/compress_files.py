@@ -31,7 +31,7 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     str(p / "runtime") for p in Path(__file__).resolve().parents
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
-from executor_helpers import run_stdio  # noqa: E402
+from executor_helpers import run_stdio, walk_failure  # noqa: E402
 
 _FMTS = ("zip", "tar", "gztar", "gz")
 
@@ -90,6 +90,11 @@ def _fail(error_code: str, error: str, *, failed=None) -> dict:
         "error_code": error_code,
         "error": error,
     }
+
+
+def _permission_failure(path: Path, failed: list) -> dict:
+    problem = walk_failure(path, "permission_denied")
+    return {**_fail(problem["error_code"], problem["error"], failed=failed), **problem}
 
 
 def _missing_parent_dirs(parent: Path) -> list[Path]:
@@ -169,7 +174,10 @@ def invoke(args: dict) -> dict:
         )
     dest_p = Path(os.path.expanduser(dest))
     if not dest_p.is_absolute():
-        dest_p = (Path.cwd() / dest_p).resolve()
+        try:
+            dest_p = (Path.cwd() / dest_p).resolve()
+        except PermissionError:
+            return _permission_failure(dest_p.parent, failed)
     valid = []
     seen_names: set[str] = set()
     for index, p in enumerate(paths):
@@ -184,16 +192,21 @@ def invoke(args: dict) -> dict:
             failed.append(item)
             continue
         fp = Path(os.path.expanduser(p))
-        if not fp.is_absolute():
-            fp = (Path.cwd() / fp).resolve()
-        if not fp.exists():
+        try:
+            if not fp.is_absolute():
+                fp = (Path.cwd() / fp).resolve()
+            exists = fp.exists()
+            is_dir = exists and fp.is_dir()
+        except PermissionError:
+            return _permission_failure(fp, failed)
+        if not exists:
             failed.append({
                 "index": index, "path": p,
                 "error_code": "ERR_PATH_NOT_FOUND",
                 "error": _msg("ERR_PATH_NOT_FOUND", path=p),
             })
             continue
-        if fp.is_dir():
+        if is_dir:
             failed.append({
                 "index": index, "path": p,
                 "error_code": "ERR_ARG_INVALID",
@@ -228,8 +241,12 @@ def invoke(args: dict) -> dict:
         # §2.1 degenere: nessun file valido → ok solo se non c'erano fallimenti.
         return {"ok": len(failed) == 0, "ok_count": 0, "fail_count": len(failed),
                 "results": [], "failed": failed}
-    if dest_p.exists():
-        return _fail("ERR_DST_EXISTS", _msg("ERR_DST_EXISTS"), failed=failed)
+    parent = dest_p.parent
+    try:
+        if dest_p.exists():
+            return _fail("ERR_DST_EXISTS", _msg("ERR_DST_EXISTS"), failed=failed)
+    except PermissionError:
+        return _permission_failure(parent, failed)
     if fmt == "gz" and len(valid) > 1:
         return _fail(
             "ERR_ARG_INVALID",
@@ -238,12 +255,10 @@ def invoke(args: dict) -> dict:
             failed=failed,
         )
 
-    parent = dest_p.parent
-    missing_dirs = _missing_parent_dirs(parent)
     created_dirs: list[Path] = []
     tmp_path: Path | None = None
     try:
-        created_dirs = _create_parent_dirs(missing_dirs)
+        created_dirs = _create_parent_dirs(_missing_parent_dirs(parent))
         fd, tmp_name = tempfile.mkstemp(
             prefix=f".{dest_p.name}.metnos-", dir=str(parent))
         os.close(fd)
@@ -253,8 +268,12 @@ def invoke(args: dict) -> dict:
         # anche se la destinazione compare dopo il pre-check (Windows incluso).
         with tmp_path.open("rb") as source, dest_p.open("xb") as target:
             shutil.copyfileobj(source, target)
+            size = target.tell()
     except FileExistsError:
         return _fail("ERR_DST_EXISTS", _msg("ERR_DST_EXISTS"), failed=failed)
+    except PermissionError as exc:
+        named = next((path for path in valid if str(path) == exc.filename), parent)
+        return _permission_failure(named, failed)
     except OSError as exc:
         if exc.errno == errno.EEXIST:
             return _fail("ERR_DST_EXISTS", _msg("ERR_DST_EXISTS"), failed=failed)
@@ -273,12 +292,15 @@ def invoke(args: dict) -> dict:
         if tmp_path is not None:
             try:
                 tmp_path.unlink()
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 pass
-        if not dest_p.exists():
-            _remove_empty_dirs(list(reversed(created_dirs)))
+        if created_dirs:
+            try:
+                if not dest_p.exists():
+                    _remove_empty_dirs(list(reversed(created_dirs)))
+            except PermissionError:
+                pass
 
-    size = dest_p.stat().st_size if dest_p.exists() else 0
     return {
         "ok": True,
         "ok_count": len(valid),

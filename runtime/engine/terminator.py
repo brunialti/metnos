@@ -362,18 +362,18 @@ class SimpleTerminator:
             action = _msg(_ERROR_CLASS_ACTION_KEYS[step_error_class])
         elif step_error_class in OPERATIONAL_ERROR_CLASSES:
             action = _msg("MSG_CHAT_FB_RETRY")
-        # A concrete user-action failure already carries the executor instruction.
-        # Recovery out_of_scope must not invent a physical/capability remedy.
-        concrete_user_action = tool_worded or (
-            step_error_class in ("needs_user_action", "filesystem_permission")
-            and bool(step_err))
-        if concrete_user_action:
+        # A localized refusal, required action or device failure is complete.
+        standalone_message = bool(step_err) and (
+            tool_worded
+            or step_error_class in ("needs_user_action", "filesystem_permission")
+            or step_error_code in ("ERR_DEVICE_OUTPUT_UNREADABLE", "ERR_PERMISSION_DENIED"))
+        if standalone_message:
             action = ""
         cause = step_err if step_err else _msg(ck)
         # I frammenti i18n possono essere gia' frasi concluse mentre il wrapper
         # aggiunge il punto. Togli soltanto il punto duplicabile; conserva
         # domanda/esclamazione e i valori originali nei campi diagnostici.
-        text = step_err if concrete_user_action else _msg(
+        text = step_err if standalone_message else _msg(
             "MSG_TERM_WRAPPER",
             cause=cause.rstrip().rstrip("."),
             action=action.rstrip().rstrip("."),

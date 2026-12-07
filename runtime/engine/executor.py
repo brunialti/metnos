@@ -32,6 +32,7 @@ from typing import Any, Callable, Optional
 from .types import Framework, StepSpec, StepRun, RunResult
 from messages import get as _msg  # §11: render user-facing via DB i18n
 from record_dates import chat_date, date_exclusion_notice, with_request_instant
+from request_grounding import _path_key, has_ungrounded_file_path
 from undo import UNDO_OUTCOMES
 from executor_helpers import GROUP_KEY, GROUP_VALUE
 from field_synonyms import (
@@ -585,7 +586,8 @@ _TIME_AFTER_PLACEHOLDER = re.compile(r"(?:T|\s+)\d{1,2}:\d{2}")
 _RESOLVED_ONLY = frozenset({"workspace", "actor_home"})
 
 
-def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict) -> dict:
+def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict,
+                                  *, resolved: dict | None = None) -> dict:
     """Sostituisce ${RUNTIME:key} + inietta `_actor`/`_lang`/`_channel`
     come arg hidden (prefix `_`, mai emesso da LLM).
 
@@ -616,26 +618,37 @@ def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict) -> dict:
                 return None
         # 3. Dynamic time resolver
         return _resolve_runtime_time_key(key, as_date=as_date)
-    def _sub_str(v: str) -> str:
-        m = _RUNTIME_RE.search(v)
-        if not m:
+    def _sub_str(v: str, location: tuple) -> str:
+        if not _RUNTIME_RE.search(v):
             return v
+        supplied = False
+
         def _repl(mm):
+            nonlocal supplied
             dated = _TIME_AFTER_PLACEHOLDER.match(v, mm.end()) is not None
             r = _resolve_key(mm.group(1), as_date=dated)
+            if resolved is not None and mm.start() == 0 and isinstance(r, str):
+                tail = v[mm.end():]
+                relative_tail = (tail.startswith(("/", "\\")) and "${" not in tail
+                                 and ".." not in re.split(r"[/\\]", tail))
+                supplied = bool(_path_key(r) and (not tail or relative_tail))
             return r if r is not None else mm.group(0)
-        return _RUNTIME_RE.sub(_repl, v)
-    def _sub_recursive(v):
+        value = _RUNTIME_RE.sub(_repl, v)
+        if supplied:
+            resolved[location] = value
+        return value
+
+    def _sub_recursive(v, location):
         if isinstance(v, str):
-            return _sub_str(v)
+            return _sub_str(v, location)
         if isinstance(v, dict):
-            return {k: _sub_recursive(vv) for k, vv in v.items()}
+            return {k: _sub_recursive(vv, (*location, k)) for k, vv in v.items()}
         if isinstance(v, list):
-            return [_sub_recursive(x) for x in v]
+            return [_sub_recursive(x, (*location, i)) for i, x in enumerate(v)]
         return v
     out: dict = {}
     for k, v in args.items():
-        out[k] = _sub_recursive(v)
+        out[k] = _sub_recursive(v, (k,))
     for ck, cv in resolvers.items():
         # The working folder only answers a placeholder: it is not context
         # every tool must receive (13/11/2026: it travelled as `_workspace`
@@ -2660,7 +2673,7 @@ class Executor:
 
     def _prepare_static_read_args(
             self, step: StepSpec, *, query: str, runtime_ctx: dict,
-            request_instant: float | None = None) -> dict:
+            request_instant: float | None = None, resolved: dict | None = None) -> dict:
         """Prepare an admitted root read with the ordinary resolver sequence.
 
         Cross-step admission rejects pipeline/filler/step references, so this
@@ -2669,7 +2682,7 @@ class Executor:
         it without bypassing canonical account, window or scope resolution.
         """
         args = dict(step.args or {})
-        args = _resolve_runtime_placeholders(args, runtime_ctx)
+        args = _resolve_runtime_placeholders(args, runtime_ctx, resolved=resolved)
         args = apply_arg_transforms(
             step.tool, args, query, scope="exec-only",
             args_schema=self._schema_map.get(step.tool))
@@ -2682,7 +2695,7 @@ class Executor:
             from args_resolver import resolve_scope_args
             args = resolve_scope_args(
                 step.tool, args, self._schema_map.get(step.tool),
-                actor=args.get("_actor") or "host", query=query)
+                actor=args.get("_actor") or "host", query=query, resolved=resolved)
         except Exception as exc:
             log.debug("args_resolver parallel-prep noop: %r", exc)
         args = _normalize_values_carrier(args)
@@ -2699,8 +2712,12 @@ class Executor:
 
     def _parallel_preflight(
             self, step: StepSpec, args: dict, *, query: str,
-            runtime_ctx: dict) -> bool:
+            runtime_ctx: dict, path_request: str | None = None,
+            resolved: dict | None = None) -> bool:
         """Apply every pre-invoke gate before a read enters a wave."""
+        if path_request is not None and has_ungrounded_file_path(
+                self._catalog_map.get(step.tool), args, path_request, resolved=resolved):
+            return False
         if not runtime_ctx.get("_gate_approved"):
             try:
                 from args_resolver import scope_form_request
@@ -2726,7 +2743,7 @@ class Executor:
             self, framework: Framework, start: int, first_args: dict,
             pending: dict[int, _ParallelCall], *, query: str,
             runtime_ctx: dict, history: list[StepRun], budget: int, request_instant: float,
-            progress=None) -> None:
+            first_resolved: dict | None = None, progress=None) -> None:
         """Submit one conservative contiguous wave, or leave it serial.
 
         ``budget`` is what the step cap still allows: a step already started
@@ -2750,13 +2767,17 @@ class Executor:
             return
 
         prepared: dict[int, dict] = {start: first_args}
+        resolved = {start: first_resolved}
         for index in indexes[1:]:
+            resolved[index] = {} if framework.file_path_query is not None else None
             prepared[index] = self._prepare_static_read_args(
                 framework.steps[index], query=query, runtime_ctx=runtime_ctx,
-                request_instant=request_instant)
+                request_instant=request_instant, resolved=resolved[index])
         if any(not self._parallel_preflight(
                 framework.steps[index], prepared[index], query=query,
-                runtime_ctx=runtime_ctx) for index in indexes):
+                runtime_ctx=runtime_ctx, path_request=framework.file_path_query,
+                resolved=resolved[index])
+                for index in indexes):
             log.info("parallel wave %s degraded to serial by preflight", indexes)
             return
 
@@ -2813,6 +2834,7 @@ class Executor:
         result.framework_hash = compute_framework_hash(framework)
         t_start = time.time()
         request_instant = (runtime_ctx or {}).get("request_instant", t_start)
+        path_request = framework.file_path_query
         _parallel_pending: dict[int, _ParallelCall] = {}
         empty_mutation_skipped = False
 
@@ -3100,7 +3122,8 @@ class Executor:
             question_template = args.get("prompt") if step.tool == "get_approval" else None
             args = _resolve_stepref(args, reference_steps, self._schema_map.get(step.tool))
             args = _resolve_fillers(args, framework.fillers, self.llm_fast, query)
-            args = _resolve_runtime_placeholders(args, runtime_ctx or {})
+            resolved = {} if path_request is not None else None
+            args = _resolve_runtime_placeholders(args, runtime_ctx or {}, resolved=resolved)
             if question_template:
                 from .dispatch import _partition_question_text
                 preview, refused = "", {}
@@ -3158,7 +3181,7 @@ class Executor:
                 from args_resolver import resolve_scope_args
                 args = resolve_scope_args(
                     step.tool, args, self._schema_map.get(step.tool),
-                    actor=args.get("_actor") or "host", query=query)
+                    actor=args.get("_actor") or "host", query=query, resolved=resolved)
             except Exception as _are:
                 log.debug("args_resolver noop: %r", _are)
             # Explicit record sources must reach projection before any
@@ -3321,6 +3344,19 @@ class Executor:
                 log.info("Executor: JIT URL reader %s -> %s", step.tool,
                          _exec_tool)
 
+            if path_request is not None and has_ungrounded_file_path(
+                    self._catalog_map.get(_exec_tool), args, path_request, reference_steps,
+                    resolved=resolved):
+                record(StepRun(
+                    step_idx=i + 1, tool=_exec_tool, args=args,
+                    result={"ok": False, "error_class": "needs_user_action",
+                            "error_code": "ERR_FILE_PATH_NOT_GROUNDED",
+                            "error": _msg("ERR_FILE_PATH_NOT_GROUNDED")},
+                    ok=False, latency_ms=0))
+                result.aborted_reason = f"step_{i+1}_path_not_grounded"
+                result.final_kind = "error"
+                break
+
             # Notifica in-piano nei run schedulati a vuoto (§2.8, 13/6/2026):
             # un send/notify finale («ti ho fatto X») NON deve partire se la
             # pipeline a monte non ha prodotto nulla (bug live: maintenance
@@ -3356,7 +3392,8 @@ class Executor:
                 self._start_parallel_wave(
                     framework, i, args, _parallel_pending, query=query,
                     runtime_ctx=runtime_ctx or {}, history=result.steps,
-                    budget=effective_max_steps - i, request_instant=request_instant, progress=progress)
+                    budget=effective_max_steps - i, request_instant=request_instant,
+                    first_resolved=resolved, progress=progress)
             _parallel_call = _parallel_pending.pop(i, None)
             if _parallel_call is not None and _exec_tool != step.tool:
                 # Defensive future-proofing if a preceding wave was built
@@ -3480,10 +3517,12 @@ class Executor:
                     # failures, and remote executors simply never observe it.
                     from executor_progress import bind as _bind_executor_progress
                     with _bind_executor_progress(progress):
-                        from lre_submission import submit_rows
-                        r = (None if (runtime_ctx or {}).get("_rows_continuation") else submit_rows(
-                            self._catalog_map.get(_exec_tool), args, runtime_ctx or {}, framework,
-                            [(item.tool, item.result) for item in result.steps], query))
+                        from lre_answers import submit_rows_for_resume
+                        r = None
+                        if not (runtime_ctx or {}).get("_rows_continuation"):
+                            r = submit_rows_for_resume(
+                                self._catalog_map.get(_exec_tool), args, runtime_ctx or {}, framework,
+                                [(item.tool, item.result) for item in result.steps], query)
                         if r is None:
                             r = self.invoke(_exec_tool, args)
                 except Exception as ex:
@@ -3507,7 +3546,9 @@ class Executor:
                 try:
                     fixed = remediate_args_cb(tool=_exec_tool, args=args,
                                                 result=r, query=query)
-                    if fixed and fixed != args:
+                    if fixed and fixed != args and (path_request is None or not has_ungrounded_file_path(
+                            self._catalog_map.get(_exec_tool), fixed, path_request, reference_steps,
+                            resolved=resolved)):
                         log.info("Executor: retry %s with remediated args",
                                   _exec_tool)
                         t0 = time.time()

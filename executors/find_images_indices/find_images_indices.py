@@ -50,7 +50,7 @@ _RUNTIME = Path(__file__).resolve().parent.parent.parent / "runtime"
 sys.path.insert(0, str(_RUNTIME))
 
 from messages import get as _msg  # noqa: E402
-from executor_helpers import run_stdio  # noqa: E402
+from executor_helpers import run_stdio, walk_failure  # noqa: E402
 from index_schema import INDEX_SCHEMA_VERSION, is_unified_schema
 from record_dates import ObservedDates, observed_field
 from image_index_outcomes import (
@@ -1649,7 +1649,11 @@ def invoke(args):
         if not _tk_ok:
             return {"ok": False, "error": _msg("ERR_ARG_NOT_POSITIVE_INT", arg="top_k")}
 
-    single_corpus, multi_dirs, msg = _resolve_base_path(args.get("base_path"))
+    base_path = args.get("base_path")
+    try:
+        single_corpus, multi_dirs, msg = _resolve_base_path(base_path)
+    except PermissionError as error:
+        return {"ok": False, "entries": [], **walk_failure(error.filename or base_path, "permission_denied")}
     if single_corpus is None and multi_dirs is None:
         # Path-like esplicito inesistente (opz 3): errore, non dialog di build.
         if msg and msg.startswith(_BP_NOT_FOUND):

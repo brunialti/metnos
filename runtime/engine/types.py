@@ -70,6 +70,8 @@ class Framework:
     # mentre una pipeline canonica può dichiarare il proprio numero finito di
     # passi dopo essere stata ricostruita e validata dal runtime.
     runtime_step_cap: int = field(default=0, repr=False, compare=False)
+    # Set at the request boundary, never by the proposer or a cached plan.
+    file_path_query: str | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Framework":
@@ -192,7 +194,7 @@ RECOVERABLE = frozenset({
 # recovery, ma impediscono di degradare a ``wrong_args`` e false lacune synt.
 OPERATIONAL_ERROR_CLASSES = frozenset({
     "network", "timeout", "server_error", "rate_limited", "sidecar_down",
-    "provider_unavailable", "service_unavailable", "exception",
+    "provider_unavailable", "service_unavailable", "exception", "device_error",
     "browser_unavailable", "side_browser_unavailable", "navigation_failed",
     "index_missing", "schema_too_old",
     # Il sidecar Playwright porta un'impronta del proprio codice: un processo

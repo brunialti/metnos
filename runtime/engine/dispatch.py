@@ -40,7 +40,7 @@ from . import (
     is_output_policy_enabled,
 )
 from executor_helpers import catalog_names
-from request_grounding import guards as _request_grounding_guards
+from request_grounding import guards as _request_grounding_guards, preserve_named_file_folders
 import detection_lexicon_seed_reconciliation as _reconciliation_lex
 # SoT delle operazioni singolari ratificate (ADR 0002): il loro oggetto non
 # esiste nel vocabolario chiuso, quindi nessun allineamento per-oggetto le
@@ -8750,6 +8750,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                         "tail_steps": tail_steps,
                         "tail_final_message": _remap_step_refs(
                             framework.final_message or "", idx_map),
+                        "file_path_query": framework.file_path_query,
                         "original_query": (
                             (runtime_ctx or {}).get("user_query_raw") or query),
                         "conversation_id": (
@@ -8920,6 +8921,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                 "tail_steps": tail_steps,
                 "tail_final_message": _remap_step_refs(
                     framework.final_message or "", idx_map),
+                "file_path_query": framework.file_path_query,
                 "original_query": rc.get("user_query_raw") or query,
                 "conversation_id": rc.get("conversation_id") or "",
                 "turn_id": rc.get("turn_id") or "",
@@ -9150,6 +9152,8 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         framework_to_run = _partition_plan_to_served_form(
             framework_to_run, catalog, query=query)
         _measure("observe", "normalize_partition_plan", framework_to_run)
+        preserve_named_file_folders(framework_to_run, clause_text, catalog)
+        _measure("observe", "preserve_named_file_folders", framework_to_run)
 
         # All routes (including cached plans and recovery) meet this boundary
         # before any executor or durable admission can leave a partial result.
@@ -9208,19 +9212,23 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             if errors:
                 return _invalid_plan(framework_to_run, errors)
 
+        framework_to_run.file_path_query = clause_text
         _measure("finish", framework_to_run, intent, catalog)
         durable = _admit_finalized_long_work(
             framework_to_run, admit_long_work_cb, started_at=t_start,
         )
         if durable is not None:
             return durable, None
-        return None, executor.run(
+        run = executor.run(
             framework_to_run,
             query=query,
             runtime_ctx=runtime_ctx,
             remediate_args_cb=remediate_args_cb,
             progress=progress,
         )
+        _inject_gate_resume_if_paused(
+            run, query, runtime_ctx, framework=framework_to_run, catalog=catalog)
+        return None, run
 
     # Ingresso tecnico LRE: il nome letterale non e' un indizio da affidare al
     # proposer.  Il contratto chiuso (profilo registrato + path assoluto) rende
@@ -9233,9 +9241,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         durable, run = _execute_with_lre_boundary(_technical_lre)
         if durable is not None:
             return durable
-        _inject_gate_resume_if_paused(
-            run, query, runtime_ctx, framework=_technical_lre, catalog=catalog,
-        )
         return DispatchResult(
             final_text=run.final_text,
             final_kind=run.final_kind,
@@ -9439,8 +9444,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                          run.aborted_reason,
                          getattr(_last, "tool", None), str(_lerr))
             else:
-                _inject_gate_resume_if_paused(
-                    run, query, runtime_ctx, framework=fp_hit.framework, catalog=catalog)
                 # Promozione 0b→0a (classe 12/6/2026): il piano è arrivato via
                 # cosine da un'ALTRA query canonica → registra l'hash di QUESTA
                 # (vedi _maybe_record_fastpath). L'hit 0a NON registra: la riga
@@ -9541,8 +9544,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             else:
                 # Served for real: only now the champion counts as in use.
                 _ap.mark_served(ap_hit.autopath_id)
-                _inject_gate_resume_if_paused(
-                    run, query, runtime_ctx, framework=ap_hit.framework, catalog=catalog)
                 # Record observation per future feedback hooks. Skip se il piano
                 # non è cacheabile (single-executor / valore numerico baked dalla
                 # query): L1 non deve avere valori baked (Roberto 15/6).
@@ -9793,8 +9794,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     durable, run = _execute_with_lre_boundary(framework)
     if durable is not None:
         return durable
-    _inject_gate_resume_if_paused(run, query, runtime_ctx, framework=framework, catalog=catalog)
-
     # Record observation (per future feedback). Skip se non cacheabile
     # (single-executor / valore numerico baked): L1 non deve avere valori baked.
     # Seed-state (ADR 0177 M1): non cachare i turni con allegati (vedi L0/L1).
@@ -9911,8 +9910,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 # Any input pause keeps the recovered plan's tail, including
                 # executor-owned forms that have no gate_dialog_id.
                 if run2.final_kind == "ask" or getattr(run2, "gate_dialog_id", ""):
-                    _inject_gate_resume_if_paused(
-                        run2, query, runtime_ctx, framework=framework_alt, catalog=catalog)
                     return DispatchResult(
                         final_text=run2.final_text, final_kind=run2.final_kind,
                         match_source="recovery",

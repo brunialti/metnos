@@ -71,6 +71,10 @@ _PATH = chr(0xE000)      # a private-use character: never a word
 # The marks that pause a sentence without ending it.
 _PAUSES = ",()[]{}«»\"“”„—–"
 _TOKEN = re.compile(rf"\w+|{_PATH}|[{re.escape(_PAUSES)}]")
+_QUOTED_PATH = re.compile(r'"([^"\n]+)"|«([^»\n]+)»|“([^”\n]+)”|(?<!\w)\'([^\'\n]+)\'')
+_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s]+")
+_WINDOWS_PATH = re.compile(r"^(?:[a-zA-Z]:[\\/]|\\|//)")
+_HOME_PATH = re.compile(r"^~[^/\\\s]*(?:/|$)")
 _AGES = ("newest", "oldest")
 # The part a word plays in a form this reader knows, and the concept that
 # registers the words for it.
@@ -568,6 +572,206 @@ def local_output_paths(schema, args) -> list[str]:
     """Contract-marked output values, including names without a folder."""
     return [name for name in _marked(schema, "requested_output_path")
             if isinstance(args.get(name), str)]
+
+
+def _file_capabilities(executor, args):
+    from capabilities import effective_capabilities
+
+    if executor is None or (args.get("repo") and "client" not in args):
+        return set()
+    schema = getattr(executor, "args_schema", {}) or {}
+    client = (schema.get("properties") or {}).get("client") or {}
+    # A transport selected for a message still reads its attachments locally.
+    if args.get("client", "local") != "local" and (
+            client.get("default") == "local" or "local" in (client.get("enum") or ())):
+        return set()
+    return {cap["name"] for cap in effective_capabilities(
+        getattr(executor, "capabilities", ()), schema, args)
+        if cap.get("name") in {"fs:read", "fs:write"}}
+
+
+def _path_key(value):
+    value = value.strip()
+    if _WINDOWS_PATH.match(value):
+        value = value.replace("\\", "/").casefold()
+        return value if re.fullmatch(r"[a-z]:/", value) else value.rstrip("/") or "/"
+    if value.startswith("/"):
+        return value.rstrip("/") or "/"
+    if _HOME_PATH.match(value):
+        return value.rstrip("/")
+    return None
+
+
+def _says_path(value, query):
+    key = _path_key(value)
+    if any(key == _path_key(next(text for text in quoted.groups() if text is not None))
+           for quoted in _QUOTED_PATH.finditer(query)):
+        return True
+    plain = _URL.sub(" ", _QUOTED_PATH.sub(" ", query))
+    windows = bool(_WINDOWS_PATH.match(value.strip()))
+    text = plain.replace("\\", "/").casefold() if windows else plain
+    spelling = re.escape(key)
+    ending = r"(?=$|[\s)\]}]|[.,;:!?](?:$|\s))"
+    return bool(re.search(r"(?:^|[\s(\[{])" + spelling + r"/*" + ending, text))
+
+
+def _named_folder(query):
+    from path_alias import _user_dir_aliases
+
+    aliases = _user_dir_aliases()
+    lexicon = _lexicons.load_family("grounding")
+    if not aliases or lexicon is None:
+        return None
+    words = list(re.finditer(r"\w+", query))
+    tokens = [word.group().casefold() for word in words]
+    folder_terms = _phrases(lexicon, "parser.grounding.folder_word")
+    names = set()
+    # Keep a suffix the person wrote, such as the year under a known folder.
+    for quoted in _QUOTED_PATH.finditer(query):
+        value = next(text for text in quoted.groups() if text is not None)
+        if re.split(r"[/\\]", value, maxsplit=1)[0].casefold() in aliases:
+            names.add(value)
+    for start, end in _occurrences(tokens, folder_terms):
+        for index in (start - 1, end):
+            if not 0 <= index < len(words) or tokens[index] not in aliases:
+                continue
+            word = words[index]
+            if word.start() and query[word.start() - 1] in "/\\\"'«“":
+                continue
+            tail_match = re.match(r"(?:[/\\][\w.-]+)+", query[word.end():])
+            tail = tail_match.group() if tail_match else ""
+            if tail.endswith(".") and not tail.endswith(("..", "/.", "\\.")):
+                tail = tail[:-1]
+            names.add(word.group() + tail)
+    return next(iter(names)) if len(names) == 1 else None
+
+
+def _explicit_read_children(executor, args, query):
+    """The effective immediate children that the person spelled out."""
+    search = getattr(executor, "filesystem_search", None) or {}
+    filesystem = getattr(executor, "filesystem", None) or {}
+    if not (search or filesystem.get("operation") == "read"):
+        return None, []
+    if _file_capabilities(executor, args) != {"fs:read"}:
+        return None, []
+    if root := search.get("root"):
+        from backends.files.local import _parse_compound_pattern
+
+        names = _parse_compound_pattern(args.get("pattern")) + _parse_compound_pattern(args.get("patterns"))
+    elif filesystem.get("operation") == "read" and not (args.get("paths") or args.get("entries")):
+        root, names = "path", [args.get("pattern")]
+    else:
+        return None, []
+    path = args.get(root)
+    if not isinstance(path, str) or not _path_key(path) or not names:
+        return None, []
+    if any(not isinstance(name, str) or not name or name in {".", ".."}
+           or "/" in name or "\\" in name or ":" in name for name in names):
+        return None, []
+    parent = path.strip().rstrip("/\\")
+    children = [f"{parent}/{name}" for name in names]
+    return (root, children) if all(_says_path(child, query) for child in children) else (None, [])
+
+
+def preserve_named_file_folders(framework, query, catalog) -> None:
+    """Keep named device folders and literal children in the plan they scope."""
+    from engine.executor import _FILLER_RE, _STEPREF_RE, _STEPSREF_RE
+    from path_alias import _user_dir_aliases
+
+    by_name = {getattr(executor, "name", None): executor for executor in (catalog or ())}
+    scopes = []
+    for step in framework.steps:
+        executor = by_name.get(step.tool)
+        args = step.args or {}
+        if not _file_capabilities(executor, args):
+            continue
+        search = getattr(executor, "filesystem_search", None) or {}
+        filesystem = getattr(executor, "filesystem", None) or {}
+        child_root, children = _explicit_read_children(executor, args, query)
+        if child_root and search and not _says_path(args[child_root], query):
+            step.args = args = {**args, "recursive": False}
+        elif child_root and not search and not re.search(r"[*?\[]", children[0]):
+            # The broker can serve an exact read even outside the tool's own bind.
+            step.args = args = {**args, child_root: children[0]}
+            args.pop("pattern", None)
+        root = search.get("root") or ("path" if filesystem.get("operation") == "list" else None)
+        if root is None and "base_path" in (getattr(executor, "args_schema", {}) or {}).get("properties", {}):
+            root = "base_path"
+        if isinstance(args.get(root), str):
+            scopes.append((step, root, args[root]))
+
+    name = _named_folder(query) if scopes else None
+    if not name:
+        return
+    folder, *tail = re.split(r"[/\\]+", name.casefold())
+    aliases = {folder, *(alias.casefold() for alias in (_user_dir_aliases() or {}).get(folder, ()))}
+    matching = set()
+    for _, _, path in scopes:
+        parts = re.split(r"[/\\]+", path.casefold().rstrip("/\\"))
+        suffix = parts[-len(tail) - 1:]
+        if _path_key(path) and suffix[0] in aliases and suffix[1:] == tail:
+            matching.add(_path_key(path))
+    for step, root, path in scopes:
+        # Preserve arguments that still read a form or a prior step. A runtime
+        # variable inside a proposed absolute does not identify a device folder.
+        key = _path_key(path)
+        if (key and (len(scopes) == 1 or matching == {key}) and not _says_path(path, query)
+                and not any(pattern.search(path) for pattern in (_FILLER_RE, _STEPREF_RE, _STEPSREF_RE))):
+            args = step.args or {}
+            # A recomposed literal child already supplies this root.
+            if not _explicit_read_children(by_name.get(step.tool), args, query)[0]:
+                step.args = {**args, root: name}
+
+
+def has_ungrounded_file_path(executor, args, query, history=(), *, resolved=None) -> bool:
+    """An absolute input comes from the request, an observed step or a resolver."""
+    from device_paths import path_values
+    from partitioned_runs import _children_parent, _named_by_row
+
+    if not _file_capabilities(executor, args):
+        return False
+    policy = getattr(executor, "execution_policy", {}) or {}
+    partition = policy.get("partition") or {}
+    list_arg = partition.get("list_arg") if partition.get("kind") == "directory" else None
+    arguments = args
+    schema = getattr(executor, "args_schema", {})
+    roots = [((name,), args[name], args[name]) for name in local_output_paths(schema, args)]
+    if list_arg in args:
+        arguments = {name: value for name, value in args.items() if name != list_arg}
+        entries = args[list_arg]
+        sequence = isinstance(entries, (list, tuple))
+        for index, item in enumerate(entries if sequence else (entries,)):
+            path = _named_by_row(item) if isinstance(item, dict) else item
+            if isinstance(path, str):
+                location = (list_arg, index) if sequence else (list_arg,)
+                roots.append((location, _children_parent(path) or path, item))
+    resolved = resolved or {}
+    child_root, _ = _explicit_read_children(executor, args, query)
+    if getattr(executor, "filesystem_search", None) and args.get("recursive") is not False:
+        child_root = None
+    paths = {key: path for location, path, original in (*path_values(arguments), *roots)
+             if resolved.get(location) != original and location != (child_root,)
+             if (key := _path_key(path)) is not None}
+    if not paths:
+        return False
+
+    def values(value):
+        if isinstance(value, dict):
+            value = value.values()
+        elif not isinstance(value, (list, tuple)):
+            if isinstance(value, str):
+                yield value
+            return
+        for item in value:
+            yield from values(item)
+
+    for observation in history:
+        if observation.ok:
+            for value in values(observation.result):
+                paths.pop(_path_key(value), None)
+                if not paths:
+                    return False
+    return any(not _says_path(path, query) for path in paths.values())
 
 
 def kept_note(steps, position: int, catalog) -> str:

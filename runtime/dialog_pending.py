@@ -212,15 +212,20 @@ def default_timeout_for(dialog: list | None,
 
 
 def is_expired(payload: dict, now_ts: float | None = None) -> bool:
-    """True se il dialogo ha superato il TTL (`timeout_s` per-dialogo, altrimenti
-    DEFAULT_TTL_S) dal `started_at`. Senza `started_at` valido → NON scaduto
-    (assenza di evidenza non giustifica la rimozione)."""
+    """Un'offerta di rinvio richiede un proprietario sul callback.
+
+    Per gli altri dialoghi la scadenza dipende dal TTL e da `started_at`.
+    """
+    callback = payload.get("on_complete")
+    if (isinstance(callback, dict) and callback.get("type") == "defer_turn"
+            and not str(callback.get("owner_user_id") or "").strip()):
+        return True
     started = _started_ts(payload)
     if not started:
         return False
     if now_ts is None:
         now_ts = time.time()
-    ttl = int(payload.get("timeout_s") or DEFAULT_TTL_S)
+    ttl = float(payload.get("timeout_s") or DEFAULT_TTL_S)
     return (now_ts - started) > ttl
 
 

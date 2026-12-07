@@ -92,6 +92,32 @@ def rooted(args: dict, absolute) -> dict:
                  lambda value: absolute(value) if _relative(value) and "{" not in value else value)
 
 
+def path_values(value, *, path=False, location=()):
+    """Yield location, checked path and original value, including in rows."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            at = (*location, key)
+            name = str(key)
+            if name.startswith("_"):
+                continue
+            template = name in {"dst_template", "path_template"} or name.endswith("_path_template")
+            if template and isinstance(item, str):
+                prefix = item.split("{", 1)[0]
+                # The destination directory can be literal while the basename
+                # is computed from a row by the executor's signed template.
+                yield at, prefix if prefix.endswith(("/", "\\")) else item, item
+            else:
+                is_path = template or _path_key(name) or name in (
+                    "attachments", "auth_cookies_file", "dest", "destination_roots", "paths_filter",
+                )
+                yield from path_values(item, path=is_path, location=at)
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from path_values(item, path=path, location=(*location, index))
+    elif path and isinstance(value, str):
+        yield location, value, value
+
+
 def anchor_args(args: dict, profile_json: str | None) -> dict:
     """Replace a named user folder with the device's real one; the rest is unchanged."""
     return anchor_folders(args, _known_folders(profile_json))

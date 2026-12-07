@@ -21,6 +21,7 @@ prescrittiva per il PLANNER ma il backend e' forgiving §2.4).
 """
 from __future__ import annotations
 
+import stat
 from typing import Any
 
 from messages import get as _msg
@@ -159,7 +160,29 @@ def walk_failure(path, reason: str) -> dict:
     }
 
 
-def apply_skipped_branches(out: dict, failed: list, produced) -> None:
+def directory_problem(path, *, expected="directory") -> dict | None:
+    """Check a resolved starting directory once without hiding denied access."""
+    try:
+        mode = path.stat().st_mode
+    except PermissionError:
+        return {"ok": False, **walk_failure(path, "permission_denied")}
+    except (FileNotFoundError, NotADirectoryError):
+        return {
+            "ok": False, "error_code": "ERR_PATH_NOT_FOUND",
+            "error": _msg("ERR_PATH_NOT_FOUND", path=str(path)),
+        }
+    except OSError:
+        return {"ok": False, **walk_failure(path, "io_error")}
+    if not stat.S_ISDIR(mode):
+        return {
+            "ok": False, "error_code": "ERR_PATH_WRONG_TYPE",
+            "error": _msg("ERR_PATH_WRONG_TYPE", expected=expected,
+                          actual="file", path=str(path)),
+        }
+    return None
+
+
+def apply_skipped_branches(out: dict, failed: list, produced, *, base=None) -> None:
     """Distingue «ricerca fallita» da «rami saltati» (§2.8, §2.11).
 
     Un solo ramo illeggibile — sotto `/tmp` bastano le directory private di
@@ -182,7 +205,13 @@ def apply_skipped_branches(out: dict, failed: list, produced) -> None:
         out["skipped_branches"] = len(failed)
         out["skipped_paths"] = [record["path"] for record in failed[:10]]
     else:
-        out["error"] = failed[0]["error"]
+        denial = next((record for record in failed
+                       if base is not None and record.get("path") == str(base)
+                       and record.get("error_code") == "ERR_PERMISSION_DENIED"), None)
+        if denial:
+            out.update(denial)
+        else:
+            out["error"] = failed[0]["error"]
 
 
 def backup_file_for_undo(path) -> str:
