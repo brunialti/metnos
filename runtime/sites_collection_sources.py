@@ -201,6 +201,31 @@ def _unique_resource_row(page: dict, resource: str):
     return _row_span(page, bindings[0]) if len(bindings) == 1 else None
 
 
+def repeated_list_indexes(sources: list) -> set[int]:
+    """Find lists whose ordered occurrences are covered by a later source in this read."""
+    growing, repeated = {}, set()
+    for index in range(len(sources) - 1, -1, -1):
+        source = sources[index]
+        if not isinstance(source, dict) or source.get("readable") is False:
+            continue
+        listed = source.get("_source_list")
+        if not (isinstance(listed, dict) and listed.get("observed") is True
+                and valid_reference(listed.get("scope"))):
+            continue
+        rows = listed.get("rows")
+        if not (isinstance(rows, list) and rows
+                and all(isinstance(row, dict) and isinstance(row.get("segments"), list) for row in rows)):
+            continue
+        values = [row["segments"] for row in rows]
+        later = growing.setdefault(listed["scope"], [])
+        n = len(values)
+        if any(len(other) >= n and (other[:n] == values or other[-n:] == values) for other in later):
+            repeated.add(index)
+        else:
+            later.append(values)
+    return repeated
+
+
 def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[dict]:
     native = _native_snapshots(pages)
     pages = [page for _ordinal, page in native]
@@ -343,22 +368,14 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
                            if start == a and end == b), (_segments(row), None))
             result.append(source(page, ordinal, row, (start, end), child_key,
                                  rows=[(0, len(row), *fields)]))
-    growing = {}
-    for item in reversed(result):
+    for item in result:
         listed = item.get("_source_list", {})
-        if not (listed.get("observed") and _context_observed(item)
+        if (listed.get("observed") and _context_observed(item) and item.get("url")
                 and not item.get("_source_record_view")):
-            continue
-        location = (urldefrag(item["url"])[0], item.get("context"), item.get("partition_ref"))
-        row_values = [row["segments"] for row in listed["rows"]]
-        # A later photograph showing the same ordered rows already supplies
-        # these occurrences, with or without more rows at either end.
-        n = len(row_values)
-        if any(len(later) >= n and (later[:n] == row_values or later[-n:] == row_values)
-               for later in growing.setdefault(location, [])):
-            listed["repeated"] = True
-        else:
-            growing[location].append(row_values)
+            location = (urldefrag(item["url"])[0], item.get("context"), item.get("partition_ref"))
+            listed["scope"] = _opaque(session_id, "list-scope", *location)
+    for index in repeated_list_indexes(result):
+        result[index]["_source_list"]["repeated"] = True
     return result
 
 

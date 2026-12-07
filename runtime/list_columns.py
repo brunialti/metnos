@@ -369,9 +369,13 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     same shape and labels. Sources whose rows are not all copied stay whole
     for the model.
     """
+    from sites_collection_sources import repeated_list_indexes
+
     listed = Listed()
     meta = listed.meta
     months = observed_month_names()
+    # A photo only covers earlier rows if it survived this extraction's limits.
+    repeated = repeated_list_indexes(sources)
 
     def note(key, n=1):
         meta[key] = meta.get(key, 0) + n
@@ -394,7 +398,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
             if (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)
                     and type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
                 span = start, end
-                if rows.get("repeated") is True and rows.get("observed") is True:
+                if index in repeated:
                     skipped.setdefault(index, set()).add(span)
                     continue
                 if rows.get("observed") is True or headings:
