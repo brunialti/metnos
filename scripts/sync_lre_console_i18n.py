@@ -184,6 +184,11 @@ TRANSLATIONS = {
     "MSG_LRE_REST_NEEDS_YOU": (
         "Un passo successivo ha bisogno di una tua risposta che dopo un lavoro lungo non so ancora chiederti. Mi sono fermato lì: chiedimi di nuovo la parte che manca.",
         "A later step needs an answer from you that I cannot yet ask for after a long job. I stopped there: ask me again for the part that is missing."),
+    "MSG_FILTER_PERSON_NO_MATCH": (
+        "Il filtro non ha trovato righe. Con il nome «{name}» ne terrebbe {count}.",
+        "The filter found no rows. With the name “{name}” it would keep {count}."),
+    "MSG_FILTER_PERSON_TRY": ("Usare questo nome?", "Use this name?"),
+    "MSG_FILTER_PERSON_TITLE": ("Usare il nome trovato", "Use the name found"),
     "MSG_LRE_CONSENT_IN_PAGE": (
         "Per rispondere apri questa conversazione nella pagina di Metnos: lì trovi i pulsanti.",
         "To answer, open this conversation in the Metnos page: the buttons are there."),

@@ -15,6 +15,9 @@ TRANSLATIONS = {
     "ERR_FILE_PATH_NOT_GROUNDED": (
         "Indica la cartella o il percorso da usare per questa operazione.",
         "Specify the folder or path to use for this action."),
+    "ERR_FILE_PATH_ON_SERVER": (
+        "Questa cartella si trova sul server.",
+        "This folder is on the server."),
 }
 
 

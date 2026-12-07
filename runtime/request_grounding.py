@@ -723,13 +723,10 @@ def preserve_named_file_folders(framework, query, catalog) -> None:
                 step.args = {**args, root: name}
 
 
-def has_ungrounded_file_path(executor, args, query, history=(), *, resolved=None) -> bool:
-    """An absolute input comes from the request, an observed step or a resolver."""
+def _file_path_values(executor, args):
     from device_paths import path_values
     from partitioned_runs import _children_parent, _named_by_row
 
-    if not _file_capabilities(executor, args):
-        return False
     policy = getattr(executor, "execution_policy", {}) or {}
     partition = policy.get("partition") or {}
     list_arg = partition.get("list_arg") if partition.get("kind") == "directory" else None
@@ -745,11 +742,27 @@ def has_ungrounded_file_path(executor, args, query, history=(), *, resolved=None
             if isinstance(path, str):
                 location = (list_arg, index) if sequence else (list_arg,)
                 roots.append((location, _children_parent(path) or path, item))
+    yield from path_values(arguments)
+    yield from roots
+
+
+def has_resolved_server_file_path(executor, args, server_paths) -> bool:
+    """A signed file argument still holds a value resolved on this server."""
+    return bool(server_paths) and bool(_file_capabilities(executor, args)) and any(
+        server_paths.get(location) == original
+        for location, _path, original in _file_path_values(executor, args)
+    )
+
+
+def has_ungrounded_file_path(executor, args, query, history=(), *, resolved=None) -> bool:
+    """An absolute input comes from the request, an observed step or a resolver."""
+    if not _file_capabilities(executor, args):
+        return False
     resolved = resolved or {}
     child_root, _ = _explicit_read_children(executor, args, query)
     if getattr(executor, "filesystem_search", None) and args.get("recursive") is not False:
         child_root = None
-    paths = {key: path for location, path, original in (*path_values(arguments), *roots)
+    paths = {key: path for location, path, original in _file_path_values(executor, args)
              if resolved.get(location) != original and location != (child_root,)
              if (key := _path_key(path)) is not None}
     if not paths:

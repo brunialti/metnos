@@ -32,6 +32,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -847,7 +848,7 @@ def enqueue_invocation(device_id: str, executor: str, args: dict, *,
 
 def purge_invocations(older_than_days: int = 30, *,
                       db_path: Path | None = None) -> int:
-    """Elimina le invocazioni TERMINALI (done/failed/expired) COMPLETATE da più
+    """Elimina le invocazioni terminali completate da più
     di `older_than_days` giorni. F5 (review 2026-07-04) + rilievo #2: la
     retention è sul COMPLETAMENTO (`completed_at`, sempre valorizzato sul
     terminale via `_now_iso()` — anche alla scadenza B.4), NON sulla consegna —
@@ -869,7 +870,7 @@ def purge_invocations(older_than_days: int = 30, *,
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "DELETE FROM invocations "
-            "WHERE state IN ('done','failed','expired') AND ("
+            "WHERE state IN ('done','failed','expired','withdrawn') AND ("
             "  (completed_at IS NOT NULL AND completed_at < ?) "
             "  OR (completed_at IS NULL AND delivered_epoch IS NOT NULL "
             "      AND delivered_epoch < ?))"
@@ -1107,9 +1108,9 @@ def complete_invocation(result: dict, *, raw_body: bytes | None = None,
         if row["device_id"] != device_id:
             conn.execute("ROLLBACK")
             raise SignatureError("result da un device diverso dal destinatario")
-        if row["state"] in ("done", "failed"):
+        if row["state"] in ("done", "failed", "withdrawn"):
             conn.execute("COMMIT")
-            return True  # idempotente: primo result vince
+            return True  # A terminal result or withdrawal cannot be overwritten.
         # B.4: un result su una `expired` si accetta — il device l'aveva
         # ricevuta PRIMA della scadenza e l'ha eseguita davvero (es. result
         # rimasto nello spool con server irraggiungibile): l'evento reale
@@ -1256,10 +1257,45 @@ def get_invocation(invocation_id: str, *,
     }
 
 
+def _withdraw_when_unpolled(invocation_id: str, db_path: Path | None) -> bool:
+    from placement import is_work_poll_fresh
+
+    conn = _open_db(db_path)
+    try:
+        row = conn.execute(
+            "SELECT d.last_poll FROM invocations i JOIN devices d ON d.id=i.device_id "
+            "WHERE i.invocation_id=? AND i.state='queued'", (invocation_id,),
+        ).fetchone()
+        if row is None or is_work_poll_fresh(row["last_poll"]):
+            return False
+        # An intervening work poll or claim wins, even after this read.
+        return conn.execute(
+            "UPDATE invocations SET state='withdrawn', completed_at=?, completed_epoch=? "
+            "WHERE invocation_id=? AND state='queued' "
+            "AND (SELECT last_poll FROM devices WHERE id=invocations.device_id) IS ?",
+            (_now_iso(), time.time(), invocation_id, row["last_poll"]),
+        ).rowcount == 1
+    finally:
+        conn.close()
+
+
+def withdrawal_for_turn(invocation_id: str, *, turn_id: str, owner_user_id: str,
+                        device_id: str, db_path: Path | None = None) -> bool:
+    conn = _open_db(db_path)
+    try:
+        return conn.execute(
+            "SELECT 1 FROM invocations WHERE invocation_id=? AND state='withdrawn' "
+            "AND device_id=? AND owner_user_id=? AND json_extract(payload_json, '$.turn_id')=?",
+            (invocation_id, device_id, owner_user_id, turn_id),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
 def wait_result(invocation_id: str, timeout_s: float, *,
-                poll_interval_s: float = 0.1,
-                db_path: Path | None = None) -> dict | None:
-    """Attesa sincrona (polling) del result. None allo scadere del timeout.
+                poll_interval_s: float = 0.1, withdraw_unpolled: bool = False,
+                db_path: Path | None = None) -> dict | Literal["withdrawn"] | None:
+    """Attende il result. Con ``withdraw_unpolled`` segnala anche il ritiro.
 
     Il chiamante async usa `await loop.run_in_executor(None, ...)` o il
     gemello `await_result` in agent_server.
@@ -1272,13 +1308,27 @@ def wait_result(invocation_id: str, timeout_s: float, *,
     """
     start = time.monotonic()
     deadline = start + timeout_s
+    next_poll_check = start
+    from placement import HEARTBEAT_FRESH_S
     while True:
         info = get_invocation(invocation_id, db_path=db_path)
-        if info is not None and info["state"] in ("done", "failed", "expired"):
+        state = info["state"] if info is not None else None
+        if state in ("done", "failed", "expired"):
             return info["result"]  # expired: result None = nessun esito (B.4)
+        if state == "withdrawn":
+            return "withdrawn" if withdraw_unpolled else None
         now = time.monotonic()
-        if now >= deadline:
+        wait_limit = deadline
+        if withdraw_unpolled and state == "queued":
+            # A short executor budget can expire before an idle PC reaches
+            # the availability boundary. Only an unclaimed job gets the grace.
+            wait_limit = max(deadline, start + HEARTBEAT_FRESH_S)
+            if now >= next_poll_check or now >= wait_limit:
+                if _withdraw_when_unpolled(invocation_id, db_path):
+                    return "withdrawn"
+                next_poll_check = now + 1.0
+        if now >= wait_limit:
             return None
         step = poll_interval_s if (now - start) < 5.0 \
             else max(poll_interval_s, 1.0)
-        time.sleep(min(step, deadline - now))
+        time.sleep(min(step, wait_limit - now))

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional, Protocol
 
 from .types import (Intent, RunResult, OPERATIONAL_ERROR_CLASSES,
-                    result_error_classes, result_error_detail)
+                    is_device_failure, result_error_classes, result_error_detail)
 
 log = logging.getLogger(__name__)
 
@@ -316,6 +316,10 @@ class SimpleTerminator:
                 failed_run: Optional[RunResult],
                 error_class: str = "") -> TerminatorResponse:
         from messages import get as _msg
+        for step in failed_run.steps if failed_run else ():
+            if is_device_failure(step.result):
+                detail = result_error_detail(step.result) or _msg("ERR_DEVICE_UNREACHABLE", name="?")
+                return TerminatorResponse(final_text=detail, root_cause=detail)
         # Keep the existing localized templates while turn records retain
         # the concrete class. An unclassified failure used the argument-error
         # template before the cause and the replanning policy were separated.

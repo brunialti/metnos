@@ -24,7 +24,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Optional, Callable
 
 from .types import (
-    Intent, Framework, RunResult, StepSpec, result_error_classes,
+    Intent, Framework, RunResult, StepSpec, is_device_failure, result_error_classes,
 )
 from .partition_plans import PartitionDestinationError
 from .executor import (
@@ -9228,6 +9228,20 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         )
         _inject_gate_resume_if_paused(
             run, query, runtime_ctx, framework=framework_to_run, catalog=catalog)
+        if run.final_kind == "error":
+            failed = next((step.result for step in run.steps
+                           if is_device_failure(step.result)), None)
+            if failed:
+                error_class = str(failed.get("error_class") or "device_error")
+                response = terminator.explain(
+                    query=query, intent=intent, failed_run=run,
+                    error_class=error_class)
+                return DispatchResult(
+                    final_text=response.final_text, final_kind="error",
+                    match_source="device_failure", framework_hash=run.framework_hash,
+                    elapsed_ms=int((time.time() - t_start) * 1000), run=run,
+                    framework=framework_to_run, error_class=error_class,
+                ), None
         return None, run
 
     # Ingresso tecnico LRE: il nome letterale non e' un indizio da affidare al

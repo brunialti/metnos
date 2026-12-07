@@ -183,6 +183,13 @@ class RunResult:
 
 ErrorClass = str  # structural classes or the failed executor's concrete class
 
+def is_device_failure(result: dict | None) -> bool:
+    return isinstance(result, dict) and result.get("ok") is False and (
+        result.get("error_class") in ("device_error", "placement", "remote_timeout")
+        or result.get("error_code") == "ERR_DEVICE_OUTPUT_UNREADABLE"
+    )
+
+
 ERROR_CLASSES = ("wrong_tool", "wrong_args", "missing_input", "out_of_scope")
 RECOVERABLE = frozenset({
     "wrong_tool", "wrong_args", "missing_input", "invalid_args", "invalid_input",

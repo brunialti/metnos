@@ -102,7 +102,7 @@ def _server_source_bytes(args: dict | None, *, owner: str = "",
     return total
 
 
-# §7.13: le 5 chiavi ERR_DEVICE_* vivono nel catalogo seed
+# §7.13: le chiavi ERR_DEVICE_* vivono nel catalogo seed
 # (install/data/i18n_seed.sqlite, IT+EN) e si risolvono via _msg() puro.
 # Guard di presenza: tests/runtime/i18n/test_seed_i18n_gate_keys.py.
 
@@ -184,8 +184,17 @@ def invoke_remote(executor, args: dict, device_id: str, *,
         return {"ok": False, "error": str(refused), "error_class": "needs_user_action"}
 
     wait_s = timeout_s + WAIT_MARGIN_S
-    result = invocations.wait_result(invocation_id, wait_s)
+    result = invocations.wait_result(
+        invocation_id, wait_s,
+        withdraw_unpolled=bool(turn_id and (actor or channel) and execution_context is None),
+    )
     observed_ms = round((time.monotonic() - wait_started) * 1000)
+    if result == "withdrawn":
+        code = "ERR_DEVICE_WORK_WITHDRAWN"
+        return {"ok": False, "error": _msg(code, name=dev_name),
+                "error_class": "device_error", "error_code": code,
+                "invocation_id": invocation_id, "device_id": device_id,
+                "_undo": {"outcome": "no_effect"}}
     if result is None:
         log.warning("invocation %s senza result entro %ds (device %s)",
                     invocation_id, wait_s, device_id[:12])
@@ -194,10 +203,18 @@ def invoke_remote(executor, args: dict, device_id: str, *,
         # il submit tardivo chiude l'undo orfano (§2.8: mai un'op mutante che
         # gira e resta non annullabile). Messaggio ONESTO sull'incertezza.
         invocations.mark_abandoned(invocation_id)
+        try:
+            info = invocations.get_invocation(invocation_id) or {}
+        except Exception as exc:
+            log.warning("Stato dell'invocazione dopo il timeout non disponibile: %r", exc)
+            info = {}
+        code = ("ERR_DEVICE_RECEIVED_TIMEOUT" if info.get("delivered_at")
+                else "ERR_DEVICE_TIMEOUT")
         return {
             "ok": False,
-            "error": _msg("ERR_DEVICE_TIMEOUT", name=dev_name, seconds=wait_s),
+            "error": _msg(code, name=dev_name, seconds=wait_s),
             "error_class": "remote_timeout",
+            "error_code": code,
             "invocation_id": invocation_id,
             "device_id": device_id,
         }

@@ -260,7 +260,8 @@ def _run_deferred_for_device(device_id: str) -> None:
                                 actor=rec.get("actor") or "host",
                                 channel=rec.get("channel") or "",
                                 conversation_id=rec.get("conversation_id") or "",
-                                owner_user_id=owner_user_id)
+                                owner_user_id=owner_user_id,
+                                _deferred_device_id=device_id)
                         ok = bool(nl is not None
                                   and getattr(nl, "final_kind", "") == "answer")
                         _dt.mark(

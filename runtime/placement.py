@@ -47,6 +47,12 @@ def _parse_iso(ts: str | None) -> datetime | None:
         return None
 
 
+def is_work_poll_fresh(last_poll: str | None, now: datetime | None = None) -> bool:
+    poll = _parse_iso(last_poll)
+    return poll is not None and (
+        (now or datetime.now(timezone.utc)) - poll).total_seconds() < HEARTBEAT_FRESH_S
+
+
 def is_available(device, now: datetime | None = None) -> bool:
     """Gate L1.d: processo vivo E worker pronto, non revocato.
 
@@ -63,9 +69,7 @@ def is_available(device, now: datetime | None = None) -> bool:
     if (now - hb).total_seconds() >= HEARTBEAT_FRESH_S:
         return False
     if hasattr(device, "last_poll"):
-        poll = _parse_iso(getattr(device, "last_poll", None))
-        if poll is None or (now - poll).total_seconds() >= HEARTBEAT_FRESH_S:
-            return False
+        return is_work_poll_fresh(device.last_poll, now)
     return True
 
 

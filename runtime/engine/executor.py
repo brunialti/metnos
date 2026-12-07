@@ -29,10 +29,10 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from .types import Framework, StepSpec, StepRun, RunResult
+from .types import Framework, StepSpec, StepRun, RunResult, is_device_failure
 from messages import get as _msg  # §11: render user-facing via DB i18n
 from record_dates import chat_date, date_exclusion_notice, with_request_instant
-from request_grounding import _path_key, has_ungrounded_file_path
+from request_grounding import _path_key, has_resolved_server_file_path, has_ungrounded_file_path
 from undo import UNDO_OUTCOMES
 from executor_helpers import GROUP_KEY, GROUP_VALUE
 from field_synonyms import (
@@ -581,13 +581,9 @@ def _resolve_runtime_time_key(key: str, *, as_date: bool = False, now=None) -> s
 _TIME_AFTER_PLACEHOLDER = re.compile(r"(?:T|\s+)\d{1,2}:\d{2}")
 
 
-# Runtime values a plan may name with `${RUNTIME:key}` but that are not passed
-# to every tool as hidden context.
-_RESOLVED_ONLY = frozenset({"workspace", "actor_home"})
-
-
 def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict,
-                                  *, resolved: dict | None = None) -> dict:
+                                  *, resolved: dict | None = None,
+                                  server_paths: dict | None = None) -> dict:
     """Sostituisce ${RUNTIME:key} + inietta `_actor`/`_lang`/`_channel`
     come arg hidden (prefix `_`, mai emesso da LLM).
 
@@ -599,6 +595,7 @@ def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict,
     if not runtime_ctx:
         return args
     resolvers = _build_runtime_resolvers(runtime_ctx)
+    track_paths = resolved is not None or server_paths is not None
     def _resolve_key(key: str, *, as_date: bool = False) -> str | None:
         # 1. Static resolver (actor/lang/channel)
         if key in resolvers:
@@ -621,21 +618,24 @@ def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict,
     def _sub_str(v: str, location: tuple) -> str:
         if not _RUNTIME_RE.search(v):
             return v
-        supplied = False
+        supplied = None
 
         def _repl(mm):
             nonlocal supplied
             dated = _TIME_AFTER_PLACEHOLDER.match(v, mm.end()) is not None
             r = _resolve_key(mm.group(1), as_date=dated)
-            if resolved is not None and mm.start() == 0 and isinstance(r, str):
+            if track_paths and mm.start() == 0 and isinstance(r, str):
                 tail = v[mm.end():]
                 relative_tail = (tail.startswith(("/", "\\")) and "${" not in tail
                                  and ".." not in re.split(r"[/\\]", tail))
-                supplied = bool(_path_key(r) and (not tail or relative_tail))
+                if _path_key(r) and (not tail or relative_tail):
+                    supplied = mm.group(1)
             return r if r is not None else mm.group(0)
         value = _RUNTIME_RE.sub(_repl, v)
-        if supplied:
+        if supplied and resolved is not None:
             resolved[location] = value
+        if supplied in ("workspace", "actor_home") and server_paths is not None:
+            server_paths[location] = value
         return value
 
     def _sub_recursive(v, location):
@@ -653,7 +653,7 @@ def _resolve_runtime_placeholders(args: dict, runtime_ctx: dict,
         # The working folder only answers a placeholder: it is not context
         # every tool must receive (13/11/2026: it travelled as `_workspace`
         # in the arguments of every call, to a device too).
-        if cv and ck not in _RESOLVED_ONLY:
+        if cv and ck not in ("workspace", "actor_home"):
             # Autorita' runtime: un valore omonimo presente nel piano non deve
             # mai prevalere sull'identita'/contesto autenticati.
             out[f"_{ck}"] = cv
@@ -2673,7 +2673,8 @@ class Executor:
 
     def _prepare_static_read_args(
             self, step: StepSpec, *, query: str, runtime_ctx: dict,
-            request_instant: float | None = None, resolved: dict | None = None) -> dict:
+            request_instant: float | None = None, resolved: dict | None = None,
+            server_paths: dict | None = None) -> dict:
         """Prepare an admitted root read with the ordinary resolver sequence.
 
         Cross-step admission rejects pipeline/filler/step references, so this
@@ -2682,7 +2683,8 @@ class Executor:
         it without bypassing canonical account, window or scope resolution.
         """
         args = dict(step.args or {})
-        args = _resolve_runtime_placeholders(args, runtime_ctx, resolved=resolved)
+        args = _resolve_runtime_placeholders(
+            args, runtime_ctx, resolved=resolved, server_paths=server_paths)
         args = apply_arg_transforms(
             step.tool, args, query, scope="exec-only",
             args_schema=self._schema_map.get(step.tool))
@@ -2750,7 +2752,7 @@ class Executor:
         cannot be taken back when the cap is checked at collection time.
         """
         if (self.submit is None or self.can_parallelize is None
-                or self.seed_steps or pending):
+                or self.seed_steps or pending or first_args.get("_colocate_server")):
             return
         from .parallel_steps import contiguous_wave
         try:
@@ -2770,9 +2772,15 @@ class Executor:
         resolved = {start: first_resolved}
         for index in indexes[1:]:
             resolved[index] = {} if framework.file_path_query is not None else None
+            server_paths = {} if runtime_ctx.get("target_device") else None
             prepared[index] = self._prepare_static_read_args(
                 framework.steps[index], query=query, runtime_ctx=runtime_ctx,
-                request_instant=request_instant, resolved=resolved[index])
+                request_instant=request_instant, resolved=resolved[index],
+                server_paths=server_paths)
+            if has_resolved_server_file_path(
+                    self._catalog_map.get(framework.steps[index].tool), prepared[index],
+                    server_paths):
+                return
         if any(not self._parallel_preflight(
                 framework.steps[index], prepared[index], query=query,
                 runtime_ctx=runtime_ctx, path_request=framework.file_path_query,
@@ -3123,7 +3131,9 @@ class Executor:
             args = _resolve_stepref(args, reference_steps, self._schema_map.get(step.tool))
             args = _resolve_fillers(args, framework.fillers, self.llm_fast, query)
             resolved = {} if path_request is not None else None
-            args = _resolve_runtime_placeholders(args, runtime_ctx or {}, resolved=resolved)
+            server_paths = {} if (runtime_ctx or {}).get("target_device") else None
+            args = _resolve_runtime_placeholders(
+                args, runtime_ctx or {}, resolved=resolved, server_paths=server_paths)
             if question_template:
                 from .dispatch import _partition_question_text
                 preview, refused = "", {}
@@ -3344,16 +3354,26 @@ class Executor:
                 log.info("Executor: JIT URL reader %s -> %s", step.tool,
                          _exec_tool)
 
+            executor = self._catalog_map.get(_exec_tool)
+            path_error = None
             if path_request is not None and has_ungrounded_file_path(
-                    self._catalog_map.get(_exec_tool), args, path_request, reference_steps,
-                    resolved=resolved):
+                    executor, args, path_request, reference_steps, resolved=resolved):
+                path_error = "ERR_FILE_PATH_NOT_GROUNDED"
+            elif has_resolved_server_file_path(executor, args, server_paths):
+                placement = getattr(executor, "placement", None) or {}
+                if runtime_ctx.get("device_named") or placement.get("scope") == "device":
+                    path_error = "ERR_FILE_PATH_ON_SERVER"
+                else:
+                    args = {**args, "_colocate_server": True}
+            if path_error:
                 record(StepRun(
                     step_idx=i + 1, tool=_exec_tool, args=args,
                     result={"ok": False, "error_class": "needs_user_action",
-                            "error_code": "ERR_FILE_PATH_NOT_GROUNDED",
-                            "error": _msg("ERR_FILE_PATH_NOT_GROUNDED")},
+                            "error_code": path_error, "error": _msg(path_error)},
                     ok=False, latency_ms=0))
-                result.aborted_reason = f"step_{i+1}_path_not_grounded"
+                result.aborted_reason = (
+                    f"step_{i+1}_path_not_grounded" if path_error == "ERR_FILE_PATH_NOT_GROUNDED"
+                    else f"step_{i+1}_path_on_server")
                 result.final_kind = "error"
                 break
 
@@ -3542,7 +3562,8 @@ class Executor:
                 lat_ms = int((time.time() - t0) * 1000)
 
             # Recovery args remediate (1× per step) — mai per needs_inputs
-            if _form_obs is None and not r.get("ok") and remediate_args_cb is not None:
+            if (_form_obs is None and not r.get("ok") and remediate_args_cb is not None
+                    and not is_device_failure(r)):
                 try:
                     fixed = remediate_args_cb(tool=_exec_tool, args=args,
                                                 result=r, query=query)

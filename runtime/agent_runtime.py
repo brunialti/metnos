@@ -2325,7 +2325,7 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) ->
 def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised",
                           turn_id=None, actor=None, channel=None,
                           target_device=None, owner_user_id=None,
-                          execution_context=None):
+                          execution_context=None, target_device_id=""):
     """Invoca un executor nella sandbox OS obbligatoria.
 
     Bubblewrap isola ogni executor ordinario. Se non e' disponibile oppure e'
@@ -2485,6 +2485,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         _devs_for_actor = [
             d for d in _devices.list_devices()
             if (getattr(d, "owner_user_id", "host") or "host") == _who]
+        if target_device_id:
+            _devs_for_actor = [d for d in _devs_for_actor if d.id == target_device_id]
         _intent = {"device": target_device} if target_device else None
         try:
             _target = _placement.choose_placement(
@@ -2494,7 +2496,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         except _placement.PlacementError as e:
             from messages import get as _pmsg
             return {"ok": False, "error": _pmsg(e.code, **e.fmt),
-                    "error_class": "placement"}
+                    "error_class": "placement", "error_code": e.code}
         if _target != _placement.SERVER:
             from program_start_consent import apply_saved
             args = apply_saved(executor, args, owner=_who, device_id=str(_target))
@@ -2540,7 +2542,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             _obs = bind_prompt(executor, _obs, device_id=str(_target))
             # Marca l'esecuzione REALE sul device: il tag/campo del turno si
             # basa su questo (mai un tag ottimistico su un'operazione locale).
-            if isinstance(_obs, dict) and target_device:
+            if (isinstance(_obs, dict) and target_device
+                    and _obs.get("error_code") != "ERR_DEVICE_WORK_WITHDRAWN"):
                 _obs.setdefault("_ran_on_device", target_device)
             _undo_done(_undo_op, _obs, executor=executor)
             return _obs
@@ -3052,7 +3055,7 @@ def _observed_call(executor, args, invoke):
 
 def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                     turn_id=None, actor=None, channel=None, target_device=None,
-                    owner_user_id=None, execution_context=None):
+                    owner_user_id=None, execution_context=None, target_device_id=""):
     """Universal scheduled choke-point for local and remote executors.
 
     The scheduler is synchronous and serial-first by default, so this wrapper
@@ -3069,6 +3072,7 @@ def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                 turn_id=turn_id, actor=actor, channel=channel,
                 target_device=target_device, owner_user_id=owner_user_id,
                 execution_context=execution_context,
+                **({"target_device_id": target_device_id} if target_device_id else {}),
             ))
 
     schedule_kwargs = {
@@ -3083,7 +3087,7 @@ def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
 def submit_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                     turn_id=None, actor=None, channel=None,
                     target_device=None, owner_user_id=None,
-                    execution_context=None):
+                    execution_context=None, target_device_id=""):
     """Submit one admitted executor call to the single central pool.
 
     This is deliberately the asynchronous twin of :func:`invoke_executor`:
@@ -3101,6 +3105,7 @@ def submit_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                 turn_id=turn_id, actor=actor, channel=channel,
                 target_device=target_device, owner_user_id=owner_user_id,
                 execution_context=execution_context,
+                **({"target_device_id": target_device_id} if target_device_id else {}),
             ))
 
     schedule_kwargs = {
@@ -5381,6 +5386,7 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
                         owner_user_id: str | None = None,
                         conversation_id: str | None = None,
                         target_device: str | None = None,
+                        target_device_id: str = "",
                         turn_id: str | None = None,
                         source_request_id: str | None = None,
                         request_text: str | None = None) -> dict:
@@ -5529,7 +5535,8 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
     result = invoke_executor(
         exec_obj, args, timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
         actor=actor, channel=channel, owner_user_id=owner_user_id,
-        target_device=target_device, turn_id=turn_id)
+        target_device=target_device, turn_id=turn_id,
+        **({"target_device_id": target_device_id} if target_device_id else {}))
     contract = getattr(exec_obj, "presentation", None)
     if isinstance(result, dict) and contract:
         result = dict(result)
@@ -5701,6 +5708,7 @@ def _run_engine(
     reference_images=None,
     resume_steps=None,
     placement_target: str | None = None,
+    placement_target_id: str = "",
     user_query_raw: str = "",
     credential_meta=None,
 ) -> "dict | None":
@@ -6021,6 +6029,7 @@ def _run_engine(
     # server). La `query` in arrivo è già ripulita dell'adjunct di destinazione.
     # `_target_name` va a invoke_executor via _invoke; None → esecuzione locale.
     _target_name = placement_target
+    _bound_target = {"target_device_id": placement_target_id} if placement_target_id else {}
     try:
         import credential_mandates as _credential_mandates
         _site_credential_mode = _credential_mandates.site_mode_for_query(query)
@@ -6183,6 +6192,7 @@ def _run_engine(
                     turn_id=turn_id,
                     source_request_id=source_request_id,
                     request_text=user_query_raw or query,
+                    **_bound_target,
                 ),
             )
         exec_obj = _catalog_by_name.get(tool_name)
@@ -6196,7 +6206,7 @@ def _run_engine(
                 timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
                 autonomy="supervised", turn_id=turn_id,
                 actor=actor, channel=channel, target_device=_target_name,
-                owner_user_id=owner_user_id)
+                owner_user_id=owner_user_id, **_bound_target)
             package_id = _declared_managed_package(exec_obj, result)
             if package_id:
                 starter = _unique_executor_with_capability_hint(
@@ -6209,6 +6219,7 @@ def _run_engine(
                         actor=actor, channel=channel,
                         target_device=_target_name,
                         owner_user_id=owner_user_id,
+                        **_bound_target,
                     )
                     bound = _bind_managed_dependency_resume(
                         start_result,
@@ -6237,7 +6248,7 @@ def _run_engine(
             timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
             autonomy="supervised", turn_id=turn_id,
             actor=actor, channel=channel, target_device=_target_name,
-            owner_user_id=owner_user_id)
+            owner_user_id=owner_user_id, **_bound_target)
         contract = getattr(exec_obj, "presentation", None)
         if hasattr(future, "add_done_callback"):
             from concurrent.futures import Future
@@ -6324,6 +6335,7 @@ def _run_engine(
         # Destinazione del turno (nome device, ""=server): i gate la usano nel
         # prompt («su PC-X», non «questo computer») — bug live 3db55063 6/7.
         "target_device": _target_name or "",
+        "device_named": device_named,
         # Query RAW dell'utente (CON l'adjunct di destinazione): il gate-resume
         # DEVE rilanciare questa, non la query strippata — altrimenti la
         # ri-esecuzione approva su un host diverso solo se lo sticky target
@@ -6402,7 +6414,7 @@ def _run_engine(
                 conversation_id=conversation_id,
                 target_device=_target_name, turn_id=turn_id,
                 source_request_id=source_request_id,
-                request_text=user_query_raw or query)
+                request_text=user_query_raw or query, **_bound_target)
 
         return partitioned_runs.children_lister(policy, _call, excluded_files=excluded_files)
 
@@ -6605,14 +6617,59 @@ def _run_engine(
     }
 
 
+def _finish_device_interruption(log, *, query, actor, channel, conversation_id):
+    from engine.types import is_device_failure, result_error_detail
+    from pipeline_effects import committed_mutations
+
+    steps = [step for step in log.steps if not getattr(step, "seed_step", False)]
+    failure = next((step.result for step in steps if is_device_failure(step.result)), None)
+    if not failure:
+        return
+    if committed_mutations(steps):
+        names = _mutation_receipt_context(steps)
+        reason = result_error_detail(failure) or log.final_message
+        log.final_message = (msg("MSG_DEVICE_WORK_PRIOR_EFFECTS_DETAILS",
+                                 details=", ".join(names), failure=reason) if names else
+                             msg("MSG_DEVICE_WORK_PRIOR_EFFECTS", failure=reason))
+        return
+    if not query or failure.get("error_code") != "ERR_DEVICE_WORK_WITHDRAWN":
+        return
+    import devices
+    import invocations
+
+    device_id = failure.get("device_id", "")
+    try:
+        owner = devices.owner_id_for_actor(actor)
+        device = devices.get_device(device_id)
+        if (device is None or device.revoked_at or device.owner_user_id != owner
+                or not invocations.withdrawal_for_turn(
+                    failure.get("invocation_id", ""), turn_id=log.turn_id,
+                    owner_user_id=owner, device_id=device_id)):
+            return
+    except Exception as exc:
+        _LOG.warning("Could not verify withdrawn work: %r", exc)
+        return
+    offer = _offer_defer_dialog(
+        query=query, device_id=device_id, device_name=device.name,
+        actor=actor or "host", channel=channel or "",
+        conversation_id=conversation_id or "",
+        sender_id=f"{channel}:{actor}" if channel else (actor or "host"),
+        owner_user_id=owner)
+    if offer:
+        log.final_kind = "ask"
+        log.final_message = offer["final_message"]
+        log.expandable_caps = offer["expandable_caps"]
+        log.target_device = device.name
+
+
 def _finalize_engine_result(log, _engine_v2_res, *, actor, channel,
-                            conversation_id, turn_id):
+                            conversation_id, turn_id, defer_query=""):
     """Mappa il DispatchResult dell'engine (dict legacy-shape da `_run_engine`)
     sul `TurnLog`: estende `steps`, gestisce needs_inputs/gate dialog, setta
     final_kind/message/intent_verb. Ritorna SEMPRE il log pronto (write incluso).
 
     Estratto (ADR 0177 M1) per riuso fra il path principale (run_turn, non-upload)
-    e il branch foto-allegate (engine-uploads). Comportamento byte-invariato."""
+    e il branch foto-allegate (engine-uploads)."""
     # Runtime-only: private persistence below, absent from public asdict(log).
     log._engine_diagnostics = _engine_v2_res.get("diagnostics")
     log._rerun_step = _engine_v2_res.get("rerun")
@@ -6737,6 +6794,10 @@ def _finalize_engine_result(log, _engine_v2_res, *, actor, channel,
     # The engine's error class travels with the turn: `write()` uses it to
     # avoid overwriting a specific explanation with a generic message.
     log.error_class = str(_engine_v2_res.get("error_class") or "")
+    if log.final_kind == "error" and log.match_source == "device_failure":
+        _finish_device_interruption(
+            log, query=defer_query, actor=actor, channel=channel,
+            conversation_id=conversation_id)
     _apply_device_tag(log)   # ADR 0034: tag 📍 + campo dal device REALE degli step
     log.ts_end = time.time()
     log.write()
@@ -7033,6 +7094,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
              credentials_prepared=False,
              redacted_fields=0,
              request_turn_id="",
+             _deferred_device_id="",
              verbose=False):
     """
     Se k=None (default v1.1), usa adaptive K fra k_min e k_max.
@@ -7278,6 +7340,9 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
     _device_named = False
     _query_for_planning = user_query_for_run
     _explicit_device_ref = False
+    _defer_query = user_query_for_run if not (
+        reference_images or resume_with_scratchpad or request_turn_id or _deferred_device_id
+    ) else ""
     try:
         import devices as _dev_mod
         import target_device as _td_mod
@@ -7292,7 +7357,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
         _explicit_device_ref = _td_mod.references_device(
             user_query_for_run, _dl,
         )
-        if _dl or _explicit_device_ref:
+        if _dl or _explicit_device_ref or _deferred_device_id:
             _sid = f"{channel}:{actor}" if channel else (actor or "host")
             _target_scope = _cts_mod.scope_key(
                 owner_user_id=_who,
@@ -7302,10 +7367,22 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
             )
             # Runtime-only: ``TurnLog.asdict`` does not serialize dynamic attrs.
             log._target_context_key = _target_scope
-            _tr = _td_mod.resolve_target(
-                user_query_for_run, _dl,
-                last_target=_cts_mod.get_last_target(_target_scope),
-            )
+            if _deferred_device_id:
+                from placement import is_available
+                _bound_device = next((d for d in _dl if d.id == _deferred_device_id), None)
+                if _bound_device is None or not is_available(_bound_device):
+                    log.final_kind = "error"
+                    log.final_message = msg(
+                        "ERR_DEVICE_UNREACHABLE", name=_bound_device.name if _bound_device else "?")
+                    log.ts_end = time.time(); log.write(); return log
+                _tr = _td_mod.TargetResolution(
+                    target=_bound_device.id, device_name=_bound_device.name,
+                    explicit=_explicit_device_ref)
+            else:
+                _tr = _td_mod.resolve_target(
+                    user_query_for_run, _dl,
+                    last_target=_cts_mod.get_last_target(_target_scope),
+                )
             log._resolved_target_id = _tr.target
             if _tr.status in ("unreachable", "ambiguous"):
                 # Bersaglio non raggiungibile o ambiguo → esito onesto, NIENTE
@@ -7350,7 +7427,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
         _LOG.warning("placement resolve fallito: %r", _pe)
         # #3: se l'utente ha nominato ESPLICITAMENTE un PC ma la risoluzione è
         # fallita, esito ONESTO — MAI una pianificazione locale silenziosa (§2.8).
-        if _explicit_device_ref:
+        if _explicit_device_ref or _deferred_device_id:
             from messages import get as _pm
             log.final_kind = "error"
             log.final_message = _pm("ERR_DEVICE_UNREACHABLE", name="?")
@@ -7392,6 +7469,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                         actor=actor, channel=channel,
                         owner_user_id=owner_user_id,
                         target_device=_placement_target,  # chat-driven placement (ADR 0034)
+                        **({"target_device_id": _deferred_device_id} if _deferred_device_id else {}),
                     )
                 except Exception as ex:
                     _fp_obs = {"ok": False,
@@ -7418,6 +7496,15 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                         print(f"[fast_path] hit pattern='{_fp_hit['pattern']}' "
                               f"executor={_fp_hit['executor']} exec_ms={_fp_step.exec_ms}")
                     log.ts_end = time.time(); log.write(); return log
+                from engine.types import is_device_failure
+                if is_device_failure(_fp_obs):
+                    return _finalize_engine_result(
+                        log, {"steps": [_fp_step], "final_kind": "error",
+                              "final_text": _fp_obs.get("error"),
+                              "error_class": _fp_obs.get("error_class"),
+                              "match_source": "device_failure"},
+                        actor=actor, channel=channel, conversation_id=conversation_id,
+                        turn_id=turn_id, defer_query=_defer_query)
                 # A failed reversal ends here: a second run would repeat an
                 # effect that may already have happened (live turn 676ef2db:
                 # the file was gone, the repeat failed on it).
@@ -7533,6 +7620,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                     forced_object=forced_object,
                     device_named=_device_named,
                     placement_target=_placement_target,  # chat-driven placement (ADR 0034)
+                    **({"placement_target_id": _deferred_device_id} if _deferred_device_id else {}),
                     user_query_raw=user_query_for_run,
                     credential_meta=extracted_meta,
                 )
@@ -7546,7 +7634,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
         if _engine_v2_res is not None:
             return _finalize_engine_result(
                 log, _engine_v2_res, actor=actor, channel=channel,
-                conversation_id=conversation_id, turn_id=turn_id)
+                conversation_id=conversation_id, turn_id=turn_id,
+                defer_query=_defer_query)
         # Qui si arriva SOLO se l'Engine v2 (moderno) ha ritornato None (crash
         # raro: normalmente il terminator del dispatch sintetizza error→answer).
         # Il PLANNER legacy è stato RIMOSSO (ADR 0181-ext): esito ONESTO §2.8,

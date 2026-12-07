@@ -35,6 +35,7 @@ import os
 import re
 import sys
 import unicodedata
+from collections import Counter
 from math import inf
 from pathlib import Path
 from uuid import uuid4
@@ -99,28 +100,28 @@ _PERSON_JOINERS = str.maketrans({"’": "'", "‐": "-", "‑": "-"})
 _PERSON_BREAKS = re.compile(r"[/;|&\n\r()\[\]{}<–—>]")
 
 
-def _person_words(value):
-    text = _fold_text(value).translate(_PERSON_JOINERS)
+def _person_words(value, *, preserve_case=False):
+    text = (unicodedata.normalize("NFC", value) if preserve_case else _fold_text(value))
+    text = text.translate(_PERSON_JOINERS)
     text = "".join(char if char.isalnum() or char in "'-"
                    or unicodedata.category(char).startswith("M") else " " for char in text)
     return [word for token in text.split() if (word := token.strip("'-"))]
 
 
-def _matches_person(value, expected):
+def _person_phrases(value, width, *, preserve_case=False):
     if not isinstance(value, str):
-        return False
-    width = len(expected)
+        return
     for part in _PERSON_BREAKS.split(value):
         names = part.split(",")
         # A comma can separate the two parts of one complete name.
-        if len(names) == 2 and sorted(_person_words(part)) == expected:
-            return True
+        if len(names) == 2:
+            words = _person_words(part, preserve_case=preserve_case)
+            if len(words) == width:
+                yield words
         for name in names:
-            words = _person_words(name)
-            if any(sorted(words[start:start + width]) == expected
-                   for start in range(len(words) - width + 1)):
-                return True
-    return False
+            words = _person_words(name, preserve_case=preserve_case)
+            for start in range(len(words) - width + 1):
+                yield words[start:start + width]
 
 
 def _person_fields(entry):
@@ -132,6 +133,44 @@ def _person_fields(entry):
             fields = row.get("_record_text_fields")
             if isinstance(fields, list):
                 yield from fields
+
+
+def _name_values(entry, field):
+    return (entry.get(field),) if field else _person_fields(entry)
+
+
+def _one_letter_edit(left, right):
+    shorter, longer = sorted((left, right), key=len)
+    extra = len(longer) - len(shorter)
+    if len(shorter) < 4 or extra > 1 or shorter == longer:
+        return False
+    index = next((i for i, (a, b) in enumerate(zip(shorter, longer)) if a != b), len(shorter))
+    if extra:
+        return longer[index].isalpha() and shorter[index:] == longer[index + 1:]
+    return (shorter[index].isalpha() and longer[index].isalpha()
+            and shorter[index + 1:] == longer[index + 1:])
+
+
+def _nearby_person(entries, expected, field):
+    wanted = Counter(expected)
+    unique = name = None
+    count = 0
+    for entry in entries:
+        matched = False
+        for value in _name_values(entry, field):
+            for words in _person_phrases(value, len(expected), preserve_case=True):
+                form = Counter(_fold_text(word) for word in words)
+                missing = list((wanted - form).elements())
+                added = list((form - wanted).elements())
+                if len(missing) != 1 or len(added) != 1 or not _one_letter_edit(missing[0], added[0]):
+                    continue
+                if unique is not None and form != unique:
+                    return None
+                if unique is None:
+                    unique, name = form, " ".join(words)
+                matched = True
+        count += matched
+    return (name, count) if name else None
 
 
 def _parse_iso_to_epoch(s):
@@ -221,7 +260,7 @@ def _extract_time_windows(entries: list, field_start: str | None = None,
     return out
 
 
-def _invoke(args):
+def _invoke(args, *, check_name=True):
     entries = args.get("entries")
     if not isinstance(entries, list):
         return {
@@ -503,9 +542,9 @@ def _invoke(args):
             if (mt is None or (mtime_after is not None and mt < mtime_after)
                     or (mtime_before is not None and mt > mtime_before)):
                 return False
-        if where_name is not None:
-            values = (e.get(where_name_field),) if where_name_field else _person_fields(e)
-            if not any(_matches_person(value, where_name_words) for value in values):
+        if check_name and where_name is not None:
+            if not any(sorted(phrase) == where_name_words for value in _name_values(e, where_name_field)
+                       for phrase in _person_phrases(value, len(where_name_words))):
                 return False
         if where_field is not None:
             v = e.get(where_field)
@@ -679,6 +718,25 @@ def _invoke(args):
             partial_reason=_msg("MSG_FILTER_PERIOD_UNREADABLE", n=period_unreadable,
                                 field=where_field),
         )
+    if check_name and where_name_words and not filtered:
+        frozen = {**args, "request_instant": str(observed_dates.cutoff)}
+        eligible = _invoke(frozen, check_name=False)["entries"]
+        if suggestion := _nearby_person(eligible, where_name_words, where_name_field):
+            from approval_request import approval_request
+
+            name, count = suggestion
+            note = _msg("MSG_FILTER_PERSON_NO_MATCH", name=name, count=count)
+            prompt = _msg("MSG_FILTER_PERSON_TRY")
+            resume_args = {key: value for key, value in frozen.items()
+                           if not key.startswith("_") and key not in {"from_step", "overlap_step"}}
+            resume_args["where_name"] = name
+            question = approval_request(
+                prompt=prompt,
+                title=_msg("MSG_FILTER_PERSON_TITLE"),
+                on_approve={"tool": "filter_entries", "args": resume_args},
+            )
+            question["needs_inputs"]["description"] = note
+            result.update(question, final_message_hint=f"{note} {prompt}", unanswered_message=note)
     return result
 
 

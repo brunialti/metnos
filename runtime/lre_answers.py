@@ -733,7 +733,12 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
                    and getattr(run, "gate_dialog_id", ""))
         if not (consent and _consent_waits(entry, run, turn_id=turn_id, catalog=catalog)):
             _withdraw_question(entry, run)
-            kind, text = "error", run.final_text if run.final_kind == "error" else message("MSG_LRE_REST_NEEDS_YOU")
+            paused = run.steps[-1].result if run.steps else {}
+            note = paused.get("unanswered_message") if paused.get("decision") == "needs_inputs" else None
+            if run.final_kind != "error" and isinstance(note, str) and note.strip():
+                kind, text = "answer", note
+            else:
+                kind, text = "error", run.final_text if run.final_kind == "error" else message("MSG_LRE_REST_NEEDS_YOU")
     unreplayed = None
     if kind == "error":
         # What the job found is never lost because a later step failed: it
