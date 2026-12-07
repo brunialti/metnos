@@ -61,9 +61,14 @@ clauses naming one of that step's fields. Quoted payloads are never clauses.
 """
 from __future__ import annotations
 
+import logging
 import re
+from collections import Counter
 
 import detection_lexicon_seed_parsers as _lexicons
+
+log = logging.getLogger(__name__)
+_NOT_READ = object()
 
 _SENTENCE_END = re.compile(r"[.;:!?\n]+")
 # A path stands among the words as one mark: a place, not words of the request.
@@ -615,11 +620,7 @@ def _says_path(value, query):
     return bool(re.search(r"(?:^|[\s(\[{])" + spelling + r"/*" + ending, text))
 
 
-def _named_folder(query):
-    from path_alias import _user_dir_aliases
-
-    aliases = _user_dir_aliases()
-    lexicon = _lexicons.load_family("grounding")
+def _named_folder(query, aliases, lexicon):
     if not aliases or lexicon is None:
         return None
     words = list(re.finditer(r"\w+", query))
@@ -673,54 +674,99 @@ def _explicit_read_children(executor, args, query):
     return (root, children) if all(_says_path(child, query) for child in children) else (None, [])
 
 
+def _log_named_file_folders(scopes, lexicon, aliases, rewrite_aliases, name):
+    # Temporary S-143 D1 observation. Only closed classes leave this function.
+    def readiness(resource):
+        if resource is _NOT_READ:
+            return "not_read"
+        if resource is None:
+            return "none"
+        return "ready" if resource else "empty"
+
+    def path_class(value):
+        if any(pattern.search(value) for pattern in (_FILLER_RE, _RUNTIME_RE, _STEPREF_RE, _STEPSREF_RE)):
+            return "dynamic"
+        if _path_key(value):
+            return "absolute"
+        head = re.split(r"[/\\]", value.strip(), maxsplit=1)[0].casefold()
+        if any(isinstance(resource, dict) and head in resource for resource in (aliases, rewrite_aliases)):
+            return "alias"
+        return "relative"
+
+    try:
+        if log.isEnabledFor(logging.INFO):
+            from engine.executor import _FILLER_RE, _RUNTIME_RE, _STEPREF_RE, _STEPSREF_RE
+
+            transitions = Counter()
+            for step, root, before, capabilities in scopes:
+                kind = "+".join(capability.removeprefix("fs:") for capability in sorted(capabilities))
+                after = path_class(step.args[root])
+                transitions[f"{kind}/{path_class(before)}/{after}"] += 1
+            log.info("LOG_NAMED_FILE_FOLDERS scopes=%d grounding=%s aliases=%s rewrite_aliases=%s "
+                     "named=%s transitions=%s", len(scopes), readiness(lexicon), readiness(aliases),
+                     readiness(rewrite_aliases), name is not None, dict(transitions))
+    except Exception:  # noqa: BLE001 - diagnostics cannot prevent file grounding
+        pass
+
+
 def preserve_named_file_folders(framework, query, catalog) -> None:
     """Keep named device folders and literal children in the plan they scope."""
     from engine.executor import _FILLER_RE, _STEPREF_RE, _STEPSREF_RE
     from path_alias import _user_dir_aliases
 
-    by_name = {getattr(executor, "name", None): executor for executor in (catalog or ())}
     scopes = []
-    for step in framework.steps:
-        executor = by_name.get(step.tool)
-        args = step.args or {}
-        if not _file_capabilities(executor, args):
-            continue
-        search = getattr(executor, "filesystem_search", None) or {}
-        filesystem = getattr(executor, "filesystem", None) or {}
-        child_root, children = _explicit_read_children(executor, args, query)
-        if child_root and search and not _says_path(args[child_root], query):
-            step.args = args = {**args, "recursive": False}
-        elif child_root and not search and not re.search(r"[*?\[]", children[0]):
-            # The broker can serve an exact read even outside the tool's own bind.
-            step.args = args = {**args, child_root: children[0]}
-            args.pop("pattern", None)
-        root = search.get("root") or ("path" if filesystem.get("operation") == "list" else None)
-        if root is None and "base_path" in (getattr(executor, "args_schema", {}) or {}).get("properties", {}):
-            root = "base_path"
-        if isinstance(args.get(root), str):
-            scopes.append((step, root, args[root]))
-
-    name = _named_folder(query) if scopes else None
-    if not name:
-        return
-    folder, *tail = re.split(r"[/\\]+", name.casefold())
-    aliases = {folder, *(alias.casefold() for alias in (_user_dir_aliases() or {}).get(folder, ()))}
-    matching = set()
-    for _, _, path in scopes:
-        parts = re.split(r"[/\\]+", path.casefold().rstrip("/\\"))
-        suffix = parts[-len(tail) - 1:]
-        if _path_key(path) and suffix[0] in aliases and suffix[1:] == tail:
-            matching.add(_path_key(path))
-    for step, root, path in scopes:
-        # Preserve arguments that still read a form or a prior step. A runtime
-        # variable inside a proposed absolute does not identify a device folder.
-        key = _path_key(path)
-        if (key and (len(scopes) == 1 or matching == {key}) and not _says_path(path, query)
-                and not any(pattern.search(path) for pattern in (_FILLER_RE, _STEPREF_RE, _STEPSREF_RE))):
+    lexicon = folder_aliases = rewrite_aliases = _NOT_READ
+    name = None
+    try:
+        by_name = {getattr(executor, "name", None): executor for executor in (catalog or ())}
+        for step in framework.steps:
+            executor = by_name.get(step.tool)
             args = step.args or {}
-            # A recomposed literal child already supplies this root.
-            if not _explicit_read_children(by_name.get(step.tool), args, query)[0]:
-                step.args = {**args, root: name}
+            capabilities = _file_capabilities(executor, args)
+            if not capabilities:
+                continue
+            search = getattr(executor, "filesystem_search", None) or {}
+            filesystem = getattr(executor, "filesystem", None) or {}
+            child_root, children = _explicit_read_children(executor, args, query)
+            if child_root and search and not _says_path(args[child_root], query):
+                step.args = args = {**args, "recursive": False}
+            elif child_root and not search and not re.search(r"[*?\[]", children[0]):
+                # The broker can serve an exact read even outside the tool's own bind.
+                step.args = args = {**args, child_root: children[0]}
+                args.pop("pattern", None)
+            root = search.get("root") or ("path" if filesystem.get("operation") == "list" else None)
+            if root is None and "base_path" in (getattr(executor, "args_schema", {}) or {}).get("properties", {}):
+                root = "base_path"
+            if isinstance(args.get(root), str):
+                scopes.append((step, root, args[root], capabilities))
+
+        if scopes:
+            folder_aliases = _user_dir_aliases()
+            lexicon = _lexicons.load_family("grounding")
+            name = _named_folder(query, folder_aliases, lexicon)
+        if not name:
+            return
+        folder, *tail = re.split(r"[/\\]+", name.casefold())
+        rewrite_aliases = _user_dir_aliases()
+        aliases = {folder, *(alias.casefold() for alias in (rewrite_aliases or {}).get(folder, ()))}
+        matching = set()
+        for _, _, path, _ in scopes:
+            parts = re.split(r"[/\\]+", path.casefold().rstrip("/\\"))
+            suffix = parts[-len(tail) - 1:]
+            if _path_key(path) and suffix[0] in aliases and suffix[1:] == tail:
+                matching.add(_path_key(path))
+        for step, root, path, _ in scopes:
+            # Preserve arguments that still read a form or a prior step. A runtime
+            # variable inside a proposed absolute does not identify a device folder.
+            key = _path_key(path)
+            if (key and (len(scopes) == 1 or matching == {key}) and not _says_path(path, query)
+                    and not any(pattern.search(path) for pattern in (_FILLER_RE, _STEPREF_RE, _STEPSREF_RE))):
+                args = step.args or {}
+                # A recomposed literal child already supplies this root.
+                if not _explicit_read_children(by_name.get(step.tool), args, query)[0]:
+                    step.args = {**args, root: name}
+    finally:
+        _log_named_file_folders(scopes, lexicon, folder_aliases, rewrite_aliases, name)
 
 
 def _file_path_values(executor, args):

@@ -613,7 +613,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'durable_workloads/partitioned_invocation.py': ('9ee7b83de9d3b915163095d77ed5675826527b18fea695a9aa7713f8e075ff37', (('comparison', 2),)),
     'engine/partition_plans.py': ('b1d076d6d57ae74f347932383ab2a6b2ceeb1a6bcbd3fe62722076e241e456e4', (('comparison', 21), ('helper-argument', 2), ('iteration', 1), ('prefix-suffix', 5), ('regex', 8))),
     'partitioned_runs.py': ('e62b34cc58118e6d7ee8dcfb1e7263a533cda449e3c486d31ba28a38ec890f29', (('comparison', 23), ('iteration', 4), ('membership', 1), ('prefix-suffix', 2), ('regex', 2))),
-    'request_grounding.py': ('d8761fe3b4cf2ccb2830eef12406e49a6d6b7ed00713a07c8dd9e6a9ae6365f7', (('comparison', 18), ('helper-argument', 2), ('iteration', 2), ('membership', 2), ('prefix-suffix', 3), ('regex', 8))),
+    'request_grounding.py': ('5fce1eb090792c93aa38a9d2fe9cd8a8bca9df0078c4e6b110ce73f96af895d6', (('comparison', 18), ('helper-argument', 2), ('iteration', 2), ('membership', 2), ('prefix-suffix', 3), ('regex', 8))),
     'undo_words.py': ('10cf1d99ebf5bf74c2e0d6b69446c71d6a31304f2c8bba58563ab34b030b6b52', (('comparison', 8), ('iteration', 1), ('regex', 1))),
     'vocabulary_dossier.py': ('c9a64377dac240248692b730799585bd0e06be38dfdb806cc1a94f1e0244bf52', (('comparison', 1), ('iteration', 1), ('regex', 1))),
     'engine/partition_sheets.py': ('b2e416b9ad7e726a681129f82207071cf97afaf0d760d1a7fd5209f6a3fec059', (('comparison', 2), ('iteration', 1), ('membership', 1))),
