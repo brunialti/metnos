@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS invocations (
     payload_digest TEXT NOT NULL DEFAULT '',
     owner_user_id TEXT NOT NULL DEFAULT '',
     origin_actor  TEXT NOT NULL DEFAULT '',
-    origin_channel TEXT NOT NULL DEFAULT ''
+    origin_channel TEXT NOT NULL DEFAULT '',
+    origin_conversation_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_invocations_device_state
     ON invocations(device_id, state);
@@ -99,6 +100,9 @@ def _migrate_schema(conn) -> None:
                      "ADD COLUMN origin_actor TEXT NOT NULL DEFAULT ''")
         conn.execute("ALTER TABLE invocations "
                      "ADD COLUMN origin_channel TEXT NOT NULL DEFAULT ''")
+    if "origin_conversation_id" not in cols:
+        conn.execute("ALTER TABLE invocations "
+                     "ADD COLUMN origin_conversation_id TEXT NOT NULL DEFAULT ''")
     if "owner_user_id" not in cols:
         conn.execute("ALTER TABLE invocations "
                      "ADD COLUMN owner_user_id TEXT NOT NULL DEFAULT ''")
@@ -719,6 +723,7 @@ def enqueue_invocation(device_id: str, executor: str, args: dict, *,
                        deadline_ms: int = DEFAULT_DEADLINE_MS,
                        origin_actor: str = "",
                        origin_channel: str = "",
+                       origin_conversation_id: str = "",
                        invocation_id: str | None = None,
                        dispatch_key: str | None = None,
                        execution_context: object | None = None,
@@ -826,13 +831,13 @@ def enqueue_invocation(device_id: str, executor: str, args: dict, *,
                (invocation_id, device_id, payload_json, server_sig, state,
                 created_at, created_epoch, deadline_ms,
                 dispatch_key, payload_digest, owner_user_id,
-                origin_actor, origin_channel)
-               VALUES (?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                origin_actor, origin_channel, origin_conversation_id)
+               VALUES (?,?,?,?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (chosen_id, device_id,
              json.dumps(payload, ensure_ascii=False), sig,
              _now_iso(), time.time(), int(deadline_ms), normalized_dispatch,
              payload_digest, dev.owner_user_id, origin_actor or "",
-             origin_channel or ""),
+             origin_channel or "", origin_conversation_id or ""),
         )
         conn.execute("COMMIT")
     except Exception:
@@ -926,7 +931,7 @@ def expire_stale_invocations(ttl_h: float | None = None, *,
         rows = conn.execute(
             f"""SELECT invocation_id, device_id, payload_json,
                        abandoned_by_turn, owner_user_id,
-                       origin_actor, origin_channel
+                       origin_actor, origin_channel, origin_conversation_id
                 FROM invocations WHERE {where}""", params).fetchall()
         if rows:
             ids = [r["invocation_id"] for r in rows]
@@ -955,7 +960,7 @@ def expire_stale_invocations(ttl_h: float | None = None, *,
                     row["device_id"][:12])
         if row["abandoned_by_turn"]:
             _notify_expired(row["payload_json"], row["device_id"],
-                            (row["origin_channel"], row["origin_actor"]),
+                            (row["origin_channel"], row["origin_actor"], row["origin_conversation_id"]),
                             ttl_h, owner_user_id=row["owner_user_id"])
     return len(rows)
 
@@ -980,19 +985,13 @@ def _notify_expired_scoped(payload_json, device_id: str, origin: tuple,
     try:
         payload = json.loads(payload_json) if payload_json else {}
         executor = payload.get("executor") or "?"
-        channel, actor = (origin or ("", ""))
         from devices import get_device
         dev = get_device(device_id or "")
         dev_name = getattr(dev, "name", None) or "device"
         from messages import get as _msg
         text = _msg("MSG_LATE_RESULT_EXPIRED", tool=executor, device=dev_name,
                     h=int(ttl_h))
-        import user_notices
-        user_notices.append(
-            channel or "", actor or "host", text,
-            owner_user_id=owner_user_id)
-        log.info("B.4 notice expired accodata per %s:%s (%s)",
-                 channel or "any", actor or "host", executor)
+        _deliver_notice(payload, origin, text, owner_user_id=owner_user_id)
     except Exception as ex:  # noqa: BLE001 — best-effort
         log.warning("_notify_expired fallita (fail-open): %r", ex)
 
@@ -1002,8 +1001,9 @@ def next_invocation(device_id: str, *, cursor: str | None = None,
     """Claim atomico della prossima invocazione per il device.
 
     Ritorna il wire object §6.2 (`payload + server_sig`) o None se coda vuota.
-    Ri-consegna anche le 'delivered' orfane (client crashato) oltre
-    deadline + grace; il cursor del client esclude cio' che ha gia' visto.
+    Oltre deadline + grace, un lavoro consegnato dal server che il cursore
+    non comprende viene ritirato se il turno l'ha abbandonato, altrimenti
+    può essere riconsegnato.
     """
     now = time.time()
     # Predicato di eleggibilità condiviso fra il probe read-only e il claim.
@@ -1017,29 +1017,33 @@ def next_invocation(device_id: str, *, cursor: str | None = None,
     try:
         # 1. Probe READ-ONLY: sull'idle path (coda vuota) niente write-lock —
         #    i poll dei device non si serializzano tutti su BEGIN IMMEDIATE.
+        eligible = f"SELECT 1 FROM invocations WHERE {where} LIMIT 1"
+        if conn.execute(eligible, params).fetchone() is None:
+            return None
+
+        # 2. Recheck under the write lock. The same cursor and grace protect
+        # both withdrawal and claim from racing a result or another poll.
+        conn.execute("BEGIN IMMEDIATE")
+        stamp = _now_iso()
+        conn.execute(
+            f"""UPDATE invocations
+                SET state = 'withdrawn', completed_at = ?, completed_epoch = ?
+                WHERE {where} AND state = 'delivered' AND abandoned_by_turn = 1""",
+            (stamp, now, *params),
+        )
         row = conn.execute(
             f"""SELECT invocation_id, payload_json, server_sig FROM invocations
                 WHERE {where} ORDER BY invocation_id LIMIT 1""",
             params,
         ).fetchone()
         if row is None:
-            return None
-
-        # 2. Claim atomico: prendi il write-lock e ri-verifica l'eleggibilità
-        #    dello stesso id (race con un altro poll concorrente).
-        conn.execute("BEGIN IMMEDIATE")
-        still = conn.execute(
-            f"SELECT 1 FROM invocations WHERE invocation_id = ? AND {where}",
-            (row["invocation_id"], *params),
-        ).fetchone()
-        if still is None:
             conn.execute("COMMIT")
-            return None  # un altro poll l'ha già preso; il client ri-polla
+            return None
         conn.execute(
             """UPDATE invocations
                SET state = 'delivered', delivered_at = ?, delivered_epoch = ?
                WHERE invocation_id = ?""",
-            (_now_iso(), now, row["invocation_id"]),
+            (stamp, now, row["invocation_id"]),
         )
         conn.execute("COMMIT")
     except Exception:
@@ -1098,7 +1102,7 @@ def complete_invocation(result: dict, *, raw_body: bytes | None = None,
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT device_id, state, payload_json, abandoned_by_turn, "
-            "owner_user_id, origin_actor, origin_channel "
+            "owner_user_id, origin_actor, origin_channel, origin_conversation_id "
             "FROM invocations WHERE invocation_id = ?",
             (invocation_id,),
         ).fetchone()
@@ -1119,9 +1123,7 @@ def complete_invocation(result: dict, *, raw_body: bytes | None = None,
         was_abandoned = bool(row["abandoned_by_turn"]) or \
             row["state"] == "expired"
         payload_json = row["payload_json"]
-        origin = (row["origin_channel"] if "origin_channel" in row.keys()
-                  else "", row["origin_actor"] if "origin_actor" in row.keys()
-                  else "")
+        origin = (row["origin_channel"], row["origin_actor"], row["origin_conversation_id"])
         owner_user_id = str(row["owner_user_id"] or "")
         conn.execute(
             """UPDATE invocations
@@ -1150,8 +1152,7 @@ def complete_invocation(result: dict, *, raw_body: bytes | None = None,
     if was_abandoned and state == "done":
         _close_late_undo(payload_json, result)
     # A.2 (fase 7): l'utente CREDE che l'op sia fallita (il turno ha risposto
-    # «esito incerto») → avvisalo dell'esito reale alla prossima visita sul
-    # suo canale (v1: coda user_notices drenata dal primo turno successivo).
+    # «esito incerto») → avvisalo dell'esito reale nella conversazione d'origine.
     if was_abandoned and state in ("done", "failed"):
         _notify_late_outcome(
             payload_json, result, state, origin,
@@ -1185,7 +1186,6 @@ def _notify_late_outcome_scoped(payload_json, result: dict, state: str,
     try:
         payload = json.loads(payload_json) if payload_json else {}
         executor = payload.get("executor") or "?"
-        channel, actor = (origin or ("", ""))
         from devices import get_device
         dev = get_device(result.get("device_id") or "")
         dev_name = getattr(dev, "name", None) or "device"
@@ -1198,14 +1198,23 @@ def _notify_late_outcome_scoped(payload_json, result: dict, state: str,
                else "MSG_LATE_RESULT_FAILED")
         text = _msg(key, tool=executor, device=dev_name,
                     n=n if isinstance(n, int) else "?")
-        import user_notices
-        user_notices.append(
-            channel or "", actor or "host", text,
-            owner_user_id=owner_user_id)
-        log.info("A.2 notice accodata per %s:%s (%s %s)",
-                 channel or "any", actor or "host", executor, state)
+        _deliver_notice(payload, origin, text, owner_user_id=owner_user_id)
     except Exception as ex:  # noqa: BLE001 — best-effort
         log.warning("_notify_late_outcome fallita (fail-open): %r", ex)
+
+
+def _deliver_notice(payload: dict, origin: tuple, text: str, *, owner_user_id: str) -> None:
+    channel, actor, conversation_id = origin
+    if channel == "http":
+        from lre_answers import deliver_device_notice
+
+        if deliver_device_notice(
+                owner_user_id=owner_user_id, actor=actor or "host", conversation_id=conversation_id,
+                parent_turn_id=payload.get("turn_id") or "", reference=payload.get("invocation_id") or "",
+                tool=payload.get("executor") or "?", text=text):
+            return
+    import user_notices
+    user_notices.append(channel or "", actor or "host", text, owner_user_id=owner_user_id)
 
 
 def _close_late_undo(payload_json, result: dict) -> None:

@@ -50,7 +50,7 @@ import hmac
 import sys
 import time
 import uuid
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from pathlib import Path
 from typing import Optional
 
@@ -1455,7 +1455,7 @@ _ATTESA_MASSIMA_RAMO_S = 25
 
 def _consegna_esito_tardivo(futuro, *, channel: str | None,
                             owner_user_id: str, executor: str,
-                            loop=None) -> None:
+                            loop=None, conversation_id: str = "", on_miss=None) -> None:
     """Racconta l'esito di un ramo che ha finito dopo il tetto d'attesa.
 
     Chi ha premuto il bottone ha gia' ricevuto «sta lavorando»: senza questo,
@@ -1472,6 +1472,13 @@ def _consegna_esito_tardivo(futuro, *, channel: str | None,
     Solo canale HTTP, per ora: e' li' che l'utente vede la chat, ed e' li'
     che si prova per primo cio' che e' delicato. Telegram dopo.
     """
+    def _altrimenti():
+        if on_miss is not None:
+            try:
+                on_miss()
+            except Exception:
+                log.exception("orchestration: recapito alternativo di %s fallito", executor)
+
     try:
         if channel != "http" or not owner_user_id:
             return
@@ -1513,11 +1520,20 @@ def _consegna_esito_tardivo(futuro, *, channel: str | None,
             # l'esito sparisce e chi si era sentito promettere «ti dico com'e'
             # andata» non lo sapra' mai. Zero e' il numero che va visto, ed e'
             # esattamente quello che il 19/8/2026 non si e' potuto vedere.
-            raggiunte = _as.publish_to_user(
-                owner_user_id, "operation_done", payload)
+            scope = {"conversation_id": conversation_id} if conversation_id else {}
+            try:
+                raggiunte = _as.publish_to_user(owner_user_id, "operation_done", payload, **scope)
+            except Exception:
+                log.exception("orchestration: consegna dell'esito tardivo fallita")
+                raggiunte = 0
             if raggiunte:
                 log.info("orchestration: esito tardivo di %s consegnato a %d "
                          "collegamenti", executor, raggiunte)
+            elif on_miss is not None:
+                if loop is None:
+                    _altrimenti()
+                else:
+                    loop.run_in_executor(None, copy_context().run, _altrimenti)
             else:
                 log.warning("orchestration: esito tardivo di %s PERSO: nessuno "
                             "in ascolto", executor)
@@ -1531,10 +1547,12 @@ def _consegna_esito_tardivo(futuro, *, channel: str | None,
                 # provarci direttamente non cambierebbe niente.
                 log.info("orchestration: esito tardivo di %s non consegnato "
                          "(ciclo chiuso)", executor)
+                _altrimenti()
                 return
         _pubblica()
     except Exception:  # noqa: BLE001
         log.exception("orchestration: consegna dell'esito tardivo fallita")
+        _altrimenti()
 
 
 def _entro_il_tetto(lavoro, *, executor: str, channel: str | None,

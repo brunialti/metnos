@@ -654,7 +654,18 @@ def publish_event(device_token: str, kind: str, payload: dict) -> int:
     return n
 
 
-def publish_to_user(user_id: str, kind: str, payload: dict) -> int:
+def _receiving_tokens(user_id: str, conversation_id: str):
+    for session in list_sessions_for_user(user_id):
+        token = session.get("device_token")
+        if not token or session.get("revoked_at"):
+            continue
+        if conversation_id and (session["channel"] != "http"
+                                or session["conversation_id"] != conversation_id):
+            continue
+        yield token
+
+
+def publish_to_user(user_id: str, kind: str, payload: dict, *, conversation_id: str = "") -> int:
     """Pubblica un evento a TUTTI i collegamenti vivi di una persona.
 
     Serve quando cio' che si ha in mano e' il proprietario, non il singolo
@@ -667,28 +678,18 @@ def publish_to_user(user_id: str, kind: str, payload: dict) -> int:
     Ritorna quante code sono state raggiunte. Zero non e' un errore: vuol
     dire che nessuno stava ascoltando.
     """
-    if not user_id:
-        return 0
-    raggiunte = 0
-    for sessione in list_sessions_for_user(user_id):
-        token = str(sessione.get("device_token") or "")
-        if token and not sessione.get("revoked_at"):
-            raggiunte += publish_event(token, kind, payload)
-    return raggiunte
+    return sum(publish_event(token, kind, payload)
+               for token in _receiving_tokens(user_id, conversation_id))
 
 
-def listening_pages(user_id: str) -> int:
+def listening_pages(user_id: str, *, conversation_id: str = "") -> int:
     """How many open pages of this person would receive an event now.
 
     The same count `publish_to_user` returns, asked before publishing: who
     has something for a person must know whether a page is there to show it,
     or whether it has to reach them another way."""
-    if not user_id:
-        return 0
-    return sum(
-        len(_SUBSCRIBERS.get(str(session.get("device_token") or ""), ()))
-        for session in list_sessions_for_user(user_id)
-        if not session.get("revoked_at"))
+    return sum(len(_SUBSCRIBERS.get(token, ()))
+               for token in _receiving_tokens(user_id, conversation_id))
 
 
 # Hook nel takeover: dopo aver revocato la sessione vecchia, notifica il

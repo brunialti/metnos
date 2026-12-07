@@ -2325,7 +2325,7 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) ->
 def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised",
                           turn_id=None, actor=None, channel=None,
                           target_device=None, owner_user_id=None,
-                          execution_context=None, target_device_id=""):
+                          execution_context=None, target_device_id="", conversation_id=""):
     """Invoca un executor nella sandbox OS obbligatoria.
 
     Bubblewrap isola ogni executor ordinario. Se non e' disponibile oppure e'
@@ -2527,6 +2527,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
                     "dispatch_key": f"durable:{_dispatch_id}",
                     "execution_context": execution_context,
                 }
+            if conversation_id and channel == "http":
+                _remote_kwargs["conversation_id"] = conversation_id
             # No model-usage envelope on a device: its package cannot report
             # one, and a pending child would only turn the count unknown.
             from monitor_capture import prepare_child
@@ -3055,7 +3057,8 @@ def _observed_call(executor, args, invoke):
 
 def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                     turn_id=None, actor=None, channel=None, target_device=None,
-                    owner_user_id=None, execution_context=None, target_device_id=""):
+                    owner_user_id=None, execution_context=None, target_device_id="",
+                    conversation_id=""):
     """Universal scheduled choke-point for local and remote executors.
 
     The scheduler is synchronous and serial-first by default, so this wrapper
@@ -3073,6 +3076,7 @@ def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                 target_device=target_device, owner_user_id=owner_user_id,
                 execution_context=execution_context,
                 **({"target_device_id": target_device_id} if target_device_id else {}),
+                **({"conversation_id": conversation_id} if conversation_id else {}),
             ))
 
     schedule_kwargs = {
@@ -3087,7 +3091,7 @@ def invoke_executor(executor, args, timeout_s=30, *, autonomy="supervised",
 def submit_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                     turn_id=None, actor=None, channel=None,
                     target_device=None, owner_user_id=None,
-                    execution_context=None, target_device_id=""):
+                    execution_context=None, target_device_id="", conversation_id=""):
     """Submit one admitted executor call to the single central pool.
 
     This is deliberately the asynchronous twin of :func:`invoke_executor`:
@@ -3106,6 +3110,7 @@ def submit_executor(executor, args, timeout_s=30, *, autonomy="supervised",
                 target_device=target_device, owner_user_id=owner_user_id,
                 execution_context=execution_context,
                 **({"target_device_id": target_device_id} if target_device_id else {}),
+                **({"conversation_id": conversation_id} if conversation_id else {}),
             ))
 
     schedule_kwargs = {
@@ -5536,6 +5541,7 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
         exec_obj, args, timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
         actor=actor, channel=channel, owner_user_id=owner_user_id,
         target_device=target_device, turn_id=turn_id,
+        **({"conversation_id": conversation_id} if channel == "http" and conversation_id else {}),
         **({"target_device_id": target_device_id} if target_device_id else {}))
     contract = getattr(exec_obj, "presentation", None)
     if isinstance(result, dict) and contract:
@@ -6030,6 +6036,7 @@ def _run_engine(
     # `_target_name` va a invoke_executor via _invoke; None → esecuzione locale.
     _target_name = placement_target
     _bound_target = {"target_device_id": placement_target_id} if placement_target_id else {}
+    _origin_chat = {"conversation_id": conversation_id} if channel == "http" and conversation_id else {}
     try:
         import credential_mandates as _credential_mandates
         _site_credential_mode = _credential_mandates.site_mode_for_query(query)
@@ -6206,7 +6213,7 @@ def _run_engine(
                 timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
                 autonomy="supervised", turn_id=turn_id,
                 actor=actor, channel=channel, target_device=_target_name,
-                owner_user_id=owner_user_id, **_bound_target)
+                owner_user_id=owner_user_id, **_bound_target, **_origin_chat)
             package_id = _declared_managed_package(exec_obj, result)
             if package_id:
                 starter = _unique_executor_with_capability_hint(
@@ -6219,7 +6226,7 @@ def _run_engine(
                         actor=actor, channel=channel,
                         target_device=_target_name,
                         owner_user_id=owner_user_id,
-                        **_bound_target,
+                        **_bound_target, **_origin_chat,
                     )
                     bound = _bind_managed_dependency_resume(
                         start_result,
@@ -6248,7 +6255,7 @@ def _run_engine(
             timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
             autonomy="supervised", turn_id=turn_id,
             actor=actor, channel=channel, target_device=_target_name,
-            owner_user_id=owner_user_id, **_bound_target)
+            owner_user_id=owner_user_id, **_bound_target, **_origin_chat)
         contract = getattr(exec_obj, "presentation", None)
         if hasattr(future, "add_done_callback"):
             from concurrent.futures import Future
@@ -7469,6 +7476,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                         actor=actor, channel=channel,
                         owner_user_id=owner_user_id,
                         target_device=_placement_target,  # chat-driven placement (ADR 0034)
+                        **({"conversation_id": conversation_id} if channel == "http" and conversation_id else {}),
                         **({"target_device_id": _deferred_device_id} if _deferred_device_id else {}),
                     )
                 except Exception as ex:

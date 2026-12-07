@@ -259,6 +259,11 @@ it comes back online. The person must approve. The form and the queued
 command use the same configured lifetime of 24 hours by default. If the
 form closes while the page is open, chat shows its status.</p>
 
+<p>When the device returns, the deferred result appears in the conversation
+that requested it, with the answer's tables and files. If that page is
+closed, Metnos uses Telegram when paired and saves the answer in chat
+history. Late result notices return to the original conversation.</p>
+
 <ol>
  <li>The server creates a unique job identity, adds an expiry, and signs the
  executor, arguments, destination, and expected code hashes.</li>
@@ -276,7 +281,10 @@ form closes while the page is open, chat shows its status.</p>
 </ol>
 
 <p>The record keeps the signed details of an execution failure. When the
-result is unreadable, chat names the action that failed and the device.</p>
+result is unreadable, chat names the action that failed and the device.
+An expired job abandoned by the turn and still absent from the device cursor
+is withdrawn at redelivery. The server can still record a late result for
+a job the device has already picked up.</p>
 
 <h3>Is the executor deleted after the action?</h3>
 

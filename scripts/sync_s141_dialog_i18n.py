@@ -13,8 +13,8 @@ TRANSLATIONS = {
     "ERR_DEVICE_UNREACHABLE": (
         "Il dispositivo «{name}» non è raggiungibile.", "The device “{name}” is unreachable."),
     "ERR_DEVICE_RECEIVED_TIMEOUT": (
-        "Il dispositivo «{name}» ha ricevuto il lavoro e non ha risposto in tempo.",
-        "The device “{name}” received the work and did not respond in time."),
+        "Il dispositivo «{name}» non ha restituito un esito entro il tempo previsto.",
+        "The device “{name}” did not return a result in time."),
     "ERR_DEVICE_WORK_WITHDRAWN": (
         "Il dispositivo «{name}» non ha preso il lavoro.",
         "The device “{name}” did not pick up the work."),
@@ -37,6 +37,7 @@ TRANSLATIONS = {
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=ROOT / "install/data/i18n_seed.sqlite")
+    parser.add_argument("--key", choices=TRANSLATIONS, action="append")
     args = parser.parse_args()
 
     sys.path.insert(0, str(ROOT / "runtime"))
@@ -45,7 +46,8 @@ def main() -> None:
     i18n.DB_PATH = args.db
     i18n._SEED_DB_PATH = args.db
     conn = i18n._open()
-    for key, (it, en) in sorted(TRANSLATIONS.items()):
+    for key in sorted(args.key or TRANSLATIONS):
+        it, en = TRANSLATIONS[key]
         i18n.set_catalog_translations(key, {"it": it, "en": en}, source_lang="it")
     conn.commit()
     i18n._checkpoint(conn)

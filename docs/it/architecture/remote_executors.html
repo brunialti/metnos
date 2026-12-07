@@ -275,6 +275,12 @@ comando in coda hanno la stessa durata configurata, 24 ore per impostazione
 predefinita. Se la domanda si chiude mentre la pagina è aperta, in chat compare
 il suo stato.</p>
 
+<p>Al ritorno del dispositivo, l'esito di un comando rimandato compare nella
+conversazione in cui è stato chiesto, con le tabelle e i file della risposta.
+Se quella pagina è chiusa, Metnos usa Telegram quando è abbinato e salva la
+risposta nella cronologia. Gli avvisi sugli esiti tardivi tornano nella
+conversazione originale.</p>
+
 <ol>
  <li>Il server crea un'identità univoca per il lavoro, aggiunge una scadenza e
  firma executor, argomenti, destinazione e impronte del codice atteso.</li>
@@ -292,7 +298,10 @@ il suo stato.</p>
 </ol>
 
 <p>Il dettaglio firmato di un guasto resta nel registro. Se manca un esito
-leggibile, la chat dice quale azione non è riuscita e su quale dispositivo.</p>
+leggibile, la chat dice quale azione non è riuscita e su quale dispositivo.
+Un lavoro scaduto, abbandonato dal turno e ancora assente dal cursore del
+dispositivo viene ritirato al momento della riconsegna. Un esito tardivo di
+un lavoro che il dispositivo ha già preso può ancora essere registrato.</p>
 
 <h3>L'executor viene cancellato dopo l'azione?</h3>
 

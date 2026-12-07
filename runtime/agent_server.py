@@ -212,7 +212,7 @@ _DEFER_RUN_LOCK = threading.Lock()
 def _run_deferred_for_device(device_id: str) -> None:
     """A.1: ri-esegue i turni differiti del device appena torna a pollare.
     Best-effort, MAI blocca il poll (gira nel thread pool). Il re-run è un
-    run_turn PIENO (planning fresco, gate, undo standard); esito → notice."""
+    run_turn PIENO (planning fresco, gate, undo standard)."""
     try:
         device = devices.get_device(device_id)
         owner_user_id = str(getattr(device, "owner_user_id", "") or "")
@@ -239,12 +239,22 @@ def _run_deferred_for_device(device_id: str) -> None:
                         _DEFER_RUN.add(rid)
                     try:
                         if rec.get("state") == "expired":
+                            text = _m("MSG_DEFER_EXPIRED", device=rec.get("device_name") or "?",
+                                      query=(rec.get("query") or "")[:80])
+                            if rec.get("channel") == "http" and rec.get("conversation_id"):
+                                try:
+                                    from lre_answers import deliver_device_notice
+                                    deliver_device_notice(
+                                        owner_user_id=owner_user_id, actor=rec.get("actor") or "host",
+                                        conversation_id=rec["conversation_id"], parent_turn_id="",
+                                        reference=rid, tool="", text=text)
+                                except Exception:
+                                    log.exception("A.1 could not deliver expiry for %s", rid)
+                                continue
                             _un.append(
                                 rec.get("channel") or "",
                                 rec.get("actor") or "host",
-                                _m("MSG_DEFER_EXPIRED",
-                                   device=rec.get("device_name") or "?",
-                                   query=(rec.get("query") or "")[:80]),
+                                text,
                                 owner_user_id=owner_user_id,
                             )
                             continue
@@ -267,6 +277,13 @@ def _run_deferred_for_device(device_id: str) -> None:
                         _dt.mark(
                             rid, "done" if ok else "failed",
                             owner_user_id=owner_user_id)
+                        if rec.get("channel") == "http" and getattr(nl, "conversation_id", ""):
+                            try:
+                                from lre_answers import deliver_returned_device_turn
+                                deliver_returned_device_turn(nl, reference=rid)
+                            except Exception:
+                                log.exception("A.1 could not deliver deferred %s", rid)
+                            continue
                         _tid = (getattr(nl, "turn_id", "") or "")[:8]
                         _outcome = (
                             getattr(nl, "final_message", "") or "")[:200]
@@ -315,8 +332,8 @@ async def poll(request: web.Request) -> web.Response:
     # prova che il loop sequenziale e' pronto a ricevere altro lavoro.
     await loop.run_in_executor(None, lambda: devices.poll_seen(device.id))
     # Fase 7 A.1: il device è TORNATO (sta pollando) → esegui i turni
-    # DIFFERITI col suo consenso. Fire-and-forget nel thread pool; l'esito
-    # arriva all'utente via user_notices (A.2). Dedup in-process (_DEFER_RUN).
+    # DIFFERITI col suo consenso. Fire-and-forget nel thread pool, con
+    # dedup in-process (_DEFER_RUN).
     loop.run_in_executor(None, _run_deferred_for_device, device.id)
 
     deadline = loop.time() + block_ms / 1000.0

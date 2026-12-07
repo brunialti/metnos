@@ -967,11 +967,15 @@ def _bounded_for_chat(text: str) -> str:
         message("MSG_LRE_ANSWER_CUT", shown=len(head), total=len(text)))))
 
 
-def _show_in_open_pages(entry: dict, completion) -> bool:
-    """Show it in every open page of the person; False when there is none."""
+def _show_in_open_pages(entry: dict, completion, *, conversation_id: str = "",
+                        on_miss=None) -> bool:
+    """Show it in the person's open pages, optionally in one conversation."""
     import active_sessions
 
-    if not active_sessions.listening_pages(entry["owner_user_id"]):
+    scope = {"conversation_id": conversation_id} if conversation_id else {}
+    if on_miss is not None:
+        scope["on_miss"] = on_miss
+    elif not active_sessions.listening_pages(entry["owner_user_id"], **scope):
         return False
     from concurrent.futures import Future
 
@@ -982,7 +986,7 @@ def _show_in_open_pages(entry: dict, completion) -> bool:
     settled.set_result(completion)
     _consegna_esito_tardivo(
         settled, channel="http", owner_user_id=entry["owner_user_id"],
-        executor=entry["tool"], loop=TurnEventLog.get().bound_loop())
+        executor=entry["tool"], loop=TurnEventLog.get().bound_loop(), **scope)
     return True
 
 
@@ -1091,15 +1095,33 @@ def close_telegram_question(state: dict) -> None:
             log.exception("lre_answers: Telegram buttons could not be removed")
 
 
-def _send_files_to_telegram(entry: dict, turn) -> int:
+def _send_files_to_telegram(entry: dict, turn, *, server_outputs_only: bool = False) -> int:
     """The files of the answer as documents, after its text: a link of the
     web chat is of no use in a Telegram chat. Best effort, each on its own."""
     from channels.telegram import TelegramChannel
     from durable_workloads.events import resolve_telegram_recipient
 
+    allowed_paths = None
+    if server_outputs_only:
+        # A device result names files on that device. Upload only files
+        # observed as server outputs of the replay.
+        from agent_runtime import _derive_file_attachments
+
+        allowed_paths = set()
+        for step in turn.steps:
+            result = step.result if isinstance(step.result, dict) else {}
+            if not result.get("ok") or result.get("_remote") or result.get("_ran_on_device"):
+                continue
+            declared = result.get("attachments")
+            local = declared if isinstance(declared, list) else []
+            local = local + _derive_file_attachments(step.chosen_tool, result)
+            allowed_paths.update(item["path"] for item in local
+                                 if isinstance(item, dict) and isinstance(item.get("path"), str))
     sent = 0
     for item in getattr(turn, "attachments", None) or []:
         if not (isinstance(item, dict) and item.get("kind") == "file" and item.get("path")):
+            continue
+        if allowed_paths is not None and item["path"] not in allowed_paths:
             continue
         try:
             recipient = resolve_telegram_recipient(entry["owner_user_id"])
@@ -1187,7 +1209,17 @@ def _deliver_alternate_question(entry: dict, turn, *, title: str = "") -> tuple[
     return closed, ""
 
 
-def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) -> str:
+def _push_turn_to_telegram(entry: dict, turn, completion, title: str, *,
+                           server_outputs_only: bool = False) -> str:
+    text, buttons = _question_for_telegram(entry, turn, _bounded_for_chat(completion.text))
+    told = _send_to_telegram(entry, "\n\n".join(part for part in (title, text) if part), buttons=buttons)
+    if told == "sent":
+        _send_files_to_telegram(entry, turn, server_outputs_only=server_outputs_only)
+    return told
+
+
+def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False,
+          origin_only: bool = False) -> str:
     """Put what was written in front of the person, where they are now.
 
     A request made in the web chat is shown in the person's open pages. It
@@ -1197,7 +1229,8 @@ def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) ->
     answered there. ``title`` heads the Telegram text when the text does not
     name the job by itself. Page timers set ``also_telegram`` even when the
     person is at the page. It may arrive long after the request, or in a
-    chat where the request was never written.
+    chat where the request was never written. With ``origin_only``, Telegram
+    is the fallback when the original conversation's stream receives nothing.
     """
     from orchestration import _completion_from_turnlog
 
@@ -1208,6 +1241,11 @@ def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) ->
     in_page = False
     if asked_on_the_web:
         try:
+            if origin_only:
+                _show_in_open_pages(entry, completion, conversation_id=entry["conversation_id"],
+                                    on_miss=lambda: _push_turn_to_telegram(
+                                        entry, turn, completion, title, server_outputs_only=True))
+                return "recorded"
             in_page = _show_in_open_pages(entry, completion)
         except Exception:  # noqa: BLE001 - then it goes the other way
             log.exception("lre_answers: open pages of %s not reached",
@@ -1216,12 +1254,8 @@ def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) ->
         return "page"
     if not asked_on_the_web and entry["channel"] != "telegram":
         return "recorded"
-    text, buttons = _question_for_telegram(
-        entry, turn, _bounded_for_chat(completion.text))
-    told = _send_to_telegram(entry, "\n\n".join(
-        part for part in (title, text) if part), buttons=buttons)
+    told = _push_turn_to_telegram(entry, turn, completion, title, server_outputs_only=origin_only)
     if told == "sent":
-        _send_files_to_telegram(entry, turn)
         return "telegram"
     if in_page:
         return "page"
@@ -1230,6 +1264,51 @@ def _push(entry: dict, turn, *, title: str = "", also_telegram: bool = False) ->
     # Asked in the web chat, no page open, no Telegram chat to write to: the
     # answer waits in the conversation, where the page shows it when opened.
     return "recorded"
+
+
+def deliver_returned_device_turn(turn, *, reference: str, tool: str = "") -> str:
+    """Deliver a saved HTTP turn to its origin, with the usual Telegram fallback."""
+    entry = {"owner_user_id": turn.owner_user_id, "actor": turn.actor,
+             "channel": "http", "conversation_id": turn.conversation_id,
+             "workload_id": reference, "tool": tool}
+    return _push(entry, turn, origin_only=True)
+
+
+def deliver_device_notice(*, owner_user_id: str, actor: str, conversation_id: str,
+                          parent_turn_id: str, reference: str, tool: str, text: str) -> bool:
+    """Record an ordinary late notice in the authenticated original chat."""
+    from active_sessions import conversation_for_user
+
+    if not conversation_id and parent_turn_id:
+        # Older queued invocations have only the origin turn in signed data.
+        from turn_feedback import _load_turn
+        parent = _load_turn(parent_turn_id) or {}
+        if parent.get("owner_user_id") == owner_user_id and parent.get("channel") == "http":
+            conversation_id = parent.get("conversation_id") or ""
+    if not conversation_id:
+        return False
+
+    def queue_telegram_notice():
+        # Acknowledge the signed result without waiting for Telegram.
+        import user_notices
+        from users import get_user
+
+        recipient = get_user(owner_user_id)
+        if recipient:
+            user_notices.append("telegram", recipient["name"], text, owner_user_id=owner_user_id)
+
+    if not conversation_for_user(conversation_id, owner_user_id, "http"):
+        queue_telegram_notice()
+        return True
+    entry = {"owner_user_id": owner_user_id, "actor": actor, "channel": "http",
+             "conversation_id": conversation_id, "turn_id": parent_turn_id,
+             "query": "", "target_device": "", "tool": tool, "workload_id": reference}
+    turn = _write_turn(entry, text=text, kind="answer", result=None)
+    from orchestration import _completion_from_turnlog
+
+    _show_in_open_pages(entry, _completion_from_turnlog(turn), conversation_id=conversation_id,
+                        on_miss=queue_telegram_notice)
+    return True
 
 
 def _tell_outcome(entry: dict, store, state) -> str:
