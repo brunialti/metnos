@@ -2812,11 +2812,13 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     from monitor_capture import prepare_child
     _monitor_child = prepare_child(env)
     if execution_context is None:
+        from playwright_sidecar.collection_progress import watch
         try:
-            result = subprocess.run(
-                cmd, input=payload, capture_output=True, text=True, timeout=timeout_s,
-                env=env,
-            )
+            with watch(executor, env, enabled=channel == "http"):
+                result = subprocess.run(
+                    cmd, input=payload, capture_output=True, text=True, timeout=timeout_s,
+                    env=env,
+                )
         except subprocess.TimeoutExpired:
             # Normalize at the common invocation boundary, including callers
             # outside the engine. Never expose bwrap commands or host paths.
@@ -4423,16 +4425,17 @@ class TurnLog:
             # Stored observations from earlier releases used the per-source
             # row limit to describe a model output interruption.
             limits = [cut for cut in res.get("truncations") or [] if isinstance(cut, dict)]
-            if res.get("output_truncated_sources") and not any(
-                cut.get("cap_field") == "model_output" for cut in limits
-            ):
-                row_limits = [collection_limit_message("model_output", None)]
-            else:
-                row_limits = [collection_limit_message(
-                    cut.get("cap_field"), cut.get("cap_value"),
-                    used=cut.get("used"), available_total=cut.get("available_total"),
-                ) for cut in limits if cut.get("cap_field") in (
-                    "model_output", "model_row_labels", "max_per_text")]
+            legacy_model_cut = res.get("output_truncated_sources") and not any(
+                cut.get("cap_field") == "model_output" for cut in limits)
+            row_fields = ("model_output", "model_observed_rows", "model_unverified_rows", "model_row_labels")
+            if not legacy_model_cut:
+                row_fields += ("max_per_text",)
+            row_limits = [collection_limit_message(
+                cut.get("cap_field"), cut.get("cap_value"),
+                used=cut.get("used"), available_total=cut.get("available_total"),
+            ) for cut in limits if cut.get("cap_field") in row_fields]
+            if legacy_model_cut:
+                row_limits.insert(0, collection_limit_message("model_output", None))
             if any(row_limits):
                 for limit_key, parameters in (limit for limit in row_limits if limit):
                     key = (limit_key, tuple(parameters.items()))

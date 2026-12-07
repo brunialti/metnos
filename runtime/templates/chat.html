@@ -1052,6 +1052,7 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
       ifr.title = CHAT_I18N.dialogAria;
       const loading = document.createElement('div');
       loading.className = 'dialog-stale';
+      loading.setAttribute('role', 'status');
       loading.textContent = {{ msg("MSG_PHASE_PLANNING")|tojson }};
       wrap.appendChild(loading);
       inlineFormWrap = wrap;
@@ -1193,7 +1194,11 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
               pollDialog(true);
               return;
             }
-            loading.textContent = {{ msg("MSG_GATE_IN_CORSO")|tojson }};
+            const statusHtml = await response.text();
+            if(!d.isConnected) return;
+            const status = new DOMParser().parseFromString(statusHtml, 'text/html')
+              .querySelector('[role="status"]');
+            loading.textContent = status?.textContent || {{ msg("MSG_GATE_IN_CORSO")|tojson }};
             wrap.replaceChildren(loading);
             pollDialog();
             return;
@@ -2525,8 +2530,7 @@ form.addEventListener('submit', async (e) => {
   const tStart = Date.now();
   let pending = add('thinking', {{ msg("MSG_PHASE_THINKING")|tojson }});
   // Cache stato breadcrumb del turno corrente.
-  let lastLivePath = null;
-  let lastPredicted = null;
+  let hasLivePath = false;
 
   // Handler unico per ogni evento SSE (formato {kind, data}), condiviso fra
   // gli eventi dello stream resumable EventSource. Tutta la logica di
@@ -2536,9 +2540,16 @@ form.addEventListener('submit', async (e) => {
   const processSSEEvent = (kind, data) => {
     if(kind === 'thinking' || kind === 'progress' || kind === 'start'
        || kind === 'update'){
-      if(lastLivePath) {
-        if(pending){ pending.remove(); }
-        pending = renderLivePath(lastLivePath, lastPredicted || []);
+      if(hasLivePath) {
+        if(kind === 'update' && data.message && pending) {
+          let checkpoint = pending.querySelector('[role="status"]');
+          if(!checkpoint) {
+            checkpoint = document.createElement('div');
+            checkpoint.setAttribute('role', 'status');
+            pending.appendChild(checkpoint);
+          }
+          checkpoint.textContent = data.message;
+        }
       } else if(pending) {
         // Fallback fase-aware (pre-pipeline, nessun tool ancora): se l'evento
         // non porta message/label, mostra la fase corrente invece del generico
@@ -2559,8 +2570,7 @@ form.addEventListener('submit', async (e) => {
         ? data.path : [data.tool || '?'];
       const predicted = Array.isArray(data.predicted_remaining)
         ? data.predicted_remaining : [];
-      lastLivePath = livePath;
-      lastPredicted = predicted;
+      hasLivePath = true;
       pending = renderLivePath(livePath, predicted);
     } else if(kind === 'tool_result'){
       // nop: il prossimo tool_call (se c'e') sovrascrive il placeholder.

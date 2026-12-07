@@ -266,7 +266,9 @@ class Listed:
     records: dict = dataclass_field(default_factory=dict)    # source index -> copied records
     residual: dict = dataclass_field(default_factory=dict)   # source index -> text for the model
     meta: dict = dataclass_field(default_factory=dict)       # closed diagnostics counters
+    observed_rows: int = 0                                  # distinct potentially relevant rows
     unread_rows: int = 0                                    # bound rows with no usable reading
+    unverified_blocks: int = 0                              # unread spans without known row boundaries
     derived: list = dataclass_field(default_factory=list)   # copied record, missing fields, row text
 
 
@@ -375,7 +377,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         meta[key] = meta.get(key, 0) + n
 
     pages: dict[tuple, list] = {}
-    observed, skipped = {}, {}
+    observed, bounded, skipped, sectioned = {}, {}, {}, {}
     for index, source in enumerate(sources):
         rows = source.get("_source_list") if isinstance(source, dict) else None
         if not (isinstance(rows, dict) and isinstance(rows.get("ref"), str)
@@ -391,11 +393,20 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
                         else ())
             if (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)
                     and type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
-                if rows.get("observed") is True:
-                    observed[index] = observed.get(index, 0) + 1
-                    if rows.get("repeated") is True:
-                        skipped.setdefault(index, []).append((start, end))
-                        continue
+                span = start, end
+                if rows.get("repeated") is True and rows.get("observed") is True:
+                    skipped.setdefault(index, set()).add(span)
+                    continue
+                if rows.get("observed") is True or headings:
+                    observed.setdefault(index, set()).add(span)
+                    # The browser can bind a fragment of a visual row. Count
+                    # it as one row only with an independent structural witness.
+                    types = [kind(value, months) for value in segments] if len(segments) >= 3 else []
+                    if (headings or row.get("sectioned") is True
+                            or (types.count("date") == 1 and types.count("amount") == 1)):
+                        bounded.setdefault(index, set()).add(span)
+                if row.get("sectioned") is True:
+                    sectioned.setdefault(index, set()).add(span)
                 pages.setdefault((rows["ref"], headings), []).append((index, start, end, segments))
     if not pages and not skipped:
         return listed
@@ -436,8 +447,8 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     copied: dict[int, list] = {}
     page_labels: dict[tuple, set] = {}
 
-    def copy_row(index, start, end, segments, template, choice, *, headed=False):
-        observed_row = index in observed or headed
+    def copy_row(index, start, end, segments, template, choice):
+        observed_row = (start, end) in observed.get(index, ())
         record = _record(segments, template, choice, fields, observed=observed_row)
         if observed_row:
             missing = tuple(name for name in fields if name not in choice["fields"])
@@ -462,11 +473,12 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         if choice["items"] == "no":
             note("list_not_items")
             for index, start, end, _segments in items:
-                if index in observed:
-                    skipped.setdefault(index, []).append((start, end))
+                if ((start, end) in observed.get(index, ())
+                        and (start, end) not in sectioned.get(index, ())):
+                    skipped.setdefault(index, set()).add((start, end))
             continue
         for index, start, end, segments in items:
-            copy_row(index, start, end, segments, template, choice, headed=bool(headings))
+            copy_row(index, start, end, segments, template, choice)
         # The same label read as two different fields on one page is declared.
         page = items[0][0]
         for name, n in choice["fields"].items():
@@ -489,25 +501,32 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         declared = source["_source_list"]["rows"]
         text = source["text"]
         rows = sorted(copied.get(index, ()), key=lambda item: item[0])
-        ignored = skipped.get(index, [])
+        ignored = skipped.get(index, set())
+        copied_spans = {row[:2] for row in rows}
         if rows:
             listed.records[index] = [record for _start, _end, record in rows]
             note("list_copied_rows", len(rows))
         if index in observed:
-            listed.unread_rows += observed[index] - len(rows) - len(ignored)
-        if not rows and not ignored:
+            distinct = observed[index] - ignored
+            missing = distinct - copied_spans
+            unread = missing.intersection(bounded.get(index, ()))
+            listed.observed_rows += len(distinct & copied_spans) + len(unread)
+            listed.unread_rows += len(unread)
+            listed.unverified_blocks += len(missing - unread)
+        # A known row shape must never be expanded into a whole-page rewrite
+        # just because the model's column choice was unusable.
+        removed = copied_spans | ignored | sectioned.get(index, set())
+        if not removed:
             continue
         pieces, tail = [], 0
-        for start, end in sorted([*(item[:2] for item in rows), *ignored]):
+        for start, end in sorted(removed):
             pieces.append(text[tail:start])
             tail = end
         pieces.append(text[tail:])
         left = "\n".join(piece.strip() for piece in pieces if piece.strip())
-        left_rows = len(declared) - len(rows) - len(ignored)
-        unread_headed = len(rows) < len(declared) and any(
-            isinstance(row, dict) and row.get("headings") for row in declared)
-        unread_observed = index in observed and left_rows > 0
-        listed.residual[index] = left if unread_observed or unread_headed or _has_value(left, months) else ""
+        left_rows = len(declared) - len(removed)
+        unread_observed = bool(observed.get(index, set()) - removed)
+        listed.residual[index] = left if unread_observed or _has_value(left, months) else ""
         if left_rows:
             note("list_rows_left_to_model", left_rows)
     return listed

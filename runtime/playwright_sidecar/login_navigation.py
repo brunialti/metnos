@@ -68,6 +68,14 @@ def state_key(url: str, candidates: list[dict]) -> str:
     return hashlib.sha256(json.dumps([url, controls]).encode()).hexdigest()
 
 
+def _unique_control_states(candidates: list[dict]) -> dict[str, str | None]:
+    states: dict[str, str | None] = {}
+    for candidate in candidates:
+        identity = candidate_key(candidate)
+        states[identity] = None if identity in states else state_key("", [candidate])
+    return states
+
+
 def replay_page_diagnostics(previous: dict, current: dict, *, producer: str) -> dict:
     """Explain the existing refusal using equality only; keep values private."""
     result = {"producer": producer if producer in ("broker_page", "nav_refresh") else "unknown"}
@@ -187,10 +195,22 @@ async def discover(state: dict, *, observe, choose, execute, restore,
         # A state changed in place explores what the change revealed; the
         # controls it shares with its parent are the parent's alternatives,
         # explored from there instead of from every menu opened on the way.
-        via = (child.get("via") or {}).get("key")
-        key = child["observation"]["key"]
-        left = {candidate_key(c) for c in parent["observation"]["candidates"]} - {via}
+        via = child.get("via") or {}
+        current, previous = child["observation"], parent["observation"]
+        key = current["key"]
+        left = {candidate_key(c) for c in previous["candidates"]} - {via.get("key")}
         left -= tried.get(key, set())
+        if (exhaustive and left and not child["cycle"] and not via.get("aside")
+                and via.get("continuation") is True and previous.get("page") is not None
+                and previous["page"] is current.get("page")
+                and all(previous.get(field) == current.get(field)
+                        for field in ("url", "partition_at", "cutoff_context"))):
+            # An expanded list can explore an unchanged alternative from its
+            # latest observation. The broker still decides and binds it there.
+            saved = _unique_control_states(previous["candidates"])
+            live = _unique_control_states(current["candidates"])
+            left = {identity for identity in left
+                    if not saved[identity] or saved[identity] != live.get(identity)}
         deferred.setdefault(key, set()).update(left)
         tried.setdefault(key, set()).update(left)
 

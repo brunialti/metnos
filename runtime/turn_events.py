@@ -253,6 +253,19 @@ class TurnEventLog:
         with self._lock:
             return turn_id in self._turns
 
+    def latest_update(self, turn_id: str) -> str:
+        """Return the latest plain checkpoint on an active turn."""
+        with self._lock:
+            st = self._turns.get(turn_id)
+            if st is None or st.closed:
+                return ""
+            for event in reversed(st.events):
+                if event.event_type == "update":
+                    message = event.payload.get("message")
+                    if isinstance(message, str) and message:
+                        return message
+            return ""
+
     def snapshot(self, turn_id: str) -> dict | None:
         """Copia coerente per route/diagnostica, senza esporre il dict privato."""
         with self._lock:

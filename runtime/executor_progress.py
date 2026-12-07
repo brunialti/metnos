@@ -17,6 +17,10 @@ _CURRENT_PROGRESS: ContextVar[object | None] = ContextVar(
 )
 
 
+def current() -> object | None:
+    return _CURRENT_PROGRESS.get()
+
+
 @contextmanager
 def bind(progress: object | None) -> Iterator[None]:
     token = _CURRENT_PROGRESS.set(progress)
@@ -28,8 +32,7 @@ def bind(progress: object | None) -> Iterator[None]:
 
 def update(label: str) -> bool:
     """Publish one free-form checkpoint; return whether it was delivered."""
-    progress = _CURRENT_PROGRESS.get()
-    callback = getattr(progress, "update_free", None)
+    callback = getattr(current(), "update_free", None)
     if not callable(callback):
         return False
     try:

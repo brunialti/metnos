@@ -2183,7 +2183,9 @@ def _dialog_terminal_response(dialog_id: str, state: str,
                    if isinstance(receipt, dict) else "")
         message = message or _msg("MSG_ORCH_DIALOG_DONE")
     elif state == "processing":
-        message = _msg("MSG_GATE_IN_CORSO")
+        from turn_events import TurnEventLog
+        message = (TurnEventLog.get().latest_update("dialog:" + dialog_id)
+                   or _msg("MSG_GATE_IN_CORSO"))
     elif state == "interrupted":
         message = _msg("MSG_DIALOG_RESUME_UNCERTAIN")
     else:
@@ -2206,7 +2208,7 @@ def _dialog_terminal_response(dialog_id: str, state: str,
     body = (
         f"<!doctype html><html lang=\"{ui_lang}\"><meta charset=utf-8>"
         f"<div data-dialog-state=\"{state}\">"
-        f"<p>{_html.escape(message)}</p>"
+        f'<p role="status">{_html.escape(message)}</p>'
         f"<p>{dialog_label} <code>{_html.escape(dialog_id)}</code></p>"
         "</div>"
         f"<script>parent.postMessage({terminal_event},parent.location.origin);"
@@ -2402,7 +2404,7 @@ def _start_dialog_callback(request, sender_id, dialog_id, state, reservation):
     """Detach delivery, preserving bounded admission and actual activity."""
     import dialog_pending
     from http_auth import external_request_scheme
-    from turn_events import TurnEventLog
+    from turn_events import TurnEventLog, TurnEventProgress
     activity_id = "dialog:" + dialog_id
     events = TurnEventLog.get()
     # Internal activity only: the callback supplies the real user-visible turn.
@@ -2427,7 +2429,8 @@ def _start_dialog_callback(request, sender_id, dialog_id, state, reservation):
                 result = process_completion_callback(
                     sender_id, dialog_id, actor=state.get("actor") or "host",
                     channel=str(state.get("channel") or "http"),
-                    owner_user_id=owner, host_override=origin)
+                    owner_user_id=owner, host_override=origin,
+                    progress=TurnEventProgress(activity_id, log=events))
             except Exception:
                 log.exception("dialog callback failed dialog=%s", dialog_id)
                 persist_error()

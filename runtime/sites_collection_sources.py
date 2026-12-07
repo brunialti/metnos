@@ -10,6 +10,7 @@ import hashlib
 import copy
 import json
 from collections import Counter
+from datetime import date
 from itertools import combinations
 
 from record_identity import (conflicting_fields, conflicting_self_identifier_fields,
@@ -150,6 +151,46 @@ def _rendered_rows(page: dict, key: str):
             yield from rows
 
 
+def _sectioned_rows(text: str):
+    """Align rows whose day and month render separately under a dated section.
+
+    The browser may have bound only the cells inside those rows. Require a
+    repeated shape with a separately rendered amount and an explicit year.
+    """
+    from list_columns import kind
+    from time_window_parser import observed_month_names
+
+    months = observed_month_names()
+    lines = [(match.start(), match.end(), " ".join(match[0].split()))
+             for match in re.finditer(r"[^\r\n]+", text) if match[0].strip()]
+    sections = []
+    for i, (_start, _end, line) in enumerate(lines):
+        parts = line.casefold().split()
+        if len(parts) == 2 and parts[0] in months and re.fullmatch(r"[0-9]{4}", parts[1]):
+            sections.append((i, months[parts[0]], int(parts[1])))
+    candidates = []
+    for section, (heading, month, year) in enumerate(sections):
+        stop = sections[section + 1][0] if section + 1 < len(sections) else len(lines)
+        starts = [i for i in range(heading + 1, stop - 1)
+                  if re.fullmatch(r"[0-9]{1,2}", lines[i][2])
+                  and months.get(lines[i + 1][2].casefold()) == month]
+        for i, end in zip(starts, starts[1:] + [stop]):
+            if not 3 <= end - i - 2 <= 23:
+                continue
+            try:
+                observed = date(year, month, int(lines[i][2])).isoformat()
+            except ValueError:
+                continue
+            cells = [line[2] for line in lines[i + 2:end]]
+            amounts = [j for j, cell in enumerate(cells) if kind(cell, months) == "amount"]
+            if len(amounts) == 1:
+                start = lines[heading if i == heading + 1 else i][0]
+                row = (start, lines[end - 1][1], [observed, *cells], None)
+                candidates.append(((len(cells), amounts[0]), row))
+    shapes = Counter(shape for shape, _row in candidates)
+    return [row for shape, row in candidates if shapes[shape] > 1]
+
+
 def _unique_resource_row(page: dict, resource: str):
     # Native href plus an observed successful edge, not URL/content equality.
     if (not isinstance(resource, str) or not resource.startswith(("https://", "http://"))
@@ -222,7 +263,8 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
         for start, end, child_key, _row in items:
             groups.setdefault(child_key, {child_key}).add(f"{parent_key}:{start}:{end}")
 
-    def source(page, ordinal, text, partition, child_key=None, rank=0, rows=(), observed=False):
+    def source(page, ordinal, text, partition, child_key=None, rank=0, rows=(), observed=False,
+               sectioned=()):
         ref = _opaque(session_id, "source", ordinal, page.get("key"), partition)
         result = {key: value for key, value in page.items()
                   if key not in ("_source_tables", "_source_row_groups")}
@@ -233,6 +275,7 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
             result["_source_list"] = {"ref": _opaque(session_id, "list", ordinal, page.get("key")),
                                       **({"observed": True} if observed else {}),
                                       "rows": [{"segments": segments, "start": start, "end": end,
+                                                **({"sectioned": True} if (start, end) in sectioned else {}),
                                                 **({"headings": headings} if headings else {})}
                                                for start, end, segments, headings in rows]}
         if child_key is not None:
@@ -249,18 +292,29 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
     for ordinal, page in native:
         key = page.get("key")
         items = sorted(spans.get(key, []))
-        rows, observed = [], False
+        rows, sectioned, observed = [], [], False
         if isinstance(page.get("text"), str):
             rows = list(_rendered_rows(page, "_source_tables"))
             headed_spans = [(start, end) for start, end, _cells, _labels in rows]
             rows.extend((start, end, segments, None) for start, end, segments in list_rows(page)
                         if not any(start < b and a < end for a, b in headed_spans))
-            if not rows:
-                rows = sorted(_rendered_rows(page, "_source_row_groups"))
-                observed = bool(rows)
+            if not headed_spans:
+                groups_on_page = list(_rendered_rows(page, "_source_row_groups"))
+                sectioned = _sectioned_rows(page["text"]) if groups_on_page else []
+                if sectioned:
+                    # Preserve a specific row successfully linked to a detail.
+                    sectioned = [row for row in sectioned if not any(
+                        row[0] < end and start < row[1] for start, end, *_ in items)]
+                    rows = sorted([*sectioned, *(row for row in rows if not any(
+                        row[0] < end and start < row[1] for start, end, *_ in sectioned))])
+                    observed = bool(sectioned)
+                elif not rows:
+                    rows = sorted(groups_on_page)
+                    observed = bool(rows)
         # A detail containing another linked collection is not proven 1:1.
         if key in groups and items:
-            result.append(source(page, ordinal, page["text"], "whole", rows=rows, observed=observed))
+            result.append(source(page, ordinal, page["text"], "whole", rows=rows, observed=observed,
+                                 sectioned={(start, end) for start, end, *_ in sectioned}))
             continue
         pieces, tail = [], 0
         for start, end, _child, _row in items:
@@ -282,7 +336,8 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
                              if (place := kept(start, end)) is not None]
             result.append(source(page, ordinal, residual, "residual",
                                  key if key in groups else None, 1, rows=residual_rows,
-                                 observed=observed))
+                                 observed=observed, sectioned={kept(start, end)
+                                                              for start, end, *_ in sectioned}))
         for start, end, child_key, row in items:
             fields = next(((cells, headings) for a, b, cells, headings in rows
                            if start == a and end == b), (_segments(row), None))
@@ -296,10 +351,10 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
             continue
         location = (urldefrag(item["url"])[0], item.get("context"), item.get("partition_ref"))
         row_values = [row["segments"] for row in listed["rows"]]
-        # A later photograph with the same ordered rows and more beside
-        # them already supplies these occurrences. Keep other earlier text.
+        # A later photograph showing the same ordered rows already supplies
+        # these occurrences, with or without more rows at either end.
         n = len(row_values)
-        if any(len(later) > n and (later[:n] == row_values or later[-n:] == row_values)
+        if any(len(later) >= n and (later[:n] == row_values or later[-n:] == row_values)
                for later in growing.setdefault(location, [])):
             listed["repeated"] = True
         else:

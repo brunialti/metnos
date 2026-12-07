@@ -12,12 +12,14 @@ Contratto: ogni funzione ritorna SEMPRE un dict. In caso di sidecar irraggiungib
 from __future__ import annotations
 
 import json
+import os
 import socket
 import time
 import urllib.error
 import urllib.request
 
 from playwright_sidecar import contract as _contract
+from playwright_sidecar.collection_progress import ENV as _COLLECTION_PROGRESS_ENV
 from playwright_sidecar import login_navigation as _navigation
 
 DEFAULT_HOST = "127.0.0.1"
@@ -193,14 +195,21 @@ def session_act(*, session_id: str, owner: str, action: str,
                 scope: str | None = None, continuation_id: str | None = None,
                 download_request: dict | None = None, **kw) -> dict:
     kw.setdefault("timeout_s", ACTION_TIMEOUT_S)
+    progress = os.environ.get(_COLLECTION_PROGRESS_ENV)
     return _post("/session/act", {
         "session_id": session_id, "owner": owner, "action": action,
         "value_ref": value_ref, "approval_token": approval_token,
         "goal_query": goal_query, "done_when": done_when,
         "record_mode": record_mode,
         "scope": scope, "continuation_id": continuation_id,
+        **({"progress": progress} if progress else {}),
         **({"download_request": download_request} if download_request is not None else {}),
     }, **kw)
+
+
+def collection_count(token: str, **kw) -> dict:
+    kw.setdefault("timeout_s", 1.0)
+    return _post("/session/collection-progress", {"progress": token}, **kw)
 
 
 def session_download_transfer(*, session_id: str, owner: str, captured: dict,

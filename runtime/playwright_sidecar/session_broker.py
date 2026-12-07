@@ -51,6 +51,7 @@ from playwright_sidecar import browser_surface
 from playwright_sidecar import cookie_privacy
 from playwright_sidecar import collection_evidence
 from playwright_sidecar import collection_outcome
+from playwright_sidecar import collection_progress
 from playwright_sidecar import collection_termination
 from playwright_sidecar import login_navigation
 from playwright_sidecar import collection_context
@@ -5645,6 +5646,7 @@ async def _discover_collection(entry: dict, session_id: str,
     # An approval resume created by the previous runtime keeps its traversal
     # and remaining budget; only its missing transport scope is initialized.
     state.setdefault("source_scope", secrets.token_hex(16))
+    collection_progress.publish(len(entry.get(collection_evidence.PAGES, ())))
     record_contexts = {}
     navigation_anchor = None
 
@@ -5756,6 +5758,8 @@ async def _discover_collection(entry: dict, session_id: str,
 
     def retain_snapshot(snapshot):
         added = collection_evidence.retain(entry, snapshot)
+        if added:
+            collection_progress.publish(len(entry[collection_evidence.PAGES]))
         recovery = state.get("replay_recovery")
         if added and recovery and recovery["resume_at"] is None and not recovery.get("refresh") and (
                 state.get("pending") is not None or recovery["advanced"]):
@@ -5921,14 +5925,22 @@ async def _discover_collection(entry: dict, session_id: str,
         del retained[:-16]
         preserve_snapshot(snapshot, status, actor=actor)
 
-    async def inspect_scene(candidates, controls, choices, snapshot, *, parent=None):
+    async def inspect_scene(candidates, controls, choices, snapshot, *, parent=None,
+                            scene_candidates=None):
         # A frame/pending parent may still reference the input. Classifying a
         # later window must not mutate an already retained page or edge key.
         snapshot = copy.deepcopy(snapshot)
         # Bound each model window, not the navigation tree. Context controls
         # accompany every window; NONE is accepted only after all windows.
         context_ids = {c["id"] for c in controls + choices}
-        routes = [c for c in candidates if c["id"] not in context_ids]
+        eligible = {c["id"]: c for c in candidates if c["id"] not in context_ids}
+        # A retry removes followed routes without shifting their neighbours
+        # across windows. The ordinary observation cache still requires the
+        # same prompt, native scene and authority for every reused decision.
+        scene_candidates = candidates if scene_candidates is None else scene_candidates
+        routes = [c["id"] for c in scene_candidates if c["id"] not in context_ids]
+        if [route for route in routes if route in eligible] != list(eligible):
+            scene_candidates, routes = candidates, list(eligible)
         controls = list(controls)
         classified = {}
         last, first_route, observed_status = None, None, "no_items"
@@ -5954,13 +5966,13 @@ async def _discover_collection(entry: dict, session_id: str,
         offset = 0
         while offset < max(1, len(routes)):
             context_ids = {c["id"] for c in controls + choices}
-            window = controls + choices + [c for c in
+            window = controls + choices + [eligible[route] for route in
                 routes[offset:offset + size]
-                if c["id"] not in context_ids]
+                if route in eligible and route not in context_ids]
             try:
                 decision = await _frontier_collection_observation(entry, action,
                     window, controls, choices, snapshot, previous_scope=state.get("record_scope"),
-                    scene_candidates=candidates)
+                    scene_candidates=scene_candidates)
             except BaseException:
                 # Cancellation still leaves bounded raw evidence, with no
                 # certified context or effect authority; propagate unchanged.
@@ -6619,7 +6631,8 @@ async def _discover_collection(entry: dict, session_id: str,
                     decision, classified_snapshot = reused
                 else:
                     decision = await inspect_scene(candidates, controls, choices,
-                        observation["snapshot"], parent=observation.get("record_parent"))
+                        observation["snapshot"], parent=observation.get("record_parent"),
+                        scene_candidates=context_candidates if decision and decision.get("scene_key") else None)
                     classified_snapshot = decision.pop("_snapshot")
                     await verify_scene(observation["snapshot"], context_candidates, expected_scene)
                     remember_list(listed, decision, classified_snapshot, context_candidates)
@@ -11179,7 +11192,7 @@ async def op_act(*, session_id: str, owner: str | None, action: str,
                  goal_query: str | None = None, done_when: str | None = None,
                  scope: str | None = None, continuation_id: str | None = None,
                  download_request: dict | None = None,
-                 record_mode: bool = False) -> dict:
+                 record_mode: bool = False, progress: str | None = None) -> dict:
     entry, error = _validate_owned(session_id, owner)
     if entry is None:
         return {"ok": False, "error_class": error}
@@ -11211,7 +11224,7 @@ async def op_act(*, session_id: str, owner: str | None, action: str,
             return {"ok": False, "error_class": str(exc) if isinstance(exc, sites_downloads.DownloadError)
                     else "download_request_invalid"}
         binding["download_request"] = download_request
-    async with _session_lock(entry):
+    async with _session_lock(entry), collection_progress.track(progress):
         resumed = continuation_id is not None
         receipts = entry.setdefault("action_continuations", {})
         now = time.time()

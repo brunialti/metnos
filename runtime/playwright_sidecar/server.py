@@ -648,8 +648,20 @@ async def handle_session_act(request):
             record_mode=b.get("record_mode", False),
             done_when=b.get("done_when"), scope=b.get("scope"),
             continuation_id=b.get("continuation_id"),
-            download_request=b.get("download_request"))
+            download_request=b.get("download_request"),
+            **({"progress": b["progress"]} if "progress" in b else {}))
     return await _broker_call(request, _op, timeout_s=_BROKER_ACTION_TIMEOUT_S)
+
+
+async def handle_collection_progress(request):
+    from playwright_sidecar.collection_progress import pages_read
+
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        body = None
+    pages = pages_read(body.get("progress")) if isinstance(body, dict) else None
+    return web.json_response({"pages": pages}, headers={"Cache-Control": "no-store"})
 
 
 async def handle_session_download_stream(request):
@@ -874,6 +886,7 @@ def make_app() -> web.Application:
     app.router.add_post("/session/user-control", handle_session_user_control)
     app.router.add_post("/session/close", handle_session_close)
     app.router.add_post("/session/act", handle_session_act)
+    app.router.add_post("/session/collection-progress", handle_collection_progress)
     app.router.add_post("/session/download/stream", handle_session_download_stream)
     app.router.add_post("/session/download/ack", handle_session_download_ack)
     app.router.add_post("/session/goto", handle_session_goto)

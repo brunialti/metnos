@@ -2522,14 +2522,21 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"),
             cap_field="model_output", output_truncated_sources=out_truncated)
-    if listed.unread_rows:
-        # The model's fallback can still recover values, but could not prove
-        # that it read each of the structurally observed rows.
+    if listed.unverified_blocks:
         res.pop("available_total", None)
         _declare_truncation(
-            res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_output",
-            cut_used=len(out), unread_rows=listed.unread_rows)
-    if derived_unread:
+            res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_unverified_rows",
+            unverified_blocks=listed.unverified_blocks)
+    if listed.unread_rows and not listed.unverified_blocks:
+        # The model's fallback can still recover values, but could not prove
+        # that it read each of the structurally observed rows.
+        unread = listed.unread_rows + derived_unread
+        res.pop("available_total", None)
+        _declare_truncation(
+            res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_observed_rows",
+            cut_used=listed.observed_rows - unread, cut_total=listed.observed_rows,
+            expandable=False, unread_rows=unread)
+    elif derived_unread:
         total_to_label = len(listed.derived)
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_ENTRIES"), cap_field="model_row_labels",

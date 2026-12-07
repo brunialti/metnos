@@ -57,6 +57,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).parent))
 
 import dialog_pending
+import executor_progress
 from logging_setup import get_logger
 from messages import get as _msg
 
@@ -544,13 +545,15 @@ def _attest_dialog_result(executor: str, result):
 
 def process_completion_callback(sender_id: str, dialog_id: str, *, actor: str = "host",
                                 owner_user_id: str, channel: Optional[str] = None,
-                                host_override: Optional[str] = None) -> "CompletionResult":
+                                host_override: Optional[str] = None,
+                                progress=None) -> "CompletionResult":
     emitted = []
     token = _callback_dialog_ids.set(emitted)
     try:
-        result = _process_completion_callback(
-            sender_id, dialog_id, actor=actor, owner_user_id=owner_user_id,
-            channel=channel, host_override=host_override)
+        with executor_progress.bind(progress):
+            result = _process_completion_callback(
+                sender_id, dialog_id, actor=actor, owner_user_id=owner_user_id,
+                channel=channel, host_override=host_override)
         result.inline_dialog_ids = list(dict.fromkeys(result.inline_dialog_ids + emitted))
         return result
     finally:
@@ -1552,16 +1555,17 @@ def _entro_il_tetto(lavoro, *, executor: str, channel: str | None,
     except RuntimeError:
         ciclo = None
 
-    # Carry the callback's dialog record and audit origin into the worker;
-    # the remaining request context stays outside this thread.
+    # Carry the callback's dialog record, progress and audit origin into the
+    # worker. The remaining request context stays outside this thread.
     emessi = _callback_dialog_ids.get()
+    progress = executor_progress.current()
     from turn_origins import origin_scope, resolve_origin
     origin = resolve_origin(channel=channel)
 
     def nel_filo():
         token = _callback_dialog_ids.set(emessi)
         try:
-            with origin_scope(origin):
+            with origin_scope(origin), executor_progress.bind(progress):
                 return lavoro()
         finally:
             _callback_dialog_ids.reset(token)
@@ -2136,6 +2140,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
         run = Executor(
             invoke_executor=_invoke, seed_steps=[seed], catalog=catalog).run(
                 framework, query=on_complete.get("original_query") or "",
+                progress=executor_progress.current(),
                 runtime_ctx={
                     "turn_id": continuation_id,
                     "actor": actor or "host", "channel": channel or "",
@@ -2765,6 +2770,7 @@ def _process_resume_planner_with_dialog_values(
             conversation_id=conversation_id,
             owner_user_id=str(on_complete.get("owner_user_id") or ""),
             resume_with_scratchpad=prior_steps,
+            progress=executor_progress.current(),
             request_turn_id=str(on_complete.get("request_turn_id") or ""),
         )
     except (RuntimeError, TypeError, ImportError) as ex:
