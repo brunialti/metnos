@@ -3,8 +3,13 @@
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass
+from functools import partial
+from hashlib import sha256
+from http.client import HTTPException
+import json
 import re
-from threading import Lock
+from threading import Event, Lock, Thread
+import time
 from uuid import uuid4
 
 
@@ -12,6 +17,8 @@ CURRENT: ContextVar = ContextVar("planning_measure", default=None)
 _LOCK = Lock()
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
 _SYNTHETIC_COMPONENT = re.compile(r"zz_[A-Za-z0-9_.-]+\Z")
+_SLOT_WAIT_S = 120
+_SLOT_POLL_S = 0.25
 
 
 class MeasureError(RuntimeError):
@@ -46,6 +53,112 @@ class _State:
     initial_intent: dict | None = None
     proposed_plan: dict | None = None
     report: dict | None = None
+    model_calls: list = field(default_factory=list)
+
+
+def _digest(value) -> str:
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _request_parts(payload) -> dict:
+    parts = {key: _digest(value) for key, value in payload.items() if key != "messages"}
+    messages = payload.get("messages", [])
+    for index, message in enumerate(messages):
+        role = message.get("role")
+        if role not in ("system", "developer", "user", "assistant", "tool", "function"):
+            role = "unknown"
+        for key, value in message.items():
+            parts[f"messages[{index}].{role}.{key}"] = _digest(value)
+    parts["messages.length"] = len(messages)
+    return parts
+
+
+def _response_digest(data) -> str:
+    choices = []
+    for choice in data.get("choices") or []:
+        message = choice.get("message") or {}
+        stable = {key: message.get(key) for key in ("role", "content", "reasoning_content")}
+        stable["tool_calls"] = [{key: tool.get(key) for key in ("type", "function")}
+                                for tool in message.get("tool_calls") or []]
+        choices.append({"message": stable, "finish_reason": choice.get("finish_reason")})
+    return _digest(choices)
+
+
+def _other_slot(provider, own_slot, *, timeout=2) -> str:
+    try:
+        slots = provider._slot_rows(timeout=timeout)
+    except (OSError, ValueError, HTTPException):
+        return "unobserved"
+    if not isinstance(slots, list) or any(
+            not isinstance(slot, dict) or type(slot.get("id")) is not int
+            or type(slot.get("is_processing")) is not bool for slot in slots):
+        return "unobserved"
+    states = {slot["id"]: slot["is_processing"] for slot in slots}
+    if own_slot not in states or len(states) != len(slots):
+        return "unobserved"
+    return "busy" if any(busy for slot, busy in states.items() if slot != own_slot) else "free"
+
+
+def _wait_for_slot(provider, own_slot) -> str:
+    deadline = time.monotonic() + _SLOT_WAIT_S
+    while (remaining := deadline - time.monotonic()) > 0:
+        status = _other_slot(provider, own_slot, timeout=min(2, remaining))
+        if status != "busy":
+            return status
+        time.sleep(min(_SLOT_POLL_S, max(0, deadline - time.monotonic())))
+    return "busy"
+
+
+def _observable_response(provider, body, timeout, own_slot, call) -> dict:
+    done = Event()
+    observed = "free"
+
+    def watch():
+        nonlocal observed
+        while not done.wait(_SLOT_POLL_S):
+            observed = _other_slot(provider, own_slot)
+            if observed != "free":
+                return
+
+    worker = Thread(target=watch, daemon=True)
+    worker.start()
+    try:
+        return provider._send_chat(body, timeout)
+    finally:
+        done.set()
+        worker.join()
+        call["other_slot"] = observed if observed != "free" else _other_slot(provider, own_slot)
+
+
+def _measured_completion(state, provider, payload, encode, timeout) -> dict:
+    from llm_telemetry import current_tier
+    from llm_workloads import workload_for_request
+
+    body = encode({**payload, "cache_prompt": False})
+    actual = json.loads(body)
+    own_slot = actual.get("id_slot")
+    request = {"workload": workload_for_request(current_tier()) or "unknown", "request_sha256": sha256(body).hexdigest(),
+               "parts": _request_parts(actual), "cache_prompt": actual["cache_prompt"]}
+    def send_attempt():
+        status = _wait_for_slot(provider, own_slot)
+        call = {**request, "other_slot": status, "used": True}
+        state.model_calls.append(call)
+        try:
+            if status == "free":
+                data = _observable_response(provider, body, timeout, own_slot, call)
+            else:
+                data = provider._send_chat(body, timeout)
+        except (OSError, ValueError, HTTPException) as error:
+            call["error"] = type(error).__name__
+            raise
+        call["response_sha256"] = _response_digest(data)
+        return data, call, status
+
+    data, call, initial_status = send_attempt()
+    if initial_status == "free" and call["other_slot"] == "busy":
+        call["used"] = False
+        data, _, _ = send_attempt()
+    return data
 
 
 def _snapshot(value) -> dict:
@@ -174,6 +287,7 @@ def _report(state: _State, plan: dict, *, shape: str, admission: str,
                    for event in state.events],
         "final_plan": _plan(plan) if plan is not None else None, "shape": shape, "admission": admission,
         "gate_before_long": gate, "origin": "L3" if state.initial_intent is not None else "non osservata", "memory": "off",
+        "model_calls": state.model_calls,
     }
     if boundary is not None:
         report["boundary"] = boundary
@@ -279,14 +393,16 @@ def run(query: str, owner_user_id: str, catalog: list) -> dict:
             or not isinstance(catalog, list) or not catalog):
         raise MeasureError("measure_input_invalid")
     from engine.dispatch import _PLANNING_MEASURE, _MeasureObserverFailed
+    from llm_provider import _llama_measure
 
     if not _LOCK.acquire(blocking=False):
         raise MeasureBusy("measure_busy")
-    token = scope_token = None
+    token = scope_token = model_token = None
     try:
         state = _State(owner_user_id)
         token = CURRENT.set(state)
         scope_token = _PLANNING_MEASURE.set((CURRENT, state, observe, finish))
+        model_token = _llama_measure.set(partial(_measured_completion, state))
         from agent_runtime import _run_engine
         from detection_lexicon import current_lang
 
@@ -311,6 +427,8 @@ def run(query: str, owner_user_id: str, catalog: list) -> dict:
     except Exception:
         raise MeasureError("measure_engine_failed") from None
     finally:
+        if model_token is not None:
+            _llama_measure.reset(model_token)
         if scope_token is not None:
             _PLANNING_MEASURE.reset(scope_token)
         if token is not None:

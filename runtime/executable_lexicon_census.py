@@ -317,7 +317,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'llm_concurrency.py': ('4b4754412fcdb2327ba1813f88035169f8e1031fb426a5dfaf1f1c04b1b642d0', (('comparison', 1),)),
     'llm_cost_sink.py': ('dc035f12f5ed1db5c29688bab3362ba2bccc271867e18e038d152ef31f005134', (('comparison', 1),)),
     'llm_helpers.py': ('3b6db19a18956370fa72b6f6fd4690c659b6d5869ffb90a7812a5a37279b38c7', (('comparison', 4), ('helper-argument', 1))),
-    'llm_provider.py': ('0604e842a66cb6e212032426c5f981e19a75535df25324f365fd7a0ae90f8792', (('comparison', 32), ('helper-argument', 6), ('iteration', 2), ('membership', 1), ('prefix-suffix', 2), ('regex', 1))),
+    'llm_provider.py': ('9f9221bec12fa99ae676e03ea5b15af101e6ba703ccf9c4b4d6bc2922b34c676', (('comparison', 32), ('helper-argument', 6), ('iteration', 2), ('membership', 1), ('prefix-suffix', 2), ('regex', 1))),
     'llm_router.py': ('ed9433489fdc624bd2eaa7686897289d3892c9e916da358ff8472de71258c355', (('comparison', 18), ('membership', 1))),
     'llm_telemetry.py': ('5d40669dc445505cf1373d4ecbc9cf69c289b653059376911f7b603ab395eb83', (('comparison', 3),)),
     'loader.py': ('ec58237ba6e3738585fe4cf9007e02f90728a1aaff232c35ea73021a7a36b715', (('comparison', 34), ('membership', 1))),
@@ -620,7 +620,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'engine/planning_repair.py': ('5ffc90866185a59ce8f0ff3c2e188b2e823fb4f4193f51459b1b5c8bccc2a5be', (('comparison', 2), ('iteration', 1), ('regex', 2))),
     'list_outcomes.py': ('09d276a5135b64750f5854c1a0eaf8ae366d210577b931744a5b4c958939d187', (('comparison', 12), ('iteration', 2), ('membership', 3))),
     'durable_workloads/internal_runners.py': ('103855524c1fc62d701cee5b6f055fe9723c52b5231d2bdcadef3cfb91a5c216', (('comparison', 1),)),
-    'planning_measure.py': ('8cbf6997d0fd48bc01fa15094fdd654c0bbe03eab71872a42962dda2c3185d99', (('comparison', 9), ('membership', 3), ('regex', 2))),
+    'planning_measure.py': ('4c490a956eff91ac034efe926bcf5732596a7d82633b2a08ee7be68bd2dbd62f', (('comparison', 9), ('membership', 3), ('regex', 2))),
     'engine/turn_diagnostics.py': ('6cba1207e399c370109d47f010440eff6eadcf317d9e8c30f0937e63e9488bec', (('comparison', 3), ('membership', 1))),
     'filesystem_preflight.py': ('b39ad2927c096294b3db41af1fe18f8161324dea90de1bca3ac00507275a493f', (('comparison', 9), ('helper-argument', 1), ('iteration', 2), ('membership', 4), ('prefix-suffix', 5), ('regex', 1))),
     'engine/coerce_args.py': ('a44af19b3d37e3c5c7b0993c9e7dabe7fdedba5a9c8b2101c55dbe96332a5b9d', (('comparison', 1),)),
@@ -1477,6 +1477,19 @@ VALUE_BOUND_TECHNICAL_LITERAL_FINGERPRINTS = (
 # Their exact path+function+operation AST+payload fingerprints provide the same
 # fail-closed boundary without a function-wide waiver.
 VALUE_BOUND_INLINE_LITERAL_FINGERPRINTS = frozenset({
+    # Planning measurement: JSON roles, fields and stable digest separators.
+    "eea7785b50e85e882776c12aae41215c3bd8b1956602031d17831bb6b2465640",
+    "2cbf71d2f5b628eb4a5bc0bcee8bd1d2133e5f0ff7caca5467ab444243003b47",
+    "bb9f49988c893d8b0038098efab9f25c93035d090f8617ffd66f5e4229bb1765",
+    "9b772771cb591722d37e7c1abca2f4ee7923b8d773ef1e676287b9bc03806fd6",
+    "ba3113d1864c899a07c0f02fe3b07962390b10492ff8a14168dbb7f2a206b1a9",
+    # Planning measurement: machine states of the other local model slot.
+    "1931e8a0c194eae8273afaf3a9daa94c6ea14d82fa51f9ba11bbaec4fbbc230b",
+    "bceb015c009d473158cd567af2862bd3aaee93b4464af0d0d3701d4a7a72d12f",
+    "91edf8dbb97aacda9d5c70aeffb432175b4f098dff1045d4ee6220d534a27dd7",
+    "2bbf2eda451f1f2fbaad2d6690ddea35cfe968b1e6d911a77f2094ac4ad93df8",
+    "d1d57432929212facdea9f86f78f7f4e805ad1898a04d5e43c4d22ddb96ee486",
+    "717e27e37f946950b9f285f42d28bbe0336d826e6103c77e38fa896642516d10",
     # Closed technical identities of the Birth protocol. These exact bindings
     # replace the previous file-wide authorities.
     "84de6e3ac477a53b54b0b502d50cdc531473b5d0aacfdc6f73f86104cf0796f4",

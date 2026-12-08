@@ -28,6 +28,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 import llm_telemetry as _telemetry  # universal pass-through observability hook
@@ -266,6 +267,10 @@ def _strip_thought(s):
     return _LOCAL_THOUGHT_RE.sub('', s).strip()
 
 
+# The signed planning probe installs its transport observer for one run.
+_llama_measure = ContextVar("llama_measure", default=None)
+
+
 class LlamaCppProvider:
     """OpenAI-compatible client per llama.cpp llama-server.
 
@@ -291,14 +296,17 @@ class LlamaCppProvider:
         if self.id_slot is None:
             return False
         try:
-            with _api_urlopen(urllib.request.Request(f"{self.endpoint}/slots"),
-                              timeout=2) as resp:
-                slots = json.loads(resp.read().decode("utf-8"))
+            slots = self._slot_rows(timeout=2)
         except (OSError, ValueError):
             return False
         return isinstance(slots, list) and any(
             isinstance(slot, dict) and slot.get("id") == self.id_slot
             and slot.get("is_processing") is True for slot in slots)
+
+    def _slot_rows(self, *, timeout):
+        with _api_urlopen(urllib.request.Request(f"{self.endpoint}/slots"),
+                          timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
 
     def chat(self, system, user, *, max_tokens=512, temperature=0, think=None,
              reasoning_budget=1024, grammar: str | None = None,
@@ -433,6 +441,15 @@ class LlamaCppProvider:
             payload, expect_tools=True,
             request_timeout_s=request_timeout_s)
 
+    def _send_chat(self, body, request_timeout_s):
+        req = urllib.request.Request(
+            f"{self.endpoint}/v1/chat/completions",
+            data=body, headers={"Content-Type": "application/json"}, method="POST",
+        )
+        with urllib.request.urlopen(
+                req, timeout=_request_timeout(request_timeout_s, 600)) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     @_monitor.provider_call("llamacpp")
     def _call(self, payload, expect_tools, *, grammar_mode: bool = False,
               request_timeout_s=None):
@@ -448,16 +465,15 @@ class LlamaCppProvider:
         payload.setdefault("cache_prompt", True)
         # ADR 0121: sanitize surrogates UTF-16 invalidi in UTF-8 (RFC 8259
         # 6.2.1). Provider rifiutano payload con code point U+D800..U+DFFF.
-        body = _encode_payload(payload)
-        req = urllib.request.Request(
-            f"{self.endpoint}/v1/chat/completions",
-            data=body, headers={"Content-Type": "application/json"}, method="POST",
-        )
-        t0 = time.time()
-        with urllib.request.urlopen(
-                req, timeout=_request_timeout(request_timeout_s, 600)) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            _monitor.observe_response(data)
+        measure = _llama_measure.get()
+        if measure is None:
+            body = _encode_payload(payload)
+            t0 = time.time()
+            data = self._send_chat(body, request_timeout_s)
+        else:
+            t0 = time.time()
+            data = measure(self, payload, _encode_payload, request_timeout_s)
+        _monitor.observe_response(data)
         latency = int((time.time() - t0) * 1000)
 
         choice = (data.get("choices") or [{}])[0]
