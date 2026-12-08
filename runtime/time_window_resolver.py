@@ -471,6 +471,14 @@ def resolve_time_window(tool: str, args: dict, query: str,
     if (tool == "filter_entries"
             and "mtime_after" in props and "mtime_before" in props
             and spec):
+        from record_dates import date_role
+
+        where_field = str(args.get("where_field") or "").strip().casefold()
+        if args.get("where_periods") and date_role(where_field):
+            # Calendar predicates already carry their own intervals and a
+            # field. A derived window would erase that field or intersect
+            # two representations of the same request.
+            return args
         entries = args.get("entries")
         file_entries = (isinstance(entries, list) and bool(entries)
                         and all(isinstance(item, dict)
@@ -498,7 +506,6 @@ def resolve_time_window(tool: str, args: dict, query: str,
                 "mtime", "modified_time", "modification_time",
                 "modified_at", "last_modified", "last_modified_time",
             }
-            where_field = str(out.get("where_field") or "").strip().casefold()
             if where_field in temporal_aliases:
                 for key in (
                     "where_field", "where_value", "where_in", "where_not_in",

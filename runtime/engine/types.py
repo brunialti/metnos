@@ -177,6 +177,8 @@ class RunResult:
     gate_dialog_id: str = ""
     # Skipped plan slots before a pause, excluded from reported observations.
     skipped_step_count: int = 0
+    # Original reference slots for a paused date choice, including skipped slots.
+    record_date_history: list[StepRun] | None = None
 
 
 # ── Structural error vocabulary and replanning policy (§7.3) ─────────────

@@ -154,6 +154,12 @@ without asking the model to copy it. The runtime can insert internal values thro
 <code>runtime_resolved</code>, such as the default account or client, are not
 chosen by the proposer; the user context resolves them.</p>
 
+<p>When someone asks to sort, group, or filter by creation or last
+modification date, the engine looks for that role in the rows from the
+previous step. If only a different date is available, the answer names the
+date it used. The engine asks whether to use the available date before
+continuing with any changes.</p>
+
 <h1 id="cap7">6. L0: fast path</h1>
 
 <p>L0 is created automatically after a successful, effective, cacheable turn. It

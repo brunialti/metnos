@@ -198,8 +198,8 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'engine/__init__.py': ('fa4fbb1ff233bc4ea49e407983c0fb2ab97ad5032ff605da1979dc564ece5165', (('comparison', 1),)),
     'engine/autopath.py': ('c81ef3355bd374e67a4567d08916bea0bd39c94fe1699edf968cd21269d22650', (('comparison', 9),)),
     'engine/cache_validity.py': ('327054d7405ded3d940765c513df0ad2e33ffd2b24a03d83b3a09e1ac3dcf8a3', (('comparison', 1), ('helper-argument', 1))),
-    'engine/dispatch.py': ('7af5b437515eb26fd267c10d154146d7e4dd5863791c9681d0c1a55a6dd530b3', (('comparison', 285), ('helper-argument', 59), ('iteration', 6), ('membership', 9), ('prefix-suffix', 4), ('regex', 9))),
-    'engine/executor.py': ('ea37ab0092d0e2f14600655faa13f107930ba253f9e7b0760b19bc9037ba0640', (('comparison', 95), ('helper-argument', 17), ('iteration', 5), ('membership', 7), ('prefix-suffix', 3), ('regex', 3))),
+    'engine/dispatch.py': ('0eaab108dd5de7dfe60d92d646e87e033ea1845c54fd7d4cba92d416815f36f0', (('comparison', 285), ('helper-argument', 59), ('iteration', 6), ('membership', 9), ('prefix-suffix', 4), ('regex', 9))),
+    'engine/executor.py': ('0463390bdaefa453346641e39a1a656cf674cf2f3fc7ad4e6755e706bfa6d9ac', (('comparison', 94), ('helper-argument', 17), ('iteration', 5), ('membership', 7), ('prefix-suffix', 3), ('regex', 3))),
     'engine/fastpath.py': ('03b28bea1fc58fd85502d407b2ba423ca3c30d807b1fe957c62666017573bd0a', (('comparison', 5), ('iteration', 1))),
     'engine/grammar_framework.py': ('c59749c868efc6d04ee0eb163e61acd2cdd9afe1fb2337a5c13e907a8de41fb8', (('comparison', 1), ('helper-argument', 1))),
     'engine/guard_stats.py': ('feaa61f7511dc6e15486fa96ee8df9ffdaf997c2491475ce03c0adb30bb016e3', (('comparison', 1),)),
@@ -340,7 +340,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'nightly_orchestrator.py': ('2c2c63c80e211b5f06d62b3d5071134b6d63ae60aecb28c0042fc5699a226915', (('comparison', 5), ('helper-argument', 1), ('iteration', 1), ('membership', 1), ('prefix-suffix', 3))),
     'nlu.py': ('a3d7dac0348b73354b4464d84931d4509c7d306176bb86bf5f28835d2ece085d', (('comparison', 3),)),
     'observability.py': ('149e32b25e0a0d99a18d8d66abb4d64bac91fd1b8754fb8bd307a8db3953d60a', (('comparison', 5),)),
-    'orchestration.py': ('34acc0dce0d1ef0e507481d1fdd6263af4c8830264ef359594dca9c695f6fbeb', (('comparison', 98), ('helper-argument', 4), ('iteration', 2), ('membership', 11))),
+    'orchestration.py': ('c5dd70e3acf9d0714088421acd535fac5d10fc359a3f4aece54af639e42cd344', (('comparison', 98), ('helper-argument', 4), ('iteration', 2), ('membership', 11))),
     'ordering_clause.py': ('89c9aa736bfbb55fd94800577432f805e29897ead8670b69fcb57a24e1a71a00', (('comparison', 26), ('prefix-suffix', 1))),
     'output_format.py': ('26890c3121f27cf156e8c5b36af86c828f7833cbf94cdba5b713b6b19798bcf1', (('comparison', 2),)),
     'output_policy.py': ('f5b34f21267421a87bef99151b7c30b14996d11d875106d01025fa9c688a8a09', (('comparison', 34), ('regex', 1))),
@@ -439,7 +439,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'testing/runner.py': ('17732635c0cc5fa202cada6312839dcd8453b06123dc54ea6c8cf503d427ba96', (('comparison', 9), ('helper-argument', 1))),
     'testing/seed_modules.py': ('7bde9b92637ba834174dde6e7a53ff0b8bc28091fa6af86122fa4219cd9f7fe5', (('comparison', 1),)),
     'time_window_parser.py': ('80100b66ab1068f1e6aa735beb9518c43fdc52457d8c388ac8a4b2d5cb92cf0d', (('comparison', 10), ('iteration', 3), ('literal-lookup', 1), ('membership', 2), ('regex', 18))),
-    'time_window_resolver.py': ('77a275cf3cbb8b0165bfc9a22011f193ff33d8577a5ab5912e521bd5794f8719', (('comparison', 7), ('iteration', 4), ('membership', 1), ('regex', 1))),
+    'time_window_resolver.py': ('237e1cb7bd4c215074796900eca740d50464dd696874056ebbe6e82a019ff539', (('comparison', 7), ('iteration', 4), ('membership', 1), ('regex', 1))),
     'tool_grammar.py': ('712457926c315bf9bde1a13415590caa14c2da8c461e25acae173ea11648d3e9', (('comparison', 18), ('helper-argument', 7), ('regex', 2))),
     'tool_schema_slim.py': ('9c1bb11c7ff36cd44cc26b91b14f59bdc4c7d71ef3a8407c3efe36b576755254', (('comparison', 4),)),
     'treated_issues_guard.py': ('91f629b390709cde1e10e4bf6462c9f3af43ba38139a3a800f14b879a821d0e2', (('comparison', 1),)),
@@ -609,7 +609,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'scorecards.py': ('4222f6b1bbfaa6ed77207dc0842cb6420d5f68e6a145544a6206a063276b1593', (('comparison', 2),)),
     'notify_admin.py': ('9406cac514d6575bc84a4c83d3dff512d3e9092d0cd6cb49ce1549bffeeb95bc', (('comparison', 1), ('prefix-suffix', 1))),
     'field_synonyms.py': ('b7eea7e2cc029b7284fef1fdea08b447822ca2686ebb77ed358175165162f79c', (('prefix-suffix', 1),)),
-    'record_dates.py': ('0acab869576859afc16c462dd581218dd1ce4ad28ec95a4dce8b981d33f4ca19', (('comparison', 7), ('prefix-suffix', 1), ('regex', 1))),
+    'record_dates.py': ('d8b9e4bea00f5b9f1d76ebe6de7867cd639041cb734d6289125018fc8c418a29', (('comparison', 7), ('prefix-suffix', 1), ('regex', 1))),
     'durable_workloads/partitioned_invocation.py': ('9ee7b83de9d3b915163095d77ed5675826527b18fea695a9aa7713f8e075ff37', (('comparison', 2),)),
     'engine/partition_plans.py': ('b1d076d6d57ae74f347932383ab2a6b2ceeb1a6bcbd3fe62722076e241e456e4', (('comparison', 21), ('helper-argument', 2), ('iteration', 1), ('prefix-suffix', 5), ('regex', 8))),
     'partitioned_runs.py': ('e62b34cc58118e6d7ee8dcfb1e7263a533cda449e3c486d31ba28a38ec890f29', (('comparison', 23), ('iteration', 4), ('membership', 1), ('prefix-suffix', 2), ('regex', 2))),
@@ -633,7 +633,8 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'markdown_limits.py': ('5de9edd4d860e462c1a290832110dcdd232c9ced273db3f8267ba6f0a0888270', (('regex', 4),)),
     'playwright_sidecar/collection_progress.py': ('68e28d37b550048b3c049d0afd131b219256aad3206d2625e6044f1417bd47ed', (('comparison', 1), ('regex', 1))),
     'engine/terminator_metis.py': ('93d4fbcbaa04840c4c664c5a4558d41fa744afe933893246e15b13470677a15a', (('comparison', 1),)),
-    'engine/types.py': ('69aaaffec0f57310788ed46708d104d2c276d9e62430fbf4a87fe267c2a27e51', (('comparison', 1), ('membership', 1))),
+    'engine/types.py': ('e078e82bec81fcda4a33297198d710e61462db23642ee3254c7b5714c9070e8e', (('comparison', 1), ('membership', 1))),
+    'engine/record_date_request.py': ('4ac1aa066378064987768dfc6cdc1d66f9af223ee040e09a052ffe6df5e291f8', (('comparison', 4),)),
 }
 
 VALUE_BOUND_SEED_GATE_FINGERPRINTS: Mapping[str, int] = {
@@ -1479,6 +1480,10 @@ VALUE_BOUND_TECHNICAL_LITERAL_FINGERPRINTS = (
 # Their exact path+function+operation AST+payload fingerprints provide the same
 # fail-closed boundary without a function-wide waiver.
 VALUE_BOUND_INLINE_LITERAL_FINGERPRINTS = frozenset({
+    # S-144: declared execution effects and the generic role of a record date.
+    "fb3c9d3c27b53111717373c19f202159b5f41e7cd829a73f78f50a7068f3d026",
+    "6d2a4f1c0f5c095adaf3b695624a7672532149ca495b5cb59b7f3c305fcf9179",
+    "b89016a34c5519e7719da353b8b47716c3f7e666c4b07c49a9983325b8768d5a",
     # S-145: structured empty-folder outcomes at the backend and runner boundaries.
     "7c46fe1fa2d46265bfdbd9320b25a4c04726731a8dd1cf417196322ce9c8df24",
     "b46c19e6beabbf7fb5e62a6357e10ce3a950c0de93088630b6f77d8a4f628031",
@@ -2065,6 +2070,7 @@ VALUE_BOUND_TECHNICAL_FINGERPRINT_MULTIPLICITY: Mapping[str, int] = {
 }
 
 VALUE_BOUND_INLINE_FINGERPRINT_MULTIPLICITY: Mapping[str, int] = {
+    'fb3c9d3c27b53111717373c19f202159b5f41e7cd829a73f78f50a7068f3d026': 2,  # S-144
     'fd0529d429e040e925e65ab65c20e37919b2cbc9877c73fe02318f40534363e9': 2,
     'fb14cd683cc96ed1a913b78a797d0f3068ac358bb450093e6d8670415c93deda': 2,
     '07fbf20e2ad8f6125dfffa5446ce34845404420074206550f587c99cdda8cc32': 2,

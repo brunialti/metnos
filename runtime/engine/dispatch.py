@@ -8774,6 +8774,25 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                 idx_map = {old: old - history_pos + 1
                            for old in range(history_pos,
                                             max_history_pos + 1)}
+                date_history = getattr(run, "record_date_history", None)
+                date_resume = {}
+                if self_gate and date_history is not None:
+                    from frozen_plan_consent import executor_binding
+                    from .record_date_request import CHOICE
+
+                    # Preserve the numbering of earlier observations the tail
+                    # still refers to, including conditionally skipped slots.
+                    idx_map = {}
+                    date_resume = {"record_date_resume": {
+                        "prefix": [{"tool": entry.tool, "result": entry.result,
+                                    "ok": entry.ok, "kind": entry.kind, "host": entry.host,
+                                    "data_host": entry.data_host}
+                                   for entry in date_history],
+                        "data_host": paused_input.data_host,
+                        "choice": paused_input.result[CHOICE],
+                        "consumer_binding": executor_binding(next(
+                            (item for item in catalog if item.name == paused_input.tool), None)),
+                    }}
                 tail_steps = [{
                     "tool": step.tool,
                     "args": _remap_step_refs(step.args or {}, idx_map),
@@ -8804,6 +8823,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                             "turn_id": (runtime_ctx or {}).get("turn_id") or "",
                             **({"target_device": callback["target_device"]}
                                if callback.get("target_device") else {}),
+                            **date_resume,
                             **tail,
                         }
                     else:

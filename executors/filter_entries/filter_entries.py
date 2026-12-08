@@ -44,7 +44,7 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     str(p / "runtime") for p in Path(__file__).resolve().parents
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
-from record_dates import ObservedDates  # noqa: E402
+from record_dates import ObservedDates, instant as record_instant  # noqa: E402
 from executor_helpers import run_stdio, date_text  # noqa: E402
 from time_window_parser import observed_date_period  # noqa: E402
 from tabular_records import merge_source_metadata  # noqa: E402
@@ -498,6 +498,7 @@ def _invoke(args, *, check_name=True):
 
     observed_dates = ObservedDates(args)
     check_mtime = mtime_after is not None or mtime_before is not None
+    date_field = args.get("record_date_field")
     check_where_date = where_field in observed_dates.fields and bool(
         where_periods or where_in or where_not_in or _has_where_str_op)
 
@@ -530,10 +531,12 @@ def _invoke(args, *, check_name=True):
         # per producer esterni; valori non interpretabili vengono esclusi in
         # modo deterministico quando un bound è richiesto.
         if check_mtime:
-            mtime_field = "mtime_epoch" if e.get("mtime_epoch") is not None else "mtime"
+            mtime_field = date_field or ("mtime_epoch" if e.get("mtime_epoch") is not None else "mtime")
             mt = e.get(mtime_field)
             if mtime_field in observed_dates.fields:
                 mt = observed_dates.check(mtime_field, e)
+            elif date_field:
+                mt = record_instant(mt)
             elif mt is not None and not isinstance(mt, (int, float)):
                 try:
                     mt = float(mt)

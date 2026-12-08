@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from .types import Framework, StepSpec, StepRun, RunResult, is_device_failure
+from . import record_date_request
+from execution_effects import resolve_execution_effect
 from messages import get as _msg  # §11: render user-facing via DB i18n
 from record_dates import chat_date, date_exclusion_notice, with_request_instant
 from request_grounding import _path_key, has_resolved_server_file_path, has_ungrounded_file_path
@@ -2327,6 +2329,14 @@ def _finalize_answer_text(framework, steps: list, query: str,
                 content = _read_content(result)
                 if content or isinstance(result.get("content"), str):
                     return content
+    last = steps[-1].result if steps else {}
+    if isinstance(last, dict) and record_date_request.CHOICE in last:
+        entries = last.get("entries") or []
+        if not entries:
+            return _msg("MSG_NO_RESULTS")
+        return _entries_bullet_lines(entries, fields=_BULLET_FIELDS,
+                                    more_key="MSG_RENDER_AND_MORE",
+                                    max_items=_presentation_bullets(presentation))
     rendered = _render_final_message(framework.final_message, slots)
     # 2. count-only → bullets (universal §7.9)
     if steps:
@@ -2441,9 +2451,14 @@ def _deterministic_scalar_result(steps) -> str:
             def cell(value):
                 return str(value).replace("|", "\\|").replace("\n", " ") if value is not None else ""
 
+            choice = res.get(record_date_request.CHOICE)
+            date_group = choice and res[GROUP_KEY] == choice["field"]
+            heading = record_date_request.label(choice["used"]) if date_group else res[GROUP_KEY]
+            value = record_date_request.display if date_group else str
             summary = format_table(
-                [cell(res[GROUP_KEY]), op],
-                [[cell(row.get(GROUP_VALUE)), row.get("count" if partition else "value")]
+                [cell(heading), op],
+                [[cell(value(group) if (group := row.get(GROUP_VALUE)) is not None else None),
+                  row.get("count" if partition else "value")]
                  for row in res.get("entries", [])],
                 title=summary)
         if (res.get("truncated_upstream") or (partition and res.get("truncated"))) \
@@ -2682,6 +2697,8 @@ class Executor:
             if nm:
                 self._schema_map[nm] = getattr(e, "args_schema", None)
                 self._catalog_map[nm] = e
+        self._date_operands = {tool: fields for tool, schema in self._schema_map.items()
+                               if (fields := record_date_request.operands(schema))}
 
     def _prepare_static_read_args(
             self, step: StepSpec, *, query: str, runtime_ctx: dict,
@@ -2729,6 +2746,8 @@ class Executor:
             runtime_ctx: dict, path_request: str | None = None,
             resolved: dict | None = None) -> bool:
         """Apply every pre-invoke gate before a read enters a wave."""
+        if step.tool in self._date_operands:
+            return False
         if path_request is not None and has_ungrounded_file_path(
                 self._catalog_map.get(step.tool), args, path_request, resolved=resolved):
             return False
@@ -2858,6 +2877,9 @@ class Executor:
         t_start = time.time()
         request_instant = (runtime_ctx or {}).get("request_instant", t_start)
         path_request = framework.file_path_query
+        date_wanted = (record_date_request.requested_role(
+            (runtime_ctx or {}).get("user_query_raw") or query)
+            if any(step.tool in self._date_operands for step in framework.steps) else None)
         _parallel_pending: dict[int, _ParallelCall] = {}
         empty_mutation_skipped = False
 
@@ -3260,6 +3282,13 @@ class Executor:
                              args.get("mode"))
                     args["mode"] = "default"
 
+            date_choice = None
+            operand = self._date_operands.get(step.tool)
+            if date_wanted and operand:
+                source = reference_steps[row_source - 1].result if row_input else {}
+                source = source if isinstance(source, dict) else {}
+                date_choice = record_date_request.resolve(operand, args, date_wanted, source)
+
             if self.invocation_policy is not None:
                 try:
                     allowed, why = self.invocation_policy(
@@ -3548,9 +3577,21 @@ class Executor:
             if (_parallel_call is None
                     and _references_server_producer(step, reference_steps)):
                 args = {**args, "_colocate_server": True}
-            from execution_effects import resolve_execution_effect
             _execution_effect = resolve_execution_effect(
                 self._catalog_map.get(_exec_tool), args)
+            if date_choice and _form_obs is None:
+                if not date_choice["used"]:
+                    result.final_kind = "answer"
+                    result.final_text = record_date_request.notice(date_choice)
+                    break
+                if (_execution_effect == "read_only" and self.invocation_policy is None
+                        and date_choice["used"] != date_choice["requested"] and any(
+                        resolve_execution_effect(self._catalog_map.get(tail.tool), tail.args or {})
+                        in {"create_only", "reversible", "mutating"}
+                        for tail in framework.steps[i + 1:])):
+                    _form_obs = record_date_request.ask(_exec_tool, args, date_choice)
+                    _form_obs[record_date_request.CHOICE] = date_choice
+                    result.record_date_history = list(reference_steps)
             t0 = time.time()
             if _parallel_call is not None:
                 if args != _parallel_call.args:
@@ -3646,6 +3687,8 @@ class Executor:
             r = _normalize_list_outcome(
                 r, continuing=_read_only_tail and bool(r.get("ok")),
                 read_only=is_read_receipt(self._catalog_map.get(_exec_tool), _execution_effect))
+            if date_choice and r.get("ok"):
+                r = {**r, record_date_request.CHOICE: date_choice}
             # Cattura scope-arg: ultimo valore usato → default per il giro dopo
             # (§7.9, no LLM). Vedi args_resolver.remember_scope_args.
             if isinstance(r, dict) and r.get("ok"):
@@ -3775,4 +3818,10 @@ class Executor:
                     result.final_text = notice + "\n\n" + result.final_text
             if notice := date_exclusion_notice(row.result for row in result.steps if row.ok):
                 result.final_text = notice + "\n\n" + result.final_text
+            date_notices = dict.fromkeys(
+                record_date_request.notice(choice) for row in reference_steps
+                if row.ok and isinstance(row.result, dict)
+                and (choice := row.result.get(record_date_request.CHOICE)))
+            if date_notices:
+                result.final_text = "\n\n".join((*date_notices, result.final_text))
         return result

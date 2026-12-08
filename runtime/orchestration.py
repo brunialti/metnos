@@ -1846,18 +1846,19 @@ def _invoke_gate_branch_result(branch: dict | None, *, actor: str,
                                turn_id: str = "",
                                source_request_id: str = "",
                                target_device: str | None = None,
-                               wait: bool = True):
+                               wait: bool = True, expected_executor_binding: str = ""):
     """Esegue un branch dichiarativo e conserva il result strutturato."""
     if not isinstance(branch, dict):
         return {"ok": False, "orchestration_error": True,
                 "error": _msg("MSG_GATE_NO_ACTION")}
+    binding = {"expected_executor_binding": expected_executor_binding} if expected_executor_binding else {}
     return _esegui_ramo(
         branch.get("tool") or branch.get("executor") or "",
         dict(branch.get("args") or {}),
         actor=actor, channel=channel, owner_user_id=owner_user_id,
         conversation_id=conversation_id,
         turn_id=turn_id, source_request_id=source_request_id,
-        target_device=target_device, contesto="executor gate branch", wait=wait)
+        target_device=target_device, contesto="executor gate branch", wait=wait, **binding)
 
 
 def _gate_tail_callback(gate: dict, parent_callback: dict,
@@ -1961,8 +1962,11 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
     approve = on_complete.get("gate_approve_value", "approve")
     # Every step of the resumed pipeline runs where the paused step belonged.
     device = str(on_complete.get("target_device") or "") or None
+    date_resume = on_complete.get("record_date_resume")
     decision = next(iter((values or {}).values()), None) if values else None
     if decision != approve:
+        if date_resume:
+            return _msg("MSG_RECORD_DATE_DECLINED")
         rejected = _invoke_gate_branch_result(
             on_complete.get("gate_on_reject"), actor=actor, channel=channel,
             owner_user_id=str(on_complete.get("owner_user_id") or ""),
@@ -1981,13 +1985,14 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
     request_turn_id = undo.continue_request(
         continuation_id, str(on_complete.get("request_turn_id")
                              or on_complete.get("turn_id") or ""))
+    binding = {"expected_executor_binding": date_resume["consumer_binding"]} if date_resume else {}
     branch_result = _invoke_gate_branch_result(
         on_complete.get("gate_on_approve"), actor=actor, channel=channel,
         owner_user_id=str(on_complete.get("owner_user_id") or ""),
         conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=continuation_id,
         source_request_id=str(on_complete.get("source_request_id") or ""),
-        target_device=device, wait=wait)
+        target_device=device, wait=wait, **binding)
 
     # The resumed branch, already recorded as step 1 of this continuation.
     seeds = []
@@ -2046,6 +2051,11 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
 
     if not isinstance(branch_result, dict) or not branch_result.get("ok"):
         return complete(_shape_result_for_chat(branch_result))
+
+    if date_resume:
+        from engine.record_date_request import CHOICE
+
+        branch_result = {**branch_result, CHOICE: date_resume["choice"]}
 
     raw_tail = on_complete.get("tail_steps") or []
     if branch_result.get("decision") == "needs_inputs":
@@ -2152,14 +2162,22 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
         # asked for (live Fineco 1e749961, 2/11/2026: a resumed collection
         # left the period filter without its date field).
         approved = on_complete.get("gate_on_approve") or {}
+        guard = None
+        if date_resume:
+            from vaglio import guard_check
+
+            guard = guard_check
+            seeds.extend(StepRun(step_idx=pos, args={}, latency_ms=0, **entry)
+                         for pos, entry in enumerate(date_resume["prefix"], 1))
         seed = StepRun(
-            step_idx=1,
+            step_idx=len(seeds) + 1,
             tool=str(approved.get("tool") or approved.get("executor") or ""),
             args=dict(approved.get("args") or {}),
-            result=branch_result, ok=True, latency_ms=0, kind="input")
+            result=branch_result, ok=True, latency_ms=0, kind="input",
+            data_host=date_resume["data_host"] if date_resume else None)
         seeds.append(seed)
         run = Executor(
-            invoke_executor=_invoke, seed_steps=[seed], catalog=catalog).run(
+            invoke_executor=_invoke, seed_steps=seeds, catalog=catalog, vaglio_guard=guard).run(
                 framework, query=on_complete.get("original_query") or "",
                 progress=executor_progress.current(),
                 runtime_ctx={
@@ -2206,7 +2224,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                             expandable_caps=dialog.get("expandable_caps"))
         # La presentazione dichiarata dall'executor e' piu' informativa del
         # bullet generico di una entry tecnica sites (solo session_id/stato).
-        if last_result.get("final_message_hint"):
+        if last_result.get("final_message_hint") and not (date_resume and text):
             text = last_result["final_message_hint"]
         elif not text and run.steps:
             text = _shape_result_for_chat(last_result)

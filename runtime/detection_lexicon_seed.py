@@ -551,6 +551,11 @@ def register_all() -> None:
           "telegram": ["telegrami", "messaggio telegram"]},
       en={"email": ["email", "e-mail", "mail"],
           "telegram": ["telegram", "chat"]})
+    R("record.date_role", "mapping",
+      it={"created": ["data di creazione", "data di scatto", "data dello scatto"],
+          "modified": ["data di modifica", "data di ultima modifica", "ultima modifica"]},
+      en={"created": ["creation date", "date of creation", "date created", "date taken", "capture date"],
+          "modified": ["modification date", "date modified", "last modified", "last modification"]})
     # photo_fields_resolver: sinonimi NL -> valore-enum canonico di get_files.
     # Le CHIAVI sono i valori enum TECNICI (identici fra le lingue, non
     # tradotti); le FORME sono le superfici NL che il planner puo' emettere,

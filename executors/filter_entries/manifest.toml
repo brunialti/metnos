@@ -22,7 +22,7 @@ en = "SCOPO: filter entries by criteria. PATTERN: filter_entries(from_step=1, ki
 
 [code]
 files  = ["filter_entries.py"]
-digest = "sha256:c78f629c6d27de506c232f2bc6b1b1cc0833f7c4af37c72cfb45b48687ddf746"
+digest = "sha256:aea9cc64e6fa74b6b6dc7f79dce2db1c75cd0aee94f5ce30127d1f474471a21a"
 
 [args]
 type     = "object"
@@ -31,6 +31,15 @@ requires_one_of = [["from_step", "entries"]]
 
 [args.record_schema]
 preserves_input = true
+
+[args.properties.record_date_field]
+type = "string"
+pipeline_role = "normalized_literal"
+semantic_type = "record_date_bound_field"
+
+[args.properties.record_date_field.description]
+it = "Campo di data effettivo per i limiti temporali, scelto dal runtime."
+en = "Date field used for time bounds, selected by the runtime."
 
 [args.properties.source_metadata]
 type = "array"
@@ -120,6 +129,7 @@ en = "Maximum size in bytes (inclusive). Excludes larger entries."
 
 [args.properties.mtime_after]
 type        = "string"
+semantic_type = "record_modified_date_bound"
 
 [args.properties.mtime_after.description]
 it = "Data minima di modifica (ISO 8601, es. '2024-01-01' o '2024-01-01T10:00:00'). Esclude entries piu' vecchie."
@@ -127,6 +137,7 @@ en = "Minimum modification date (ISO 8601, e.g., '2024-01-01' or '2024-01-01T10:
 
 [args.properties.mtime_before]
 type        = "string"
+semantic_type = "record_modified_date_bound"
 
 [args.properties.mtime_before.description]
 it = "Data massima di modifica (ISO 8601). Esclude entries piu' recenti."
@@ -134,6 +145,7 @@ en = "Maximum modification date (ISO 8601). Excludes more recent entries."
 
 [args.properties.where_field]
 type        = "string"
+semantic_type = "record_date_selector"
 
 [args.properties.where_field.description]
 it = "Campo su cui applicare il filtro generico (es. relevance, category, priority). Usalo con where_in, where_not_in o where_value."

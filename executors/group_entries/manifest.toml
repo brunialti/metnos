@@ -30,6 +30,7 @@ it = "Lista di oggetti, ricevuta anche con from_step=N. Le righe senza campo res
 en = "List of objects, also received through from_step=N. Rows missing the field stay in a null group; if none has the field, one declared group. Empty list: zero groups."
 [args.properties.key]
 type = "string"
+semantic_type = "record_date_selector"
 [args.properties.key.description]
 it = "Campo di raggruppamento, risolto sul nome reale delle righe (mailbox -> account, mittente -> from). Gruppi dal più numeroso."
 en = "Grouping field, resolved to the actual row field (mailbox -> account, sender -> from). Largest group first."

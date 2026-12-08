@@ -45,6 +45,11 @@ def specific_date_fields(key_text: str) -> tuple[str, ...]:
     return next((group for role, group in DATE_ROLES if role != "dated" and name in group), ())
 
 
+def date_role(field: str) -> str | None:
+    name = field.strip().casefold().replace(" ", "_")
+    return next((role for role, fields in DATE_ROLES if name in fields), None)
+
+
 def _epoch(number: float) -> float | None:
     for low, high, unit in _EPOCH_UNITS:
         if low <= number < high:

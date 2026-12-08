@@ -161,6 +161,12 @@ interni con <code>${RUNTIME:key}</code>. I campi di configurazione marcati
 <code>runtime_resolved</code>, come account o client predefinito, non vengono
 scelti dal componente di proposta: li risolve il contesto dell'utente.</p>
 
+<p>Quando la persona chiede di ordinare, raggruppare o filtrare per data di
+creazione o di ultima modifica, il motore cerca quel ruolo nelle righe del
+passo precedente. Se trova soltanto un'altra data, la risposta indica quale
+ha usato. Prima di proseguire con una modifica, il motore chiede se usare
+la data disponibile.</p>
+
 <h1 id="cap7">6. L0: fastpath</h1>
 
 <p>L0 nasce automaticamente dopo un turno riuscito, efficace e cacheabile. Non
