@@ -7021,13 +7021,12 @@ def _propagate_sink_schema_to_extract(framework: Framework, query: str = "", cat
     """Propagate declared column sources, keeping display headers separate.
 
     Explicit extract fields are record keys, while legacy ``columns`` are
-    presentation labels. ``column_specs.source`` declares exact keys. A
-    legacy header extends an existing schema only if the writer cannot find
-    its key. Calculated keys belong to the branch that adds them.
+    presentation labels. Both can extend the schema when the writer cannot
+    find an equivalent key. Calculated keys belong to the branch that adds them.
     """
     from compound_decomposer import scoped_column_owners
     from from_step_projection import has_explicit_from_step_alternative
-    from tabular_projection import scope_sheet_columns, unproduced_headers
+    from tabular_projection import equivalent_column_source, scope_sheet_columns, unproduced_headers
 
     contracts = {executor.name: executor for executor in catalog or () if getattr(executor, "name", None)}
     steps = list(getattr(framework, "steps", None) or [])
@@ -7078,24 +7077,34 @@ def _propagate_sink_schema_to_extract(framework: Framework, query: str = "", cat
         owners = scoped_column_owners(query, {label for _, label, _ in sinks if label}, derived)
         owners = {key: owner for key, owner in owners.items()
                   if any(label == owner and key in branch for _, label, branch in sinks)}
+        bindings = []
         for step, label, branch in sinks:
             args = step.args or {}
-            scope_sheet_columns(args, label, base | branch, owners)
+            available = base | branch
+            scope_sheet_columns(args, label, available, owners)
             specs = args.get("column_specs")
             if specs:
                 if isinstance(specs, list):
-                    required.extend((spec["source"].strip(), True) for spec in specs
-                                    if isinstance(spec, dict) and isinstance(spec.get("source"), str)
-                                    and spec["source"].strip())
+                    for spec in specs:
+                        source = spec.get("source") if isinstance(spec, dict) else None
+                        if not isinstance(source, str) or not source.strip():
+                            continue
+                        source = source.strip()
+                        equivalent = None
+                        if source not in available and source not in derived:
+                            equivalent = equivalent_column_source(source, available)
+                        if equivalent is None:
+                            required.append((source, True))
+                        else:
+                            bindings.append((spec, equivalent, branch))
             elif isinstance(args.get("columns"), list):
                 columns = args["columns"]
                 if fields:
-                    columns = unproduced_headers(base | branch, columns)
+                    columns = unproduced_headers(available, columns)
                 required.extend((column, False) for column in columns
                                 if isinstance(column, str) and column.strip())
-        if not required:
-            continue
         merged = list(fields)
+        renamed = {}
         for key, exact in required:
             # A calculation belongs to its branch. Asking the shared reader to
             # extract it would make a sibling look able to supply it too.
@@ -7120,8 +7129,12 @@ def _propagate_sink_schema_to_extract(framework: Framework, query: str = "", cat
                          and _key_spelling(field) == _key_spelling(key)), None)
             if exact and same is not None:
                 merged[same] = key
+                renamed[_key_spelling(key)] = key
             else:
                 merged.append(key)
+        for spec, source, branch in bindings:
+            spec["source"] = source if source in branch else renamed.get(_key_spelling(source), source)
+            changed = True
         if merged != fields:
             extract_args[fields_arg] = merged
             extract.args = extract_args

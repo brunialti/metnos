@@ -31,6 +31,9 @@ import re
 import unicodedata
 from typing import Any, Iterable
 
+from field_synonyms import field_group
+from record_dates import specific_date_fields
+
 
 _TRANSFORMS = frozenset({"identity", "basename", "dirname"})
 
@@ -48,12 +51,16 @@ _TABULAR_CONCEPTS = frozenset({
 _OPPOSING_ROLES = (frozenset({"origin", "duplicate"}),)
 
 
-def _concept_aliases() -> dict[str, list[str]]:
+def _read_concept_aliases(*, whole: bool) -> dict[str, list[str]]:
     try:
         from detection_lexicon_seed_residual_nz import tabular_concept_aliases
-        return tabular_concept_aliases()
+        return tabular_concept_aliases(include_whole_names=whole)
     except Exception:  # noqa: BLE001 - un lessico incerto non deve indovinare
         return {}
+
+
+def _concept_aliases() -> dict[str, list[str]]:
+    return _read_concept_aliases(whole=False)
 
 
 def _ordinal_aliases() -> dict[str, list[str]]:
@@ -105,15 +112,40 @@ def _numeric_identity(value: Any) -> str:
     return re.sub(r"(?<=[^\W\d_])_(?=\d)|(?<=\d)_(?=[^\W\d_])", "", _normalize(value))
 
 
-def _concepts(value: Any) -> set[str]:
+def _concepts(value: Any, *, whole: bool = False) -> set[str]:
     normalized = _normalize(value)
-    token_set = set(_tokens(value))
+    token_set = set() if whole else set(_tokens(value))
     found: set[str] = set()
-    for concept, aliases in _concept_aliases().items():
+    alias_groups = _read_concept_aliases(whole=True) if whole else _concept_aliases()
+    for concept, aliases in alias_groups.items():
         normalized_aliases = {_normalize(alias) for alias in aliases}
         if normalized in normalized_aliases or token_set & normalized_aliases:
             found.add(concept)
     return found
+
+
+def equivalent_column_source(source: str, fields: Iterable[str]) -> str | None:
+    """Find one whole-name alias, respecting stronger spellings and date roles."""
+    name = _normalize(source)
+    keys = {field: _normalize(field) for field in fields}
+    if not keys or name in keys.values():
+        return None  # The caller already owns exact and spelling matches.
+    concepts = _concepts(name, whole=True)
+    surfaces = {name, *concepts}
+    variants = {alias for term in surfaces for alias in field_group(term)}
+    date_fields = specific_date_fields(name)
+    matches = []
+    for field, key in keys.items():
+        if specific_date_fields(key) != date_fields:
+            continue
+        other = _concepts(key, whole=True)
+        if concepts and other:
+            same = bool(concepts & other)
+        else:
+            same = key in variants or bool(surfaces.intersection(field_group(key)))
+        if same:
+            matches.append(field)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _ordinal(value: Any) -> int | None:
@@ -400,10 +432,12 @@ def _legacy_projection(entries: list[dict], columns: list[str],
                 projections.append(ColumnProjection(header, chosen))
                 used.add(chosen)
                 continue
+            if not empty:
+                chosen = equivalent_column_source(header, fields)
         if chosen is None:
             unresolved.append(header)
             continue
-        if wants_directory:
+        elif wants_directory:
             transform = "dirname"
         projections.append(ColumnProjection(header, chosen, transform))
         used.add(chosen)

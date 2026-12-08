@@ -206,25 +206,18 @@ def resolve_field(key_text: str, entries: list, *, declared_dates=()) -> Optiona
     for cand in (kt, kt.replace(" ", "_")):
         if cand in keys:
             return keys[cand]
-    # 1b. a date: one rule for every object (`record_dates`). A name that
-    # says which date (the last change, the making) is looked for under the
-    # names producers give that one; the plain word is the record's date.
-    # When the rule finds none, the name is still tried as any other name.
+    # 1b. An explicit date role stays within that role. The bare date can
+    # use the record's preferred date or match a named column below.
+    from record_dates import date_field, holds_dates, specific_date_fields
+    specific = specific_date_fields(kt)
+    if specific:
+        return next((keys[field] for field in specific if field in keys
+                     and (keys[field] in declared_dates
+                          or holds_dates(entries, keys[field]))), None)
     if is_date_term(kt):
-        from record_dates import DATE_ROLES, date_field, holds_dates
-        name = kt.replace(" ", "_")
-        specific = next((group for role, group in DATE_ROLES
-                         if role != "dated" and name in group), None)
-        if specific is not None:
-            dated = next((keys[field.casefold()] for field in specific
-                          if field.casefold() in keys
-                          and (keys[field.casefold()] in declared_dates
-                               or holds_dates(entries, keys[field.casefold()]))), None)
-        else:
-            dated = date_field(entries, declared_dates)
-            dated = keys.get(dated.casefold(), dated) if dated else None
+        dated = date_field(entries, declared_dates)
         if dated:
-            return dated
+            return keys.get(dated.casefold(), dated)
     # 1c. the same field under the name another producer gives it
     # (`field_synonyms`), when the records carry exactly one such variant.
     from field_synonyms import field_group
@@ -271,6 +264,11 @@ def resolve_entry_key(tool: str, args: dict, query: str, *,
                 for row in group.get("entries", [])]
     resolved = resolve_field(key, rows)
     if resolved is None:
+        from record_dates import specific_date_fields
+        declared = args.get("_from_step_group_values")
+        if (rows and specific_date_fields(key)
+                and not (isinstance(declared, dict) and key in declared)):
+            return {**args, "_arg_transform_error": unknown_record_date(key, rows)}
         return args
     samples = {}
     for row in rows:
@@ -288,6 +286,15 @@ def resolve_entry_key(tool: str, args: dict, query: str, *,
             "ok": False, "error_class": "invalid_input", "error_code": "field_ambiguous",
             "error": message("ERR_FIELD_AMBIGUOUS", field=key, candidates=", ".join(matches))}}
     return {**args, "key": resolved}
+
+
+def unknown_record_date(key: str, entries: list) -> dict:
+    from messages import get as message
+    from record_dates import date_fields
+
+    fields = [name for name, _ in date_fields(entries)] or sorted(_entry_keys(entries).values())
+    return {"ok": False, "error_class": "invalid_input", "error_code": "no_record_date",
+            "error": message("ERR_UNKNOWN_FIELDS", unknown=key, supported=", ".join(fields))}
 
 
 def is_date_term(key_text: str) -> bool:

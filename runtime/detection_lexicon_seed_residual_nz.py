@@ -51,6 +51,12 @@ SYNT_HINT_STOP_WORDS = "residual.synt.hint_stop_words"
 TELOS_OVERLAP_STOP_WORDS = "residual.telos.overlap_stop_words"
 TOOL_SCHEMA_BOUNDARIES = "residual.tool_schema.boundaries"
 
+TABULAR_WHOLE_NAME_PAYLOAD = {
+    "company": ["company", "società"],
+    "address": ["address", "indirizzo"],
+    "start_time": ["start_time", "orario"],
+}
+
 TABULAR_CONCEPT_PAYLOAD = {
     "path": [
         "path", "paths", "percorso", "percorsi", "filepath", "filepaths",
@@ -105,6 +111,7 @@ TABULAR_CONCEPT_PAYLOAD = {
     "sender": ["sender", "from", "mittente"],
     "subject": ["subject", "oggetto"],
     "preview": ["preview", "body_preview", "anteprima"],
+    **TABULAR_WHOLE_NAME_PAYLOAD,
 }
 
 TABULAR_ORDINAL_PAYLOAD = {
@@ -296,13 +303,17 @@ def path_user_dir_aliases() -> dict[str, list[str]] | None:
     return aliases or None
 
 
-def tabular_concept_aliases() -> dict[str, list[str]]:
+def tabular_concept_aliases(*, include_whole_names: bool = False) -> dict[str, list[str]]:
     _ensure_registered()
-    return _dl.native_ready_mapping(
+    aliases = _dl.native_ready_mapping(
         TABULAR_CONCEPT_ALIASES,
         require_manual=True,
         include_reviewed_baselines=True,
     )
+    if include_whole_names:
+        return aliases
+    return {concept: names for concept, names in aliases.items()
+            if concept not in TABULAR_WHOLE_NAME_PAYLOAD}
 
 
 def tabular_ordinals() -> dict[str, list[str]]:

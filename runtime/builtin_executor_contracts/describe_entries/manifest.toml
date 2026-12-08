@@ -15,7 +15,7 @@ en = "SCOPO: Summarizes in-memory entries within declared budgets. PATTERN: natu
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:7fc74e03e9a1f1d2e9e1f541c1e053f8a2da617e5b9f2358463bf9af6a2937b1"
+digest = "sha256:3accdf7c7dc6d3ced48e5128cb9d15a5d04dfd4ef5f276269c18fb3be6dad712"
 
 [args]
 type = "object"

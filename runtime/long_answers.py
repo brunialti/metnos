@@ -54,11 +54,10 @@ def presentation_limits(executor):
 
 def complete_presentation_args(executor, args):
     """Widen only omitted, declared presentation caps before execution/admission."""
-    complete = dict(args)
-    for name, spec in presentation_limits(executor).items():
-        if name not in args:
-            complete[name] = _complete_presentation_value(spec)
-    return complete
+    missing_caps = {name: _complete_presentation_value(spec)
+                    for name, spec in presentation_limits(executor).items()
+                    if name not in args}
+    return {**args, **missing_caps} if missing_caps else args
 
 
 def _complete_presentation_value(spec):

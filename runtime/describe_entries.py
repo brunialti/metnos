@@ -1738,6 +1738,12 @@ def handle_describe_entries(args, *, verbose: bool = False,
             "in_tokens": 0, "out_tokens": 0, "latency_ms": 0,
         })
 
+    if group_by and _mr_depth == 0:
+        from ordering_clause import resolve_field, unknown_record_date
+        from record_dates import specific_date_fields
+        if specific_date_fields(group_by) and resolve_field(group_by, entries) is None:
+            return finish(unknown_record_date(group_by, entries))
+
     # Le collezioni prodotte da extract_entries hanno gia' un piccolo schema.
     # Una seconda LLM call di sintesi puo' soltanto perdere righe/campi: il
     # formato compact le rende quindi in modo lossless e riproducibile.

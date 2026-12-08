@@ -1966,7 +1966,8 @@ ARG_TRANSFORM_PIPELINE: tuple = (
                  rationale="name_regex su record senza name -> unico campo scalare compatibile, altrimenti fail-closed"),
     ArgTransform("entry_key", "ordering_clause", "resolve_entry_key",
                  "query-det", needs_schema=True,
-                 reads=frozenset({"args.entries", "args.key", "args.group_key", "args_schema"}),
+                 reads=frozenset({"args.entries", "args.key", "args.group_key",
+                                  "args._from_step_group_values", "args_schema"}),
                  writes=frozenset({"args.key", "args._arg_transform_error"}),
                  rationale="chiave dichiarata dei record -> nome reale; ambiguita' esplicita prima dello strumento"),
     # ── execution-only: dipendono da runtime ctx/creds/actor -> NON riapplicabili

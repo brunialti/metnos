@@ -39,6 +39,12 @@ _EPOCH_UNITS = ((1e8, 1e11, 1.0), (1e11, 1e14, 1e3), (1e14, 1e17, 1e6),
                 (1e17, 1e20, 1e9))
 
 
+def specific_date_fields(key_text: str) -> tuple[str, ...]:
+    """Names for the requested date role, if the request specifies one."""
+    name = key_text.strip().casefold().replace(" ", "_")
+    return next((group for role, group in DATE_ROLES if role != "dated" and name in group), ())
+
+
 def _epoch(number: float) -> float | None:
     for low, high, unit in _EPOCH_UNITS:
         if low <= number < high:
