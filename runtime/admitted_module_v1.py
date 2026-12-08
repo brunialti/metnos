@@ -69,8 +69,8 @@ _REVIEWED_MODULE_REVERSE_DIGESTS_V1 = {
     # the tool itself changed, from its own recorded results.
     "delete_events": "sha256:5e08d8726d53c6e3e280b00afb20d767f08ff0cbbd1c2ecfffda5a768eac8d6b",
     "delete_persons": "sha256:f2ff10499335406fa3c5eb1fe9f2597cbd06b158675f064b0703eca1f8a5d432",
-    "delete_dirs": "sha256:dd7106b098c107a0282b41a3ea37d363848ad78be509fffc5d7ba9c9e5c7d60d",
-    "open_sites": "sha256:c63e58a07045ad7f2563a6f03e1fdccce98ff0ac384f47fece1c7ae8350f6877",
+    "delete_dirs": "sha256:493a624115ce63f4c031e7cbf5b7375c005fe742dfd3278a1f49ca63c3fe4fc5",
+    "open_sites": "sha256:8d1aeac48b4dfa067364f2aa5bee922cb9b8201966bfe3c9d1cf5519d08bdd31",
     "organize_files": "sha256:4d5ac38d9fab260ee7f7b9af26e568c142841e9fafbe1b5890d112b038539ea0",
     # The digest had stayed at the code reviewed before a later change, so
     # the reversal of a launched program was refused: reviewed again.

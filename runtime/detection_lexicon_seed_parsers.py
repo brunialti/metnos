@@ -137,6 +137,7 @@ PARTITION_SCOPE_CONCEPTS = (
 
 FAMILY_CONCEPTS = {
     "partition_scope": PARTITION_SCOPE_CONCEPTS,
+    "empty_folder_removal": ("parser.empty_folder_removal.clause",),
     "grounding": GROUNDING_CONCEPTS,
     "ordering": ORDERING_CONCEPTS,
     "time_resolver": TIME_RESOLVER_CONCEPTS,
@@ -147,6 +148,7 @@ FAMILY_CONCEPTS = {
 
 _KINDS = {
     "parser.partition_scope.separate": "phrases",
+    "parser.empty_folder_removal.clause": "regex",
     "parser.grounding.newest": "phrases",
     "parser.grounding.oldest": "phrases",
     "parser.grounding.newest_plain": "phrases",
@@ -265,6 +267,29 @@ def register_all() -> None:
     """Register the complete IT/EN parser corpus idempotently."""
 
     R = _dl.register
+
+    target = r'''(?:"[^"\n]+"|'[^'\n]+'|«[^»\n]+»|[^\n,;!?]+)'''
+    container_it = (r"(?:(?:in|dentro)\s+(?:la\s+)?|nell[ae]\s+|all'interno\s+dell[ae]\s+)"
+                    r"(?:(?:cartella|directory)\s+)?(?P<container>" + target + r")")
+    container_en = (r"(?:in|inside|within|under|from)\s+(?:the\s+)?(?:folder\s+)?"
+                    r"(?P<container>" + target + r")")
+    explicit = r"(?P<explicit>" + target + r")"
+    R("parser.empty_folder_removal.clause", "regex", it=[
+        r"\b(?:cancell\w*|elimin\w*|rimuov\w*|togli\w*)\s+"
+        r"(?:(?:tutte|solo|soltanto|le|delle|quelle)\s+)*(?:sottocartelle|cartelle|directory)\s+"
+        r"(?:(?:che\s+)?(?:(?:sono|risultano)\s+)?rimaste\s+|che\s+sono\s+)?vuote\b"
+        r"(?:\s+" + container_it + r")?",
+        r"\b(?:cancell\w*|elimin\w*|rimuov\w*|togli\w*)\s+(?:(?:solo|la|una)\s+)*"
+        r"(?:sottocartella|cartella|directory)\s+vuota\b(?:\s+(?:" + container_it + "|" + explicit + r"))?",
+    ], en=[
+        r"\b(?:delete|remove)\s+(?:(?:only|all|the)\s+)*"
+        r"(?:(?:(?:remaining|still)\s+)?empty\s+(?:subfolders|folders|subdirectories|directories)|"
+        r"(?:subfolders|folders|subdirectories|directories)\s+"
+        r"(?:(?:that\s+)?(?:are|were)\s+)?(?:(?:left|remaining|still|now)\s+)?empty)\b"
+        r"(?:\s+" + container_en + r")?",
+        r"\b(?:delete|remove)\s+(?:(?:only|the|an)\s+)*empty\s+(?:subfolder|folder|subdirectory|directory)\b"
+        r"(?:\s+(?:" + container_en + "|" + explicit + r"))?",
+    ])
 
     R("parser.partition_scope.separate", "phrases", match_mode="word",
       review_policy="manual",

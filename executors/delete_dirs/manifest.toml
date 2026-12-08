@@ -8,7 +8,7 @@ manifest_format = "1.0"
 executor_standard = "metnos.executor/1.0"
 
 name        = "delete_dirs"
-version     = "0.3.0"
+version     = "0.3.1"
 platforms   = ["linux", "windows"]
 author      = "Roberto Brunialti"
 affinity    = [
@@ -46,6 +46,15 @@ default     = false
 it = "Se true, rmtree ricorsivo: rimuove anche directory con contenuti. Default false: rimuove solo directory vuote, salta (in errore) quelle con contenuti."
 en = "If true, recursive rmtree: also removes directories with contents. Default false: removes only empty directories, skips (with error) those with contents."
 
+[args.properties.empty_only]
+type = "boolean"
+runtime_resolved = true
+semantic_type = "empty_directory_removal"
+
+[args.properties.empty_only.description]
+it = "Vincolo interno: rimuove soltanto cartelle vuote e conta quelle rimaste."
+en = "Internal constraint: remove only empty folders and count those left."
+
 [args.properties.client]
 type        = "string"
 # dirs mono→multi (7/7/2026): l'executor ha il lazy-gw da C7 Area-2 CP4,
@@ -66,6 +75,9 @@ schema_inline = """
   ok_count: int,
   fail_count: int,
   partial?: bool,
+  not_empty_count?: int,
+  unexpanded_count?: int,
+  final_message_hint?: str,
   results: Array<{path: str, removed: bool}>,
   failed: Array<{index: int, path, error_code?: str, error: str}>,
   _undo: {outcome: str, reverse_pattern?: str, directories?: Array<object>, scope?: object},

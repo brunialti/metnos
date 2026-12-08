@@ -921,6 +921,10 @@ def delete_dirs(args: dict) -> dict:
                 "error": _msg("ERR_ARG_INVALID", arg="args", reason="must be an object"),
                 "error_class": "invalid_args",
                 "results": [], "used": 0, "n_deleted": 0}
+    if args.get("empty_only") is True:
+        return {"ok": False, "error_code": "ERR_EMPTY_FOLDER_CHECK_UNAVAILABLE",
+                "error": _msg("ERR_EMPTY_FOLDER_CHECK_UNAVAILABLE"),
+                "error_class": "not_applicable", "results": [], "used": 0, "n_deleted": 0}
     a = dict(args)
     # Id ESPLICITI = solo file_ids/file_id/entries (piping): i valori in
     # `paths` sono NOMI-utente per costruzione qui — anche quelli id-shaped

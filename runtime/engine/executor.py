@@ -2838,6 +2838,9 @@ class Executor:
             progress=None) -> RunResult:
         if (_dispatch := sys.modules.get("engine.dispatch")) is not None:
             _dispatch._require_execution()
+        from empty_folder_removal import known_nonempty, prepare, resolved_targets
+        folder_request = framework.file_path_query or query
+        framework = prepare(framework, folder_request, self._catalog_map.values())
         result = RunResult()
         _paged_tables.set((runtime_ctx or {}).get("channel") == "http")
         # Seed-state (ADR 0177 M1): le history pre-esistenti (es. foto allegate
@@ -2889,7 +2892,20 @@ class Executor:
             # Branching: skip se condizione step non passa
             condition_passes = _step_condition_passes(
                 step, result.steps, reference_steps=reference_steps)
+            already_nonempty = known_nonempty(
+                step.args, folder_request, reference_steps, self._catalog_map, runtime_ctx or {},
+            ) if step.args.get("empty_only") is True else 0
             if not condition_passes and self.invocation_policy is None:
+                if already_nonempty:
+                    from backends.files.local import empty_removal_feedback
+                    observation = empty_removal_feedback({
+                        "ok": True, "ok_count": 0, "fail_count": 0, "not_empty_count": 0,
+                        "unexpanded_count": 0, "results": [], "failed": [],
+                        "_undo": {"outcome": "no_effect"},
+                    }, already_nonempty=already_nonempty)
+                    record(StepRun(i + 1, step.tool, step.args, observation, True, 0))
+                    result.ok_count += 1
+                    continue
                 empty_mutation_skipped |= _mutating_input_is_empty(
                     step, result.steps, reference_steps=reference_steps)
                 # Keep the plan position without recording an invocation or effect.
@@ -3216,6 +3232,9 @@ class Executor:
             # Explicit record sources must reach projection before any
             # positional matrix is materialized; legacy values stay as before.
             args = _normalize_values_carrier(args)
+            if args.get("empty_only") is True:
+                args = resolved_targets(
+                    args, folder_request, reference_steps, self._catalog_map, runtime_ctx or {})
 
             # Universal §7.3: image-search executor → top_k default 100 per
             # consentire pattern «20 preview + 100 gallery» standard UI.
@@ -3600,6 +3619,9 @@ class Executor:
                 try:
                     fixed = remediate_args_cb(tool=_exec_tool, args=args,
                                                 result=r, query=query)
+                    if fixed and args.get("empty_only") is True:
+                        fixed = resolved_targets({**fixed, "force": False, "empty_only": True},
+                            folder_request, reference_steps, self._catalog_map, runtime_ctx or {})
                     if fixed and fixed != args and (path_request is None or not has_ungrounded_file_path(
                             self._catalog_map.get(_exec_tool), fixed, path_request, reference_steps,
                             resolved=resolved)):
@@ -3611,6 +3633,10 @@ class Executor:
                         args = fixed
                 except Exception as ex:
                     log.warning("remediate_args_cb raised %r", ex)
+
+            if already_nonempty and "not_empty_count" in r:
+                from backends.files.local import empty_removal_feedback
+                empty_removal_feedback(r, already_nonempty=already_nonempty)
 
             from list_outcomes import is_read_receipt, normalize as _normalize_list_outcome
             _read_only_tail = _execution_effect == "read_only" and all(

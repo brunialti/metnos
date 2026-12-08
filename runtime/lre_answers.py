@@ -610,9 +610,9 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     saved = row_snapshot(saved, owner, context["_row_references"], restore=True)
     replay = saved.pop("_rows_replay", replay)
     context["_gate_approved"] = saved.pop("_rows_approved", False) or approved
-    framework = _ask_before_removing(
-        Framework.from_dict(saved), entry,
-        {**context, "_gate_approved": False}, catalog)
+    from empty_folder_removal import prepare
+    framework = prepare(Framework.from_dict(saved), entry["query"], catalog)
+    framework = _ask_before_removing(framework, entry, {**context, "_gate_approved": False}, catalog)
     if isinstance(path_query, str):
         framework.file_path_query = path_query
     unasked = _removals_never_asked(framework)
@@ -755,7 +755,13 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
             # the failed continuation has no step holding them yet.
             unreplayed = result
         failed = next((step for step in reversed(run.steps) if not step.ok), None)
-        if not text and failed is not None:
+        unasked = failed is not None and failed.result.get("error_code") == "unasked_removal"
+        folder_removal = unasked and failed.args.get("empty_only") is True
+        if folder_removal:
+            from engine.dispatch import _MASS_ACTION_KEY
+            action = message(_MASS_ACTION_KEY.get(failed.tool.partition("_")[0], "MSG_ACTION_DELETE"))
+            text = message("MSG_LRE_FOLDER_REMOVAL_NOT_DONE", action=action)
+        elif not text and failed is not None:
             text = failed.result.get("error") or message("MSG_LRE_REST_FAILED")
         if found is not None:
             from partitioned_runs import notice, is_partitioned
@@ -764,10 +770,9 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
                 found_text = "\n\n".join(part for part in (date_exclusion_notice([found]), notice(found)) if part)
             else:
                 found_text = _answer_text({**entry, "final_template": "${step1.@table}"}, found)
-            text = "\n\n".join(part for part in (
-                found_text,
-                message("MSG_LRE_REST_NOT_DONE" if failed is not None and failed.result.get("error_code") == "unasked_removal"
-                        else "MSG_LRE_REST_FAILED"), text) if part)
+            status = "" if folder_removal else message(
+                "MSG_LRE_REST_NOT_DONE" if unasked else "MSG_LRE_REST_FAILED")
+            text = "\n\n".join(part for part in (found_text, status, text) if part)
     from durable_workloads.direct_invocation import row_policy
     tool = next((tool for tool in catalog if tool.name == entry["tool"] and row_policy(tool)), None)
     if tool and tool.execution_policy["effect"] != "read_only" and type(result.get("ok_count")) is int:

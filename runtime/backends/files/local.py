@@ -31,6 +31,7 @@ import fnmatch
 import hashlib
 import json
 import mimetypes
+import ntpath
 import os
 import re
 import shutil
@@ -1848,7 +1849,7 @@ def reverse_create_dirs(plan, results):
 # --- delete_dirs -----------------------------------------------------------
 
 
-def _remove_one(path_arg, force):
+def _remove_one(path_arg, force, *, empty_only=False):
     target = Path(os.path.expanduser(path_arg))
     try:
         target = target.resolve()
@@ -1861,6 +1862,8 @@ def _remove_one(path_arg, force):
     except OSError as e:
         return False, str(target), f"cannot list: {e}"
     if children and not force:
+        if empty_only:
+            return False, str(target), {"skip_reason": "not_empty"}
         return False, str(target), f"directory not empty ({len(children)} items); use force=true for recursive remove"
     # An empty directory has no payload to retain.  Its application-visible
     # state is captured before rmdir so that the signed executor can recreate
@@ -1888,6 +1891,8 @@ def _remove_one(path_arg, force):
     except PermissionError:
         return False, str(target), _walk_failure(target, "permission_denied")
     except OSError as e:
+        if empty_only and e.errno in {errno.ENOTEMPTY, errno.EEXIST}:
+            return False, str(target), {"skip_reason": "not_empty"}
         if _write_refused(e):
             return False, str(target), f"permission denied (possibly outside allowed scope): {e}"
         return False, str(target), f"os error: {e}"
@@ -2141,10 +2146,28 @@ def delete_files(args: dict) -> dict:
     return out
 
 
+def empty_removal_feedback(out, *, already_nonempty=0):
+    removed = out["ok_count"]
+    not_empty = out["not_empty_count"] + already_nonempty
+    unexpanded = out["unexpanded_count"]
+    out["not_empty_count"] = not_empty
+    if not out["fail_count"] or removed or not_empty or unexpanded:
+        removed_key = "MSG_EMPTY_FOLDERS_REMOVED_ONE" if removed == 1 else "MSG_EMPTY_FOLDERS_REMOVED"
+        kept_key = "MSG_EMPTY_FOLDERS_KEPT_ONE" if not_empty == 1 else "MSG_EMPTY_FOLDERS_KEPT"
+        text = _msg(removed_key, n=removed) + " " + _msg(kept_key, n=not_empty)
+        if unexpanded:
+            text += " " + _msg("MSG_EMPTY_FOLDERS_UNEXPANDED", n=unexpanded)
+        if out["fail_count"]:
+            text += " " + out["error"]
+        out["final_message_hint"] = text
+    return out
+
+
 def delete_dirs(args: dict) -> dict:
     """Rimuove directory (vettoriale). Args: paths, force."""
     paths = args.get("paths")
-    force = bool(args.get("force", False))
+    empty_only = args.get("empty_only") is True
+    force = bool(args.get("force", False)) and not empty_only
 
     if paths is None or not isinstance(paths, list):
         return _dir_vector_result([], [{
@@ -2157,10 +2180,14 @@ def delete_dirs(args: dict) -> dict:
     failed = []
     receipts = []
     irreversible_effect = False
+    not_empty = unexpanded = 0
     for i, p in enumerate(paths):
         if not isinstance(p, str) or not p:
             failed.append({"index": i, "path": p, "error_code": "ERR_ARG_INVALID",
                            "error": _msg("ERR_ARG_INVALID", arg="path", reason="must be a non-empty string")})
+            continue
+        if empty_only and any(mark in ntpath.splitdrive(p)[1] for mark in "*?"):
+            unexpanded += 1
             continue
         # D.3: ambiguita' alias bilingue (delete_dirs = target must exist).
         # Rischio massimo: cancellare 33578 file NAS quando si voleva 116 in ~/images.
@@ -2168,18 +2195,23 @@ def delete_dirs(args: dict) -> dict:
         if ambig is not None:
             failed.append({"index": i, "path": p, **ambig})
             continue
-        ok, target, info = _remove_one(p, force)
+        ok, target, info = _remove_one(p, force, empty_only=empty_only)
         if ok:
             results.append({"path": target, "removed": True})
             if isinstance(info, dict):
                 receipts.append(info)
             else:
                 irreversible_effect = True
+        elif isinstance(info, dict) and info.get("skip_reason") == "not_empty":
+            not_empty += 1
         else:
             failure = info if isinstance(info, dict) else {"error_code": "ERR_DIR_OP_FAILED", "error": info}
             failed.append({"index": i, "path": target, **failure})
 
     out = _dir_vector_result(results, failed)
+    if empty_only:
+        out.update(not_empty_count=not_empty, unexpanded_count=unexpanded)
+        empty_removal_feedback(out)
     if not results:
         out["_undo"] = {"outcome": "no_effect"}
     elif irreversible_effect:

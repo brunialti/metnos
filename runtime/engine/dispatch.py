@@ -961,6 +961,9 @@ def _scope_dirs_clause_to_contents(framework: Framework, intent, query: str,
         names = catalog_names(catalog)
         if "find_dirs" not in names or "delete_dirs" not in names:
             return framework  # catalogo privo dei tool → non riscrivere
+        from empty_folder_removal import requested
+        if requested(query):
+            return framework
 
         def _args(s):
             return getattr(s, "args", None) or {}
@@ -8144,6 +8147,8 @@ def _finalize_framework_for_run(framework: Framework, intent, query: str,
     framework = _insert_outbound_data_gate(
         framework, query, runtime_ctx, catalog)
     _measure("observe", "_insert_outbound_data_gate", framework)
+    from empty_folder_removal import prepare
+    framework = prepare(framework, query, catalog)
     # mass-mutation gate (6/7): delete/move di massa → conferma umana.
     framework = _insert_mass_mutation_gate(framework, query, runtime_ctx,
                                            catalog=catalog)
@@ -8617,7 +8622,7 @@ def _insert_mass_mutation_gate(framework, query: str, runtime_ctx, *,
             else:
                 paths = a.get("paths")
                 ff_args = (_glob_paths_to_find_files(paths)
-                           if isinstance(paths, list) else None)
+                           if isinstance(paths, list) and not a.get("empty_only") else None)
                 if ff_args is not None:
                     # riscrittura glob → find_files precursore + delete(from_step)
                     ff_idx = len(prefix) + 1

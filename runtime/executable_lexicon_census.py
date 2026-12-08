@@ -114,7 +114,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'admin/proposals_cli.py': ('93c2deb1dc1a819d9382186e57847ad824d31aed3ff73da25aca22b73b4a9bbb', (('comparison', 11), ('helper-argument', 8))),
     'admin/scheduler_cli.py': ('97fe956403b25bcdae157bb885df716bd95985d7d0c1a8acaded33842c694547', (('comparison', 2), ('helper-argument', 2))),
     'admin_chat_commands.py': ('a88a306af700787c6b2b11f73bab9c25a069d2062d7570f2e369e3974240d74b', (('comparison', 11),)),
-    'admitted_module_v1.py': ('4e8397a4a89db733434b2a50118f592129ecd3d429a2448ed6f0e671181cb518', (('comparison', 4), ('helper-argument', 1), ('prefix-suffix', 2))),
+    'admitted_module_v1.py': ('9a296510fcbdd6f93033cd1715d5fb12a1899845db2044831bd113c8e81348aa', (('comparison', 4), ('helper-argument', 1), ('prefix-suffix', 2))),
     'agent_mirror.py': ('870f4556a8cd0bcc06eeda1d834549ecfb560fdd5eb3dee87b0170f9d63fe875', (('helper-argument', 4),)),
     'agent_runtime.py': ('ccaebdb2a4da17f1132305fcc13ccf702ff77161b39f3428a4d56af86a7bf699', (('comparison', 145), ('helper-argument', 1), ('iteration', 5), ('membership', 8), ('prefix-suffix', 2), ('regex', 3))),
     'agent_server.py': ('3fb5cc547149d5447b8e6596d2da7a527bf44209d0fed88b4ba3470a6ab0cebd', (('comparison', 13), ('helper-argument', 5))),
@@ -133,8 +133,8 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'backends/contacts/google_workspace.py': ('96018ca38117073b689f0d17cd150fc4f146857dd131c1311526ed5af79e0f11', (('comparison', 6), ('iteration', 2), ('regex', 1))),
     'backends/events/google_workspace.py': ('96d22f3e817496ab5fbce9a0531b3c047213fd215bbf5000112a4d40076d8cd0', (('comparison', 11), ('helper-argument', 1))),
     'backends/events/local_ics.py': ('d2bcbb93c5c96874d824aa21b55441d0603dbb8816c028df32e375efc3c34b00', (('comparison', 2), ('helper-argument', 13))),
-    'backends/files/google_workspace.py': ('cea9bbe6838a8e09372f7eaa8638f7222d68db61aaee222366de34b9fe827ba8', (('comparison', 28),)),
-    'backends/files/local.py': ('93b5c33b8c520fe0cf1115d159e69193bb7c0f10ef6336320e0a165eff720d88', (('comparison', 49), ('helper-argument', 1), ('iteration', 5), ('membership', 3), ('prefix-suffix', 2))),
+    'backends/files/google_workspace.py': ('d40318928e0741d243e6b0c3f769780fb0acfd9853ddb7b5316bc576218d7ad3', (('comparison', 28),)),
+    'backends/files/local.py': ('9e1eea307fc8923df0fdde0c340d789a082facfa8b034485277507902b339797', (('comparison', 49), ('helper-argument', 1), ('iteration', 5), ('membership', 3), ('prefix-suffix', 2))),
     'backends/images/google_photos.py': ('722fc179a737dcc6ae3796e82e52b93a8e196dc1f0ed61b536e70dd53dd98ace', (('comparison', 8), ('helper-argument', 2))),
     'backends/images/google_vision.py': ('4fcee6e6eb572f690895f28cc8727759d464bcd90838e6af8bea90edf0c26c60', (('comparison', 6), ('helper-argument', 2))),
     'backends/images/searxng.py': ('457d65f6425d626373e526302acb0309801b4695fc553bf0b35019029c41bd5a', (('comparison', 2), ('helper-argument', 2))),
@@ -198,8 +198,8 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'engine/__init__.py': ('fa4fbb1ff233bc4ea49e407983c0fb2ab97ad5032ff605da1979dc564ece5165', (('comparison', 1),)),
     'engine/autopath.py': ('c81ef3355bd374e67a4567d08916bea0bd39c94fe1699edf968cd21269d22650', (('comparison', 9),)),
     'engine/cache_validity.py': ('327054d7405ded3d940765c513df0ad2e33ffd2b24a03d83b3a09e1ac3dcf8a3', (('comparison', 1), ('helper-argument', 1))),
-    'engine/dispatch.py': ('9b98e77225ace6ad8d2fc2680edac66ae7b34149fbdfb91e33c19984a22ff8ae', (('comparison', 285), ('helper-argument', 59), ('iteration', 6), ('membership', 9), ('prefix-suffix', 4), ('regex', 9))),
-    'engine/executor.py': ('7c9b0cf1834c7e8fca3855b9d8d5c876bcee1d0f99bf03e9227c94d11aed60a6', (('comparison', 95), ('helper-argument', 17), ('iteration', 5), ('membership', 7), ('prefix-suffix', 3), ('regex', 3))),
+    'engine/dispatch.py': ('7af5b437515eb26fd267c10d154146d7e4dd5863791c9681d0c1a55a6dd530b3', (('comparison', 285), ('helper-argument', 59), ('iteration', 6), ('membership', 9), ('prefix-suffix', 4), ('regex', 9))),
+    'engine/executor.py': ('ea37ab0092d0e2f14600655faa13f107930ba253f9e7b0760b19bc9037ba0640', (('comparison', 95), ('helper-argument', 17), ('iteration', 5), ('membership', 7), ('prefix-suffix', 3), ('regex', 3))),
     'engine/fastpath.py': ('03b28bea1fc58fd85502d407b2ba423ca3c30d807b1fe957c62666017573bd0a', (('comparison', 5), ('iteration', 1))),
     'engine/grammar_framework.py': ('c59749c868efc6d04ee0eb163e61acd2cdd9afe1fb2337a5c13e907a8de41fb8', (('comparison', 1), ('helper-argument', 1))),
     'engine/guard_stats.py': ('feaa61f7511dc6e15486fa96ee8df9ffdaf997c2491475ce03c0adb30bb016e3', (('comparison', 1),)),
@@ -600,7 +600,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'learning_loop.py': ('6f58b5ca2852e88365951afba7fbbb551e1bdc59eafa8a03e1f9a634595ba02f', (('comparison', 2),)),
     'synth_activation.py': ('5d1341506eac59de5953c1cf467ac8ffb4fd74c618751fd112cdbde58cfc2aaf', (('comparison', 4), ('prefix-suffix', 2))),
     'http_routes_generated_tools.py': ('98379a041773370557795a8255e2b293b2029fa40f228f85f3e0f4854d5d0f72', (('comparison', 1), ('helper-argument', 3))),
-    'lre_answers.py': ('a43b048009a38befdd47cb79dbc4aac221f5eb0126b261256206c2937a69cf12', (('comparison', 39), ('iteration', 1), ('membership', 3), ('prefix-suffix', 2))),
+    'lre_answers.py': ('819939c4f66c017900e2f210793df9beccf2a4d87ebea98a9b4ff60ab99a1445', (('comparison', 39), ('iteration', 1), ('membership', 3), ('prefix-suffix', 2))),
     'long_answers.py': ('b64f9362a3819362ae2aec27347c071088f87da0975957867c481583ac41372d', (('comparison', 5), ('iteration', 1), ('prefix-suffix', 5))),
     'provider_reads.py': ('555d640180c5d06a6fb022c9585068579ac0b5ba7b76725fa292fdd7a1d19453', (('comparison', 4),)),
     'provider_catalog.py': ('f51fa274ab74fd2a4cfd1473ff05dab0ed87e51965a2c790ea9cbb6009b29ac7', (('comparison', 13), ('helper-argument', 1), ('prefix-suffix', 3))),
@@ -1479,6 +1479,18 @@ VALUE_BOUND_TECHNICAL_LITERAL_FINGERPRINTS = (
 # Their exact path+function+operation AST+payload fingerprints provide the same
 # fail-closed boundary without a function-wide waiver.
 VALUE_BOUND_INLINE_LITERAL_FINGERPRINTS = frozenset({
+    # S-145: structured empty-folder outcomes at the backend and runner boundaries.
+    "7c46fe1fa2d46265bfdbd9320b25a4c04726731a8dd1cf417196322ce9c8df24",
+    "b46c19e6beabbf7fb5e62a6357e10ce3a950c0de93088630b6f77d8a4f628031",
+    # S-145: declared file roles, local path resolution and pure row-filter inputs.
+    "20679fa0e77e20d0c13ed8b7ce5c982c8e9ab547ca921830c4c5ddfae0e1e52c",
+    "d14ace1bc36c3c1f942f299fd91f64b88a0e734d38c7c4951872a0193b429499",
+    "dc208fc866917e84ea15bd3748b65a235953e8b8224d808be3a25207caa9b594",
+    "cb3e57191fd45706e5d3cb8f159d0e1086477b29ae64146163dd786c21823e8e",
+    "8811684823be0679c4d813f1afaa0a957d18be72e480b4fc3f417000e9f6e527",
+    "11847dd29d49e0de7c935eadc5689bd2b2fca6e60ee073dd296bbdd4c019ab5c",
+    "a124fd1fbaa9e8545a333bfc0ffb5a5c877ef7eaa1f6553366e6e4216ca1e7e6",
+    "43f815b4c53484bcb45eaaff32adeb4eb6f43b2f11e077556f553c39083f2475",
     # S-138 C14: context fields that must match before reusing a browser return.
     "b55923d7aa40c21e9722a6f75410ea573869d78a9658dcf65f38864facb3669f",
     # S-138 C16: collection source-limit code and input count at both notice boundaries.
