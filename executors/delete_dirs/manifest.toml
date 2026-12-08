@@ -123,7 +123,7 @@ teardown = "rm -rf /tmp/metnos_test_delete_dirs"
 [[tests]]
 name   = "path_inesistente_fallisce"
 input  = { paths = ["/tmp/metnos_does_not_exist_xyz"] }
-expect = { ok = false, fail_count_eq = 1, error_contains = "does not exist" }
+expect = { ok = false, fail_count_eq = 1, error_code = "ERR_PATH_NOT_FOUND" }
 
 [[tests]]
 name     = "blocca_path_fuori_scope"

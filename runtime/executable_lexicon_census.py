@@ -601,7 +601,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'synth_activation.py': ('5d1341506eac59de5953c1cf467ac8ffb4fd74c618751fd112cdbde58cfc2aaf', (('comparison', 4), ('prefix-suffix', 2))),
     'http_routes_generated_tools.py': ('98379a041773370557795a8255e2b293b2029fa40f228f85f3e0f4854d5d0f72', (('comparison', 1), ('helper-argument', 3))),
     'lre_answers.py': ('a43b048009a38befdd47cb79dbc4aac221f5eb0126b261256206c2937a69cf12', (('comparison', 39), ('iteration', 1), ('membership', 3), ('prefix-suffix', 2))),
-    'long_answers.py': ('7a2d254acd86d38d928435fd96150edadc9f6d0578902afd1a1b2ef6855385a7', (('comparison', 5), ('iteration', 1), ('prefix-suffix', 5))),
+    'long_answers.py': ('b64f9362a3819362ae2aec27347c071088f87da0975957867c481583ac41372d', (('comparison', 5), ('iteration', 1), ('prefix-suffix', 5))),
     'provider_reads.py': ('555d640180c5d06a6fb022c9585068579ac0b5ba7b76725fa292fdd7a1d19453', (('comparison', 4),)),
     'provider_catalog.py': ('f51fa274ab74fd2a4cfd1473ff05dab0ed87e51965a2c790ea9cbb6009b29ac7', (('comparison', 13), ('helper-argument', 1), ('prefix-suffix', 3))),
     'oauth_flow.py': ('2f25bb878febc393484d783dae97e5a2c4a98312d6826e6b596d11a920f2e70a', (('comparison', 2),)),

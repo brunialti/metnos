@@ -499,11 +499,13 @@ def _complete_sheet(found, text, token, texts):
     columns = contract.get("columns") or []
     if columns:
         filled = [spec for spec in columns if any(
-            not engine._blank(engine._presentation_value(row, spec)) for row in records)]
+            not engine._blank(engine._presentation_value(row, spec))
+            for row in islice(entries, count))]
         columns = filled or columns
     else:
         columns = [{"key": key, "source": key} for key in engine._generic_columns(
-            [row for row in records if isinstance(row, dict)], engine._TABLE_MAX_COLS, None)]
+            [row for row in islice(entries, count) if isinstance(row, dict)],
+            engine._TABLE_MAX_COLS, None)]
     if not columns:
         raise ValueError("results have no tabular presentation")
     header = [str(spec["key"]) for spec in columns]
