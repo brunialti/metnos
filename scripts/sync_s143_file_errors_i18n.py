@@ -18,20 +18,31 @@ TRANSLATIONS = {
     "ERR_FILE_PATH_ON_SERVER": (
         "Questa cartella si trova sul server.",
         "This folder is on the server."),
+    "MSG_LATE_RESULT_DONE_WITHOUT_UNDO": (
+        "📬 Aggiornamento: l'operazione «{tool}» su {device}, data per incerta per timeout, "
+        "si è COMPLETATA ({n} elementi).",
+        "📬 Update: the «{tool}» operation on {device}, reported as uncertain due to timeout, "
+        "has COMPLETED ({n} items)."),
 }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=ROOT / "install/data/i18n_seed.sqlite")
+    parser.add_argument("--key", choices=TRANSLATIONS, action="append")
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / "runtime"))
     import i18n
 
     i18n.DB_PATH = args.db
     i18n._SEED_DB_PATH = args.db
-    for key, (it, en) in TRANSLATIONS.items():
+    conn = i18n._open()
+    for key in sorted(args.key or TRANSLATIONS):
+        it, en = TRANSLATIONS[key]
         i18n.set_catalog_translations(key, {"it": it, "en": en}, source_lang="it")
+    conn.commit()
+    i18n._checkpoint(conn)
+    conn.close()
 
 
 if __name__ == "__main__":

@@ -1149,14 +1149,14 @@ def complete_invocation(result: dict, *, raw_body: bytes | None = None,
     # come timeout ok=False) → chiudilo ORA con l'esito reale, ripristinando
     # l'annullabilità (§2.8). Log PROMINENTE: il notificatore utente (A.2) è il
     # passo successivo; finché non c'è, la traccia non è silenziosa.
-    if was_abandoned and state == "done":
-        _close_late_undo(payload_json, result)
+    undo_available = (was_abandoned and state == "done"
+                      and _close_late_undo(payload_json, result))
     # A.2 (fase 7): l'utente CREDE che l'op sia fallita (il turno ha risposto
     # «esito incerto») → avvisalo dell'esito reale nella conversazione d'origine.
     if was_abandoned and state in ("done", "failed"):
         _notify_late_outcome(
             payload_json, result, state, origin,
-            owner_user_id=owner_user_id)
+            owner_user_id=owner_user_id, undo_available=undo_available)
     return True
 
 
@@ -1167,22 +1167,24 @@ _MUTATING_PREFIXES = ("delete", "move", "write", "create", "send", "share",
 
 
 def _notify_late_outcome(payload_json, result: dict, state: str,
-                         origin: tuple, *, owner_user_id: str) -> None:
+                         origin: tuple, *, owner_user_id: str,
+                         undo_available: bool) -> None:
     """A.2: accoda l'avviso «l'operazione si è completata DOPO il timeout»
     per il destinatario d'origine. Testo via i18n (§7.13, chiavi nel seed:
-    MSG_LATE_RESULT_{DONE,FAILED}). Fail-open."""
+    MSG_LATE_RESULT_*). Fail-open."""
     try:
         from user_lifecycle import owner_session
         with owner_session(owner_user_id):
             _notify_late_outcome_scoped(
                 payload_json, result, state, origin,
-                owner_user_id=owner_user_id)
+                owner_user_id=owner_user_id, undo_available=undo_available)
     except Exception as ex:  # noqa: BLE001 — best-effort
         log.warning("_notify_late_outcome fallita (fail-open): %r", ex)
 
 
 def _notify_late_outcome_scoped(payload_json, result: dict, state: str,
-                                origin: tuple, *, owner_user_id: str) -> None:
+                                origin: tuple, *, owner_user_id: str,
+                                undo_available: bool) -> None:
     try:
         payload = json.loads(payload_json) if payload_json else {}
         executor = payload.get("executor") or "?"
@@ -1194,8 +1196,10 @@ def _notify_late_outcome_scoped(payload_json, result: dict, state: str,
         if not isinstance(n, int):
             pl = result.get("payload") or {}
             n = pl.get("ok_count") if isinstance(pl, dict) else None
-        key = ("MSG_LATE_RESULT_DONE" if state == "done"
-               else "MSG_LATE_RESULT_FAILED")
+        key = "MSG_LATE_RESULT_FAILED"
+        if state == "done":
+            key = ("MSG_LATE_RESULT_DONE" if undo_available
+                   else "MSG_LATE_RESULT_DONE_WITHOUT_UNDO")
         text = _msg(key, tool=executor, device=dev_name,
                     n=n if isinstance(n, int) else "?")
         _deliver_notice(payload, origin, text, owner_user_id=owner_user_id)
@@ -1217,26 +1221,44 @@ def _deliver_notice(payload: dict, origin: tuple, text: str, *, owner_user_id: s
     user_notices.append(channel or "", actor or "host", text, owner_user_id=owner_user_id)
 
 
-def _close_late_undo(payload_json, result: dict) -> None:
+def _close_late_undo(payload_json, result: dict) -> bool:
     """Chiude il record undo orfano di un'op remota completata in ritardo
-    (A.0). Correla per `turn_id` (dal payload) + device. Fail-open, mai blocca
-    il submit."""
+    (A.0). Correla per `turn_id` (dal payload) + device. Indica se è stato
+    registrato un esito annullabile. Fail-open, mai blocca il submit."""
     try:
         payload = json.loads(payload_json) if payload_json else {}
         executor = payload.get("executor") or ""
         turn_id = payload.get("turn_id") or ""
         device_id = result.get("device_id") or ""
         if not turn_id or not executor.split("_", 1)[0] in _MUTATING_PREFIXES:
-            return
+            return False
         import undo
-        n = undo.UndoLog().close_pending_for_turn(
-            turn_id, result, device=device_id)
+        journal = undo.UndoLog()
+        pending_ids = set()
+        if (payload.get("reversibility") == "revertible"
+                and payload.get("operation") != "reverse"):
+            try:
+                pending_ids = {
+                    row["op_id"] for row in journal.find_crashed()
+                    if row.get("turn_id") == turn_id and row.get("device") == device_id
+                    and row.get("executor") == executor
+                    and undo.execution_undo_outcome(
+                        result.get("payload", result),
+                        contract=str(row.get("outcome_contract") or ""),
+                    ) == "reversible"
+                }
+            except Exception as ex:  # noqa: BLE001 — notice metadata is optional
+                log.warning("lettura per avviso di annullamento tardivo fallita: %r", ex)
+        n = journal.close_pending_for_turn(turn_id, result, device=device_id)
         if n:
             log.warning("A.0 risultato-tardivo: %s (turn %s) completata sul "
                         "device DOPO il timeout del turno → chiusi %d record "
-                        "undo (op ora annullabile)", executor, turn_id[:12], n)
+                        "undo", executor, turn_id[:12], n)
+        return bool(n and pending_ids) and any(
+            row["op_id"] in pending_ids for row in journal.open_ops_for_executor(executor))
     except Exception as ex:  # noqa: BLE001 — best-effort
         log.warning("_close_late_undo fallita (fail-open): %r", ex)
+        return False
 
 
 def get_invocation(invocation_id: str, *,
