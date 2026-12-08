@@ -2287,6 +2287,17 @@ def _finalize_answer_text(framework, steps: list, query: str,
     receipt = _last_self_presentation(steps, effect_receipt_only=True)
     if receipt:
         return receipt
+    reference_failure = next((step.result.get("final_message_hint") for step in reversed(steps)
+                              if isinstance(step.result, dict)
+                              and step.result.get("error_class") == "unresolved_placeholder"
+                              and step.result.get("final_message_hint")), "")
+    if reference_failure and (_turn_is_zero_entries(steps) or not steps[-1].ok):
+        from pipeline_effects import pipeline_effect_counts
+
+        mutations = (pipeline_effect_counts(steps) or {}).get("mutations", 0)
+        if mutations:
+            return _msg("MSG_DEGENERATE_FINAL_MUTATIONS", n=mutations)
+        return reference_failure
     if empty_mutation_skipped:
         # A skipped branch does not erase effects completed by other branches.
         from pipeline_effects import pipeline_effect_counts
@@ -3081,6 +3092,7 @@ class Executor:
             # il risultato osservato, non un argomento mancante da riparare
             # pescando una lista precedente e non correlata.
             _has_explicit_from_step = "from_step" in _step_args
+            blocked_reference = False
             if (step.tool in _ENTRIES_CONSUMERS and result.steps
                     and not _has_explicit_multilist
                     and not _has_explicit_from_step
@@ -3088,6 +3100,9 @@ class Executor:
                          or _detect_unresolved_placeholders(args.get("entries")))):
                 for _prev in reversed(result.steps):
                     _pr = _prev.result if isinstance(_prev.result, dict) else {}
+                    if _pr.get("error_class") == "unresolved_placeholder":
+                        blocked_reference = True
+                        break
                     _pe = _step_list_payload(_pr)
                     if _pe:
                         args["entries"] = _pe
@@ -3123,6 +3138,9 @@ class Executor:
                 # da filter/read non pipati → 'write non completata').
                 for _prev in reversed(result.steps):
                     _pr = _prev.result if isinstance(_prev.result, dict) else {}
+                    if _pr.get("error_class") == "unresolved_placeholder":
+                        blocked_reference = True
+                        break
                     _pe = _step_list_payload(_pr)
                     if _pe:
                         args["entries"] = _pe
@@ -3237,13 +3255,14 @@ class Executor:
                     result.aborted_reason = f"step_{i+1}_invocation_policy"
                     result.final_kind = "error"
                     break
-                if not condition_passes:
-                    reference_steps.append(StepRun(
-                        step_idx=i + 1, tool=step.tool, args={},
-                        result={"entries": []}, ok=False, latency_ms=0,
-                        kind="skipped"))
-                    result.skipped_step_count += 1
-                    continue
+            if not condition_passes or blocked_reference:
+                # An implicit consumer cannot reuse data from before a failed reference.
+                reference_steps.append(StepRun(
+                    step_idx=i + 1, tool=step.tool, args={},
+                    result={"entries": []}, ok=False, latency_ms=0,
+                    kind="skipped"))
+                result.skipped_step_count += 1
+                continue
 
             # Universal §7.3: describe_entries dopo step con attachments
             # immagini è ridondante (thumbnail parlano da soli). Skip per
@@ -3326,12 +3345,25 @@ class Executor:
             # (evita pass-through di placeholder a API esterne come Google).
             unresolved = _detect_unresolved_placeholders(args)
             if unresolved:
+                target = self._catalog_map.get(step.tool)
+                folder_arg = (getattr(target, "filesystem_search", None) or {}).get("root")
+                if not folder_arg and (getattr(target, "filesystem", None) or {}).get("operation") == "list":
+                    folder_arg = "path"
+                missing_folder = folder_arg and _detect_unresolved_placeholders(args.get(folder_arg))
+                code = ("ERR_FILE_FOLDER_REFERENCE_NOT_FOUND" if missing_folder
+                        else "ERR_REQUIRED_REFERENCE_UNRESOLVED")
+                notice = _msg(code)
                 r = {
                     "ok": False,
-                    "error": f"unresolved placeholders: {unresolved}",
+                    "error": notice,
                     "error_class": "unresolved_placeholder",
+                    "error_code": code,
                     "unresolved": unresolved,
+                    "final_message_hint": notice,
+                    "_list_partial_notice": notice,
                 }
+                if missing_folder:
+                    r["_read_failure_notice"] = notice
                 log.warning("Executor: %s unresolved placeholders: %s",
                             step.tool, unresolved)
                 # Salta invoke, lascia auto-remediation o errore propagare

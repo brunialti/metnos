@@ -2041,17 +2041,18 @@ def _candidate_args(entry, old_args: dict, framework: Framework,
     return args
 
 
-def _drop_step(framework: Framework, target) -> None:
+def _drop_step(framework: Framework, target, *, pattern=None) -> None:
     """Drop one unconsumed step and remap all remaining references."""
+    pattern = pattern or _STEPREF_RE
     steps = list(getattr(framework, "steps", None) or [])
     kept = [step for step in steps if step is not target]
     old_pos = {id(step): idx + 1 for idx, step in enumerate(steps)}
     new_pos = {id(step): idx + 1 for idx, step in enumerate(kept)}
     idx_map = {old_pos[id(step)]: new_pos[id(step)] for step in kept}
     for step in kept:
-        step.args = _remap_step_refs(getattr(step, "args", None) or {}, idx_map)
+        step.args = _remap_step_refs(getattr(step, "args", None) or {}, idx_map, pattern=pattern)
     framework.final_message = _remap_step_refs(
-        getattr(framework, "final_message", "") or "", idx_map)
+        getattr(framework, "final_message", "") or "", idx_map, pattern=pattern)
     framework.steps = kept
 
 
@@ -3016,6 +3017,17 @@ _COLLECTION_STEPREF_RE = re.compile(
     r"(\$\{step)(\d+)(?=\.(?:entries|used|source_metadata|@count|@shown|@table|@note)(?:\.|\}))")
 
 
+def _step_number(value) -> int | None:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        try:
+            return int(value)
+        except ValueError:
+            pass
+    return None
+
+
 def _remap_step_refs(obj, idx_map: dict, *, pattern=_STEPREF_RE):
     """Riscrive from_step(s) e ${stepN...} secondo idx_map (old→new 1-based).
     Ricorsivo su dict/list/str; ritorna NUOVE strutture (non muta l'input).
@@ -3023,8 +3035,12 @@ def _remap_step_refs(obj, idx_map: dict, *, pattern=_STEPREF_RE):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if k == "from_step" and isinstance(v, int):
-                out[k] = idx_map.get(v, v)
+            number = _step_number(v) if k == "from_step" else None
+            if number is not None:
+                new_number = idx_map.get(number, number)
+                if new_number != number:
+                    v = str(new_number) if isinstance(v, str) else new_number
+                out[k] = v
             elif k == "from_steps" and isinstance(v, list):
                 out[k] = [idx_map.get(i, i) if type(i) is int else i for i in v]
             else:
@@ -3079,22 +3095,23 @@ def insert_steps(framework: Framework, at: int, new_steps: list) -> Framework:
     return framework
 
 
-def _step_refs(obj) -> set[int]:
+def _step_refs(obj, *, pattern=_STEPREF_RE) -> set[int]:
     """Positions an argument tree reads: from_step(s) and ${stepN...}."""
     if isinstance(obj, dict):
         refs: set[int] = set()
         for key, value in obj.items():
-            if key == "from_step" and type(value) is int:
-                refs.add(value)
+            number = _step_number(value) if key == "from_step" else None
+            if number is not None:
+                refs.add(number)
             elif key == "from_steps" and isinstance(value, list):
                 refs.update(v for v in value if type(v) is int)
             else:
-                refs |= _step_refs(value)
+                refs |= _step_refs(value, pattern=pattern)
         return refs
     if isinstance(obj, (list, tuple)):
-        return set().union(*(_step_refs(v) for v in obj)) if obj else set()
+        return set().union(*(_step_refs(v, pattern=pattern) for v in obj)) if obj else set()
     if isinstance(obj, str):
-        return {int(m.group(2)) for m in _STEPREF_RE.finditer(obj)}
+        return {int(m.group(2)) for m in pattern.finditer(obj)}
     return set()
 
 

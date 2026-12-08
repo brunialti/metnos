@@ -18,6 +18,12 @@ TRANSLATIONS = {
     "ERR_FILE_PATH_ON_SERVER": (
         "Questa cartella si trova sul server.",
         "This folder is on the server."),
+    "ERR_FILE_FOLDER_REFERENCE_NOT_FOUND": (
+        "Non ho trovato la cartella da leggere.",
+        "I couldn't find the folder to read."),
+    "ERR_REQUIRED_REFERENCE_UNRESOLVED": (
+        "Manca un dato da un passaggio precedente. Non ho potuto completare la richiesta.",
+        "A required value from an earlier step is missing. I couldn't complete the request."),
     "MSG_LATE_RESULT_DONE_WITHOUT_UNDO": (
         "📬 Aggiornamento: l'operazione «{tool}» su {device}, data per incerta per timeout, "
         "si è COMPLETATA ({n} elementi).",

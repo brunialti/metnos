@@ -669,6 +669,48 @@ def _explicit_read_children(executor, args, query):
     return (root, children) if all(_says_path(child, query) for child in children) else (None, [])
 
 
+_FOLDER_STEP_REF = re.compile(r"(\$\{(?:steps\.|step)|\{\{\s*step)(\d+)(?=\.)")
+
+
+def _drop_folder_lookup(framework, position, root, name, aliases, by_name):
+    """Give an already named folder to its reader and drop its private lookup."""
+    from engine.dispatch import _drop_step, _step_number, _step_refs
+
+    steps = framework.steps
+    if position + 2 > len(steps) or framework.fillers:
+        return False
+    lookup, select, read = steps[position - 1:position + 2]
+    if any(step.if_prev_entries_nonempty for step in (lookup, select, read)):
+        return False
+    lookup_tool, select_tool, read_tool = (by_name.get(s.tool) for s in (lookup, select, read))
+    if ((getattr(lookup_tool, "filesystem_search", None) or {}).get("root") != root
+            or _file_capabilities(lookup_tool, lookup.args) != {"fs:read"}):
+        return False
+    chosen = select.args or {}
+    selector_caps = {cap.get("name") for cap in getattr(select_tool, "capabilities", ())}
+    if (selector_caps != {"compute:pure"} or set(chosen) - {"where_field", "where_value", "from_step"}
+            or _step_number(chosen.get("from_step", position)) != position
+            or chosen.get("where_field") != "name"
+            or str(chosen.get("where_value", "")).casefold() not in aliases):
+        return False
+    read_root = (getattr(read_tool, "filesystem_search", None) or {}).get("root")
+    if not read_root or _file_capabilities(read_tool, read.args) != {"fs:read"}:
+        return False
+    selector = position + 1
+    if read.args.get(read_root) not in (f"${{step{selector}.entries.0.path}}",
+                                       f"${{steps.{selector}.entries.0.path}}"):
+        return False
+    adjusted = {**read.args, read_root: name}
+    retained = [framework.final_message, adjusted, *(step.args for step in steps[:position - 1]),
+                *(step.args for step in steps[position + 2:])]
+    if _step_refs(retained, pattern=_FOLDER_STEP_REF) & {position, selector}:
+        return False
+    read.args = adjusted
+    _drop_step(framework, select, pattern=_FOLDER_STEP_REF)
+    _drop_step(framework, lookup, pattern=_FOLDER_STEP_REF)
+    return True
+
+
 def preserve_named_file_folders(framework, query, catalog) -> None:
     """Keep named device folders and literal children in the plan they scope."""
     from engine.executor import _FILLER_RE, _RUNTIME_RE, _STEPREF_RE, _STEPSREF_RE
@@ -676,7 +718,7 @@ def preserve_named_file_folders(framework, query, catalog) -> None:
 
     scopes = []
     by_name = {getattr(executor, "name", None): executor for executor in (catalog or ())}
-    for step in framework.steps:
+    for position, step in enumerate(framework.steps, 1):
         executor = by_name.get(step.tool)
         args = step.args or {}
         if not _file_capabilities(executor, args):
@@ -694,7 +736,7 @@ def preserve_named_file_folders(framework, query, catalog) -> None:
         if root is None and "base_path" in (getattr(executor, "args_schema", {}) or {}).get("properties", {}):
             root = "base_path"
         if isinstance(args.get(root), str):
-            scopes.append((step, root, args[root]))
+            scopes.append((position, step, root, args[root]))
 
     if not scopes:
         return
@@ -707,7 +749,8 @@ def preserve_named_file_folders(framework, query, catalog) -> None:
     matching = set()
     absolute_scopes = []
     concrete_scopes = 0
-    for step, root, path in scopes:
+    named_scope = None
+    for position, step, root, path in scopes:
         if any(pattern.search(path) for pattern in (_FILLER_RE, _STEPREF_RE, _STEPSREF_RE)):
             continue
         parts = re.split(r"[/\\]+", path.strip().casefold().rstrip("/\\"))
@@ -715,19 +758,28 @@ def preserve_named_file_folders(framework, query, catalog) -> None:
         dynamic = bool(_RUNTIME_RE.search(path))
         if not dynamic and (key or parts[0] in folder_aliases):
             concrete_scopes += 1
+            if len(parts) == 1 and parts[0] in aliases:
+                named_scope = position, root
         if key:
-            absolute_scopes.append((step, root, path, key, dynamic))
+            absolute_scopes.append((position, step, root, path, key, dynamic))
             suffix = parts[-len(tail) - 1:]
             if suffix[0] in aliases and suffix[1:] == tail:
                 matching.add(key)
 
-    for step, root, path, key, dynamic in absolute_scopes:
+    if not tail and concrete_scopes == 1 and named_scope:
+        position, root = named_scope
+        if _drop_folder_lookup(framework, position, root, name, aliases, by_name):
+            return
+    for position, step, root, path, key, dynamic in absolute_scopes:
         # A runtime template can match an exact folder suffix. It cannot
         # participate in the fallback for a single concrete scope.
         if matching != {key} and (matching or concrete_scopes != 1 or dynamic):
             continue
         args = step.args or {}
         if not _says_path(path, query) and not _explicit_read_children(by_name.get(step.tool), args, query)[0]:
+            if not tail and concrete_scopes == 1 and not dynamic:
+                if _drop_folder_lookup(framework, position, root, name, aliases, by_name):
+                    return
             step.args = {**args, root: name}
 
 

@@ -304,6 +304,10 @@ ordinary controls.</p>
 absolute path used by a local file executor must come from the request or
 the data returned by a successful step.</p>
 
+<p>If the plan looks up a folder by name and then reads it, the resolved
+folder can go directly to the read step. If a folder reference remains
+unresolved, the page reports that it could not find the folder to read.</p>
+
 <p>When a search names a single folder, its rows carry that folder as
 <code>partition</code>. Destinations built from this field stay inside the
 searched folder; moves preserve subfolders to distinguish files with the same
