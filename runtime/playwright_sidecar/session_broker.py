@@ -6187,6 +6187,21 @@ async def _discover_collection(entry: dict, session_id: str,
             if raw.get("truncated"):
                 state["observation_limit"] = ("max_text_chars", 100000)
             expected_scene = scene_key(raw, candidates)
+            if (not controls and 0 <= replay_index == len(replay_frames) - 1
+                    and replay_frames[replay_index].get("resumed_at_parent")
+                    and not state.get("context", {}).get("pending")):
+                saved = seen_again(raw["text"])
+                previous = (saved or {}).get("semantic") or {}
+                selected = previous.get("candidate") or {}
+                if (saved and previous.get("scene_key") == expected_scene
+                        and not previous["context_controls"] and not previous["contexts"]
+                        and not previous["context"].get("candidate") and not previous["person_step"]
+                        and login_navigation.candidate_key(selected) in
+                            state["tried"].get(saved["key"], ())):
+                    # The exact context-free scene still holds. Its old route
+                    # was already followed; choose sees only unused routes.
+                    semantic = previous.copy()
+                    return {**semantic["context"], "controls": semantic["context_controls"]}
             listed = list_scene_key(raw, candidates)
             kind = page_type(entry["page"], candidates) if opened_detail(entry["page"]) else None
             reused = reuse_list(listed, candidates, candidates, semantic_snapshot) or (
@@ -7260,6 +7275,10 @@ async def _discover_collection(entry: dict, session_id: str,
                     and not aside["parent"].is_closed()
                     and frame["observation"].get("page") is aside["parent"])
 
+    def audit_alternative(identity, state_key, outcome):
+        sites_audit.record("collection_parent_alternative", session_id=session_id,
+                           identity=identity, state=state_key, outcome=outcome)
+
     async def continue_search():
         interrupted = state.pop("challenge_resume", None)
         if interrupted is not None:
@@ -7287,7 +7306,8 @@ async def _discover_collection(entry: dict, session_id: str,
                 state, observe=observe, choose=choose_fresh, execute=execute,
                 restore=restore, max_depth=login_navigation.COLLECTION_MAX_DEPTH,
                 max_actions=login_navigation.COLLECTION_MAX_ACTIONS, exhaustive=True,
-                guard=guard_before_restore, aside_return=return_from_aside)
+                guard=guard_before_restore, aside_return=return_from_aside,
+                replay_link=_collection_get_restore_link, alternative_audit=audit_alternative)
             anchor = state.get("partition_anchor")
             if (not result.get("exhausted") or not anchor
                     or state.get("record_scope", {}).get("kind") != "all"):

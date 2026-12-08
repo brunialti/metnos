@@ -47,6 +47,8 @@ def _notice_message(notice: dict, *, one_sheet: bool = False) -> str:
         )
         if limit:
             key, limit_parameters = limit
+            if notice.get("cap_field") == "n_sources":
+                return _message(key, **limit_parameters)
             parameters["detail"] = _message(key, **limit_parameters)
         else:
             key = REASON_MSG.get(notice.get("reason_code"))

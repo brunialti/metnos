@@ -53,6 +53,9 @@ def collection_limit_message(cap_field: object, cap_value: object, *,
             or not 0 < cap_value <= 2**63 - 1 or not math.isfinite(cap_value)):
         return None
     value = int(cap_value) if isinstance(cap_value, float) and cap_value.is_integer() else cap_value
+    if (cap_field == "n_sources" and type(used) is int and type(available_total) is int
+            and 0 < used <= value < available_total):
+        return "MSG_COLLECTION_LIMIT_SOURCES_READ", {"used": used, "available_total": available_total}
     if cap_field == "max_per_text" and type(used) is int and used > 0:
         if type(available_total) is int and available_total > used:
             return "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE", {

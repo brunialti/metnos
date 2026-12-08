@@ -143,7 +143,8 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                    max_depth: int = MAX_DEPTH, max_actions: int = MAX_ACTIONS,
                    exhaustive: bool = False,
                    restart_on_replay_change: bool = False,
-                   guard=None, aside_return=None) -> dict:
+                   guard=None, aside_return=None, replay_link=None,
+                   alternative_audit=None) -> dict:
     """Depth-first exploration, bounded independently of approval round trips.
 
     observe -> {key, candidates, ...} or a terminal result;
@@ -166,6 +167,8 @@ async def discover(state: dict, *, observe, choose, execute, restore,
     observed instead of restored. If it no longer matches, the return is
     restored as usual and state["aside_disabled"] set. `ending`: the search
     ends here, nothing is returned to.
+    replay_link(candidate, url) identifies a native document link that may
+    be considered again from a restored, unchanged list before expansion.
     """
     frames = state.setdefault("frames", [])
     tried = state.setdefault("tried", {})
@@ -200,19 +203,52 @@ async def discover(state: dict, *, observe, choose, execute, restore,
         key = current["key"]
         left = {candidate_key(c) for c in previous["candidates"]} - {via.get("key")}
         left -= tried.get(key, set())
-        if (exhaustive and left and not child["cycle"] and not via.get("aside")
-                and via.get("continuation") is True and previous.get("page") is not None
+        if exhaustive and left and not child["cycle"] and via.get("continuation") is True:
+            live = _unique_control_states(current["candidates"])
+            same_context = (not via.get("aside") and previous.get("page") is not None
                 and previous["page"] is current.get("page")
                 and all(previous.get(field) == current.get(field)
-                        for field in ("url", "partition_at", "cutoff_context"))):
-            # An expanded list can explore an unchanged alternative from its
-            # latest observation. The broker still decides and binds it there.
-            saved = _unique_control_states(previous["candidates"])
-            live = _unique_control_states(current["candidates"])
-            left = {identity for identity in left
-                    if not saved[identity] or saved[identity] != live.get(identity)}
+                        for field in ("url", "partition_at", "cutoff_context")))
+            available = set()
+            if same_context:
+                # The broker can decide and bind unchanged alternatives from
+                # the latest observation of the expanded list.
+                saved = _unique_control_states(previous["candidates"])
+                available = {identity for identity in left
+                             if saved[identity] and saved[identity] == live.get(identity)}
+                if replay_link is not None:
+                    child["parent_links"] = {identity: saved[identity] for control in current["candidates"]
+                        if (identity := candidate_key(control)) in available
+                        and not control.get("_record_context_key") and replay_link(control, current["url"])}
+            if alternative_audit is not None:
+                for identity in sorted(left):
+                    alternative_audit(identity, live.get(identity),
+                                      "available" if identity in available else "deferred")
+            left -= available
         deferred.setdefault(key, set()).update(left)
         tried.setdefault(key, set()).update(left)
+
+    def resume_at_parent(index: int, observation: dict) -> None:
+        if (index != len(frames) - 2 or state.get("replay_recovery")
+                or observation.get("partition_at") not in state.get("back_failed", ())):
+            return
+        parent, child = frames[index:]
+        saved, expanded = parent["observation"], child["observation"]
+        witness = child.get("parent_links")
+        if (not witness or observation.get("page") is not saved.get("page")
+                or any(observation.get(field) != saved.get(field) for field in (
+                    "key", "url", "partition_at", "cutoff_context", "context_key"))):
+            return
+        remaining = untried_candidates(expanded["candidates"], tried.get(expanded["key"], ()))
+        current = _unique_control_states(observation["candidates"])
+        if remaining and all(witness.get(identity) and witness[identity] == current.get(identity)
+                             for identity in map(candidate_key, remaining)):
+            # The expanded list was already read. Every remaining edge there
+            # is still offered here, where the normal chooser binds it afresh.
+            # If any edge was revealed by expansion, keep the full replay.
+            share_attempts(child, parent, child["via"])
+            frames.pop()
+            parent["resumed_at_parent"] = True
 
     def refresh(frame: dict, observation: dict, *, preserve: bool = False,
                 own_change: bool = False) -> bool:
@@ -360,6 +396,7 @@ async def discover(state: dict, *, observe, choose, execute, restore,
                     del frames[1:]
                     state["replay"] = {"index": -1, "restart": True}
                     continue
+                resume_at_parent(index, observation)
                 if index == len(frames) - 1:
                     state.pop("replay", None)
                 else:

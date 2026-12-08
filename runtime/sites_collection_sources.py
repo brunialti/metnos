@@ -201,11 +201,31 @@ def _unique_resource_row(page: dict, resource: str):
     return _row_span(page, bindings[0]) if len(bindings) == 1 else None
 
 
-def repeated_list_indexes(sources: list) -> set[int]:
-    """Find lists whose ordered occurrences are covered by a later source in this read."""
-    growing, repeated = {}, set()
-    for index in range(len(sources) - 1, -1, -1):
-        source = sources[index]
+def _list_overlap(rows: list, other: list) -> range:
+    if rows == other:
+        return range(len(rows))
+    overlap = range(0)
+    for offset in range(2 - len(rows), len(other) - 1):
+        start, stop = max(0, -offset), min(len(rows), len(other) - offset)
+        if rows[start] != other[start + offset]:
+            continue
+        section = rows[start:stop]
+        if section == other[start + offset:stop + offset] and len(set(section)) > 1:
+            if overlap:
+                return range(0)
+            overlap = range(start, stop)
+    return overlap
+
+
+def repeated_list_rows(sources: list) -> dict[int, set[int]]:
+    """Locate rows already shown in another observation of the same list.
+
+    Keep each position of the fullest observation. For other windows, require
+    an unambiguous alignment of ordered rows, using more than one distinct
+    row to establish a partial overlap.
+    """
+    by_scope, repeated = {}, {}
+    for index, source in enumerate(sources):
         if not isinstance(source, dict) or source.get("readable") is False:
             continue
         listed = source.get("_source_list")
@@ -213,16 +233,25 @@ def repeated_list_indexes(sources: list) -> set[int]:
                 and valid_reference(listed.get("scope"))):
             continue
         rows = listed.get("rows")
-        if not (isinstance(rows, list) and rows
-                and all(isinstance(row, dict) and isinstance(row.get("segments"), list) for row in rows)):
+        if not (isinstance(rows, list) and rows and all(
+                isinstance(row, dict) and isinstance(row.get("segments"), list)
+                and all(isinstance(cell, str) for cell in row["segments"])
+                for row in rows)):
             continue
-        values = [row["segments"] for row in rows]
-        later = growing.setdefault(listed["scope"], [])
-        n = len(values)
-        if any(len(other) >= n and (other[:n] == values or other[-n:] == values) for other in later):
-            repeated.add(index)
-        else:
-            later.append(values)
+        values = [tuple(row["segments"]) for row in rows]
+        by_scope.setdefault(listed["scope"], []).append((index, values))
+    for observations in by_scope.values():
+        covering = []
+        for index, values in sorted(observations, key=lambda item: (len(item[1]), item[0]), reverse=True):
+            covered = set()
+            for other in covering:
+                covered.update(_list_overlap(values, other))
+                if len(covered) == len(values):
+                    break
+            if covered:
+                repeated[index] = covered
+            if len(covered) < len(values):
+                covering.append(values)
     return repeated
 
 
@@ -374,8 +403,10 @@ def record_views(pages: list[dict], edges: list[dict], session_id: str) -> list[
                 and not item.get("_source_record_view")):
             location = (urldefrag(item["url"])[0], item.get("context"), item.get("partition_ref"))
             listed["scope"] = _opaque(session_id, "list-scope", *location)
-    for index in repeated_list_indexes(result):
-        result[index]["_source_list"]["repeated"] = True
+    for index, covered in repeated_list_rows(result).items():
+        listed = result[index]["_source_list"]
+        if len(covered) == len(listed["rows"]):
+            listed["repeated"] = True
     return result
 
 

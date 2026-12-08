@@ -369,13 +369,13 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     same shape and labels. Sources whose rows are not all copied stay whole
     for the model.
     """
-    from sites_collection_sources import repeated_list_indexes
+    from sites_collection_sources import repeated_list_rows
 
     listed = Listed()
     meta = listed.meta
     months = observed_month_names()
     # A photo only covers earlier rows if it survived this extraction's limits.
-    repeated = repeated_list_indexes(sources)
+    repeated = repeated_list_rows(sources)
 
     def note(key, n=1):
         meta[key] = meta.get(key, 0) + n
@@ -388,7 +388,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
                 and isinstance(rows.get("rows"), list)):
             continue
         text = source.get("text") if isinstance(source.get("text"), str) else ""
-        for row in rows["rows"]:
+        for ordinal, row in enumerate(rows["rows"]):
             segments = row.get("segments") if isinstance(row, dict) else None
             start, end = (row.get("start"), row.get("end")) if isinstance(row, dict) else (None, None)
             labels = row.get("headings") if isinstance(row, dict) else None
@@ -398,9 +398,8 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
             if (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)
                     and type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
                 span = start, end
-                if index in repeated:
+                if ordinal in repeated.get(index, ()):
                     skipped.setdefault(index, set()).add(span)
-                    continue
                 if rows.get("observed") is True or headings:
                     observed.setdefault(index, set()).add(span)
                     # The browser can bind a fragment of a visual row. Count
@@ -451,6 +450,10 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     copied: dict[int, list] = {}
     page_labels: dict[tuple, set] = {}
 
+    def kept(item):
+        index, start, end, _segments = item
+        return (start, end) not in skipped.get(index, ())
+
     def copy_row(index, start, end, segments, template, choice):
         observed_row = (start, end) in observed.get(index, ())
         record = _record(segments, template, choice, fields, observed=observed_row)
@@ -465,6 +468,9 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
         copied.setdefault(index, []).append((start, end, record))
 
     for items, headings in groups:
+        retained = [item for item in items if kept(item)]
+        if not retained:
+            continue
         rows = [item[3] for item in items]
         template = _headed_template(headings, rows, months) if headings else _template(rows, months)
         if not headings:
@@ -481,7 +487,7 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
                         and (start, end) not in sectioned.get(index, ())):
                     skipped.setdefault(index, set()).add((start, end))
             continue
-        for index, start, end, segments in items:
+        for index, start, end, segments in retained:
             copy_row(index, start, end, segments, template, choice)
         # The same label read as two different fields on one page is declared.
         page = items[0][0]
@@ -493,6 +499,8 @@ def copy_listed_rows(sources: list, fields: list[str], instruction: str, tier: s
     if changes:
         meta["list_choice_changes"] = changes
     for items, _ in singles:
+        if not kept(items[0]):
+            continue
         index, start, end, segments = items[0]
         template = next((t for t in templates.values() if _matches(t, segments, months)), None)
         choice = choices.get((False, index in observed, template.signature)) if template else None

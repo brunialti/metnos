@@ -20,6 +20,8 @@ def main():
     parser.add_argument("--module-tests", nargs="+", required=True)
     parser.add_argument("--cluster-tests", nargs="+", required=True)
     parser.add_argument("--timeout", type=int, required=True)
+    parser.add_argument("--synthetic-browser", action="store_true",
+                        help="enable synthetic Chromium tests with external models disabled")
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     if args.module_case == args.cluster_case or args.timeout <= 0:
@@ -31,6 +33,10 @@ def main():
     registry = Registry.open(args.db)
     try:
         registry.add_module(args.module, args.kind, args.source, args.description)
+        test_env = {"PYTHONPATH": "runtime:."}
+        if args.synthetic_browser:
+            test_env.update(METNOS_SITES_SIM="1", METNOS_SITES_BROWSER_ENGINE="chromium",
+                            METNOS_DENY_EXTERNAL_MODELS="1")
         groups = (("module", args.module_case, tuple(args.module_tests)),
                   ("cluster", args.cluster_case, tuple(args.cluster_tests)))
         for level, name, selectors in groups:
@@ -47,7 +53,7 @@ def main():
                         '-m', 'pytest', '-q', '--tb=short', '-p', 'no:cacheprovider',
                         '--basetemp', str(Path(work) / 'work'),
                         *{selectors!r}], cwd=root,
-                        env={{**os.environ, 'PYTHONPATH': 'runtime:.'}},
+                        env={{**os.environ, **{test_env!r}}},
                         stdout=output, stderr=subprocess.STDOUT, text=True, timeout={args.timeout})
                 output = log.read_text()
                 print('Detailed test log:', log)

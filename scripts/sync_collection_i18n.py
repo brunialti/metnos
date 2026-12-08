@@ -71,6 +71,9 @@ COLLECTION_TRANSLATIONS = {
     "MSG_COLLECTION_LIMIT_ROWS_PER_SOURCE_UNKNOWN": (
         "Nelle sorgenti oltre il limite di {cap_value} righe ciascuna sono state lette {used} righe. Il totale non è noto.",
         "In sources exceeding the limit of {cap_value} rows each, {used} rows were read. The total is unknown."),
+    "MSG_COLLECTION_LIMIT_SOURCES_READ": (
+        "Ho letto {used} sorgenti su {available_total}.",
+        "I read {used} of {available_total} sources."),
     "MSG_EXTRACT_SOURCES_PROGRESS": (
         "Lettura delle fonti. Completate {done} su {total}.",
         "Reading sources. {done} of {total} completed."),

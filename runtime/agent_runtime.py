@@ -4421,40 +4421,45 @@ class TurnLog:
             # truncated_what='MSG_OBJECT_PROCESSES') arrivano CRUDI. Il server
             # ha il DB: risolvi qui ogni valore chiave-forma, per costruzione.
             what = _resolve_i18n_payload_value(what)
-            if what == "input_sources":
-                # extract_entries ha capato le SORGENTI in INPUT (non l'output):
-                # i campi corretti sono available_INPUT_total + cap_value (50),
-                # non available_total (= record estratti, es. 2). Senza, il
-                # notice diceva «Hai 2 input_sources, ne considero 2» (nonsenso,
-                # bug live 22/6). Parola generica, niente gergo «input_sources».
-                available = res.get("available_input_total")
-                used = res.get("cap_value") or res.get("used")
-                what = msg("MSG_TRUNCATED_DEFAULT_WHAT")
-            else:
-                used = (res["used"] if "used" in res else
-                        res.get("ok_count") or res.get("count"))
-                available = res.get("available_total")
+            limits = [cut for cut in res.get("truncations") or [] if isinstance(cut, dict)]
+            input_limit = res.get("cap_field") == "n_sources" or what == "input_sources"
+            if input_limit and not any(cut.get("cap_field") == "n_sources" for cut in limits):
+                # Older results may only have the source count on the result.
+                limits.append({"cap_field": "n_sources", "cap_value": res.get("cap_value"),
+                               "available_input_total": res.get("available_input_total")})
             # Stored observations from earlier releases used the per-source
             # row limit to describe a model output interruption.
-            limits = [cut for cut in res.get("truncations") or [] if isinstance(cut, dict)]
             legacy_model_cut = res.get("output_truncated_sources") and not any(
                 cut.get("cap_field") == "model_output" for cut in limits)
-            row_fields = ("model_output", "model_observed_rows", "model_unverified_rows", "model_row_labels")
+            detail_fields = ("n_sources", "model_output", "model_observed_rows",
+                             "model_unverified_rows", "model_row_labels")
             if not legacy_model_cut:
-                row_fields += ("max_per_text",)
-            row_limits = [collection_limit_message(
-                cut.get("cap_field"), cut.get("cap_value"),
-                used=cut.get("used"), available_total=cut.get("available_total"),
-            ) for cut in limits if cut.get("cap_field") in row_fields]
+                detail_fields += ("max_per_text",)
+            detail_limits = []
+            for cut in limits:
+                cap_field = cut.get("cap_field")
+                if cap_field not in detail_fields:
+                    continue
+                cut_used, cut_total = cut.get("used"), cut.get("available_total")
+                if cap_field == "n_sources" and "available_input_total" in cut:
+                    cut_used = cut.get("used", cut.get("cap_value"))
+                    cut_total = cut["available_input_total"]
+                detail_limits.append(collection_limit_message(
+                    cap_field, cut.get("cap_value"), used=cut_used, available_total=cut_total,
+                ))
             if legacy_model_cut:
-                row_limits.insert(0, collection_limit_message("model_output", None))
-            if any(row_limits):
-                for limit_key, parameters in (limit for limit in row_limits if limit):
+                detail_limits.insert(0, collection_limit_message("model_output", None))
+            if any(detail_limits):
+                for limit_key, parameters in (limit for limit in detail_limits if limit):
                     key = (limit_key, tuple(parameters.items()))
                     if key not in seen:
                         seen.add(key)
                         _note(s, msg(limit_key, **parameters))
                 continue
+            used = (res["used"] if "used" in res else res.get("ok_count") or res.get("count"))
+            available = res.get("available_total")
+            if input_limit:
+                used, available = None, None
             limit = collection_limit_message(res.get("cap_field"), res.get("cap_value"))
             if available is None and limit:
                 limit_key, limit_parameters = limit

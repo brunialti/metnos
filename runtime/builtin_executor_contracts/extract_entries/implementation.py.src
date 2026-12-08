@@ -1194,8 +1194,8 @@ def _redundant_snapshots(sources: list) -> tuple[set[int], dict[int, str]]:
     rows read again and again, 18 minutes of extraction), nor rows a filtered
     view showed before. The copies are never joined into one: a short line
     of a new row (an amount) would match a line of another copy by chance. Of pages whose
-    rows the browser lists (copied row by row), a snapshot that another one
-    shows whole is not read. Detail views, unreadable sources and sources
+    rows the browser lists (copied row by row), the row copier compares the
+    observed rows. Detail views, unreadable sources and sources
     other than web pages are always read whole.
 
     Returns the indexes not read and, per later snapshot, the text it adds."""
@@ -1207,13 +1207,12 @@ def _redundant_snapshots(sources: list) -> tuple[set[int], dict[int, str]]:
             continue
         listed = entry.get("_source_list")
         if isinstance(listed, dict):
-            if listed.get("repeated") is True:
-                # The row copier still reads the text around those rows.
+            if listed.get("observed") is True or listed.get("repeated") is True:
+                # The row copier aligns these rows and checks surrounding text.
                 continue
             text = _pick_model_text(entry)
-            if not (listed.get("observed") is True
-                    or any(isinstance(row, dict) and row.get("headings")
-                           for row in listed.get("rows") or ())):
+            if not any(isinstance(row, dict) and row.get("headings")
+                       for row in listed.get("rows") or ()):
                 text = text[:_MAX_TEXT_CHARS]
             lines = _text_lines(text)
             if lines:
@@ -1801,7 +1800,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
             _declare_truncation(
                 result, what=_msg("MSG_OBJECT_SOURCES"),
                 cap_field="n_sources", cap_value=max_sources,
-                available_input_total=len(entries))
+                available_input_total=len(entries), cut_used=input_source_total,
+                cut_total=len(entries), expandable=False)
         if max_total and len(projected) >= max_total < len(sources):
             _declare_truncation(
                 result, what=_msg("MSG_OBJECT_ENTRIES"),
@@ -2092,7 +2092,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
             _declare_truncation(
                 projected_result, what=_msg("MSG_OBJECT_SOURCES"),
                 cap_field="n_sources", cap_value=max_sources,
-                available_input_total=len(entries))
+                available_input_total=len(entries), cut_used=input_source_total,
+                cut_total=len(entries), expandable=False)
         if max_total and len(sources) > max_total:
             _declare_truncation(
                 projected_result, what=_msg("MSG_OBJECT_ENTRIES"),
@@ -2557,7 +2558,8 @@ def _handle_extract_entries(args, *, verbose: bool = False,
         _declare_truncation(
             res, what=_msg("MSG_OBJECT_SOURCES"),
             cap_field="n_sources", cap_value=max_sources,
-            available_input_total=len(entries))
+            available_input_total=len(entries), cut_used=input_source_total,
+            cut_total=len(entries), expandable=False)
     if total_capped:
         # §2.7/§2.8 (ADR 0062): cap max_total RICHIESTO dall'utente raggiunto →
         # visibile ma truncated_intentional (il runtime NON propone allargamento).
