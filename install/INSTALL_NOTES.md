@@ -399,6 +399,8 @@ llama_bin = "/srv/metnos-engines/llama/bin/llama-server"
 - Until that refresh succeeds the host runs the previous code. The service asks the host which
   closed operations it knows before sending one that older hosts lack (folder creation, move); an
   older host is refused before any effect (`ERR_FS_HOST_OUTDATED`), never treated as success.
+  When the host lacks `rmdir`, folder removal is reported as unavailable. The service suggests
+  no grant for that operation.
 - The host accepts only the service UID in its own user namespace. The service keeps connected
   descriptors away from executors. Account grants decide every operation, including live
   revocation and expiry. A grant shows as active only after a harmless access probe succeeds

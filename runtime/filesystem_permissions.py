@@ -349,7 +349,7 @@ SERVER_TABLE = "filesystem_server"
 # parses `[filesystem]` and refuses an operation it does not know, and with it
 # the whole manifest: a tool the PC also runs declares these in a table of
 # their own, which the server alone reads.
-SERVER_OPERATIONS = frozenset({"mkdir", "move"})
+SERVER_OPERATIONS = frozenset({"mkdir", "move", "rmdir"})
 
 
 def server_contract(manifest: dict, args: dict | None = None) -> str | None:

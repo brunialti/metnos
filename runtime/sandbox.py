@@ -36,7 +36,7 @@ class SandboxUnavailableError(RuntimeError):
 
 
 _TRUSTED_UNDO_BROKER_DIGEST_V1 = (
-    "sha256:95a2bbe73477021fac0126fa651ec5f0474a44e0b6a44a4970b42a7e70f1fd9c"
+    "sha256:1167d580bd11de649ea56c3c84bf0b69f5e4c244112cdbcbab1610a439eca8b4"
 )
 _PROJECTED_TRUST_ROOT_V1 = Path("/.metnos-admission-v1")
 # Appended after every filesystem operation of an executor sandbox: what no

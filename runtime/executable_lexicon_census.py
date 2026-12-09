@@ -116,7 +116,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'admin_chat_commands.py': ('a88a306af700787c6b2b11f73bab9c25a069d2062d7570f2e369e3974240d74b', (('comparison', 11),)),
     'admitted_module_v1.py': ('9a296510fcbdd6f93033cd1715d5fb12a1899845db2044831bd113c8e81348aa', (('comparison', 4), ('helper-argument', 1), ('prefix-suffix', 2))),
     'agent_mirror.py': ('870f4556a8cd0bcc06eeda1d834549ecfb560fdd5eb3dee87b0170f9d63fe875', (('helper-argument', 4),)),
-    'agent_runtime.py': ('ccaebdb2a4da17f1132305fcc13ccf702ff77161b39f3428a4d56af86a7bf699', (('comparison', 145), ('helper-argument', 1), ('iteration', 5), ('membership', 8), ('prefix-suffix', 2), ('regex', 3))),
+    'agent_runtime.py': ('ec25f4b012476831e9dc029b68c7fc1d4bca11196f62603ed65ab830a2737536', (('comparison', 147), ('helper-argument', 1), ('iteration', 5), ('membership', 8), ('prefix-suffix', 2), ('regex', 3))),
     'agent_server.py': ('3fb5cc547149d5447b8e6596d2da7a527bf44209d0fed88b4ba3470a6ab0cebd', (('comparison', 13), ('helper-argument', 5))),
     'agentic_executor.py': ('8320cd919ebc831aba7deade7477217ce278367974f4d65bb1cc0b7fe8a826f3', (('comparison', 3),)),
     'alignment_engine.py': ('ae8b5551fc8590e1a6bfeda9436b312c8e854d1728921d46fd699175a0484bb7', (('comparison', 6),)),
@@ -381,12 +381,12 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'recurring_tasks.py': ('d7622bf40eaf6985a9a0d4174ee2209f1a2b082d28ec7bb2123bdd35749caaa4', (('comparison', 20), ('helper-argument', 2), ('membership', 1), ('prefix-suffix', 2))),
     'reliability.py': ('489024702a31fb1500275678350051ae07cdcfbfafd8c838af0d174de4b2b564', (('comparison', 8), ('iteration', 1))),
     'remote_exec.py': ('961b0b618b6d4a673ea8813b33f85dfe8dd146014fd4e32fd315ebb0fd4bf61b', (('comparison', 3), ('membership', 1))),
-    'reverse_patterns.py': ('ee4203780ab71d4c49375559533e43da42c5528309100a223d7a542e92f9f962', (('comparison', 28), ('iteration', 1), ('literal-lookup', 1), ('membership', 1))),
+    'reverse_patterns.py': ('4d93329c8833e1d81ddb1d3c0e25f7cfffd4308370d68227dec878d33738a2cd', (('comparison', 30), ('iteration', 1), ('literal-lookup', 1), ('membership', 1))),
     'route_disambiguation.py': ('f235793d0b6cabfe606befac143e8782df56e9d906cf48f2f65d12326f236cbd', (('comparison', 1), ('helper-argument', 2))),
     'safety/canonicalize.py': ('e507cdfa8cd29a0ecaecb71cd0d366871d39a03052300b32ff79a83d1599485b', (('comparison', 8), ('helper-argument', 4), ('membership', 1), ('prefix-suffix', 8), ('regex', 3))),
     'safety/seed_bootstrap.py': ('22560da20621786274dde1f7499dc02abfb7e344cb89f613c2bea3f07602c015', (('comparison', 1),)),
     'safety/storage.py': ('2d9ca532d9f8a1af98776b68ca4341ed038e783da7bd47402cc4202537808c56', (('comparison', 3), ('iteration', 2))),
-    'sandbox.py': ('679230a844d2bbcfe9039c7472793342e804cf2152b0503aa6d8563a50e91984', (('comparison', 47), ('helper-argument', 2), ('membership', 3), ('prefix-suffix', 1), ('regex', 1))),
+    'sandbox.py': ('4433294e728d771b4bb413660e8d16616a92bd676c1a26231b3adb0b68397e4e', (('comparison', 47), ('helper-argument', 2), ('membership', 3), ('prefix-suffix', 1), ('regex', 1))),
     'scheduler_v2/builtin_callbacks.py': ('59b99bb688a9ec6a0f0d49dd46acf1e9fe05d6f83bd76adcb7989d0a4ef58dc1', (('comparison', 5),)),
     'scheduler_v2/client.py': ('7e03aa40bb99d625a2f7fb837624a172657406caaa7907913692d0a5cc84dc9f', (('helper-argument', 1),)),
     'scheduler_v2/health.py': ('80fdc47a3d8c1a598cb0cc26ff107721388d150ba17206409dc37e0c281d16af', (('comparison', 1), ('helper-argument', 1))),
@@ -527,7 +527,7 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'executor_prerequisites.py': ('b87cdd048f0192e991ef9206a1cec396b8f54b46989bac40ab5dbc4019d98875', (('comparison', 6), ('membership', 1), ('prefix-suffix', 2), ('regex', 3))),
     'executor_support.py': ('86b88da0a511d44bd3cd5f2f9eb9d63dc700b48e7b1bcc48b96b586763352984', (('helper-argument', 1),)),
     'filesystem_io.py': ('69dc854d3d05e2723ff6430c58b871ac3f964ec436fc7c6790ae02a4f0d74ff9', (('regex', 1),)),
-    'filesystem_permissions.py': ('991028dcc94fcc62eabfa8e3db4e6e618a7ded4fae9dee29217911399942ce90', (('comparison', 32), ('membership', 7), ('prefix-suffix', 5), ('regex', 2))),
+    'filesystem_permissions.py': ('ded92927d287f5a67bde3e848afdcbec9b41762282e363d5cddb70aac432ff08', (('comparison', 32), ('membership', 7), ('prefix-suffix', 5), ('regex', 2))),
     'filesystem_transfer_io.py': ('4afb531c8142fb78159ba3a33590a4b170b6421e4ffbf2525423cac840b83648', (('comparison', 7), ('regex', 1))),
     'frozen_plan_consent.py': ('4d938f6903fd429dba64f4219a91c6d8abe9e63e6544cd88f9c1ed9f9b73f1fe', (('comparison', 10), ('helper-argument', 1), ('iteration', 2), ('membership', 2), ('regex', 3))),
     'http_routes_filesystem_permissions.py': ('2129d56912213a6b6e41074011ee7f8ddeedb7bfd5648ec64e96f2eb2636cb4c', (('comparison', 14), ('helper-argument', 1), ('iteration', 2), ('membership', 1))),
@@ -577,9 +577,9 @@ LEGACY_LITERAL_GATE_FILE_AUTHORITIES: Mapping[str, tuple[str, tuple[tuple[str, i
     'reverse_patterns_patch.py': ('17bdcdc1cd4b733681611521f74dd28f7ac2f942df01ddd0c10a7f21027d9e8b', (('comparison', 2),)),
     'scheduler_v2/daemon.py': ('bde99506b22d35caad78c658ce366e2734981415650f99e4e1d62dc991c3648f', (('comparison', 2), ('membership', 1))),
     'scheduler_v2/retry_notice.py': ('b7df458d431433c132f6f3c3a0a056635170c711a88e3135f2ed020757dfea07', (('comparison', 1),)),
-    'server_filesystem.py': ('97b58eae5652b8823ac6aee98620b2dd723926d7c4a2c4b5bcc3be22fe5e1d89', (('comparison', 95), ('helper-argument', 2), ('iteration', 12), ('membership', 13), ('prefix-suffix', 6), ('regex', 1))),
-    'server_filesystem_host.py': ('f544fd060d7d55d5590a512d0722128f23a25670df63e3c001c5e3ede3de844a', (('comparison', 42), ('helper-argument', 2), ('iteration', 3), ('membership', 4))),
-    'server_filesystem_protocol.py': ('d66eef3f4df496c47c447f0e4926bf42dafd93bff058782bc7314b5971e31110', (('comparison', 61), ('helper-argument', 1), ('iteration', 2), ('membership', 13), ('regex', 3))),
+    'server_filesystem.py': ('2b9d5be45b61c258521c01144785588476ed85aef5a024eee13b4240eeba0777', (('comparison', 109), ('helper-argument', 2), ('iteration', 12), ('membership', 15), ('prefix-suffix', 6), ('regex', 1))),
+    'server_filesystem_host.py': ('05fe0c0f1b705e1d47f06ec8ea66ab87e51477334ba476eaf577801dcd17ac06', (('comparison', 45), ('helper-argument', 2), ('iteration', 3), ('membership', 3))),
+    'server_filesystem_protocol.py': ('2fc7b65a99e8643fab81203394cbe412cb2d6fddc9c2e64496d63d207f436e5a', (('comparison', 63), ('helper-argument', 1), ('iteration', 2), ('membership', 13), ('regex', 3))),
     'service_profile.py': ('0a67e1c6f0efd8395dbe75bb30fe53409b3031b9f2946b67c4ce7a5599c7de37', (('comparison', 7), ('membership', 3))),
     'sites_collection_sources.py': ('d10fa290d61ad5322223498a18f4bf4405d50bc5db82d43178316702265d3dfa', (('comparison', 1), ('helper-argument', 2), ('iteration', 2), ('membership', 1), ('prefix-suffix', 1))),
     'sites_downloads.py': ('30608771de21ece9367bd25ca5994c9ef7407c79e22bb047b65896e49c877699', (('comparison', 4), ('helper-argument', 1), ('regex', 2))),
@@ -1394,8 +1394,10 @@ VALUE_BOUND_CLOSING_TECHNICAL_CONTAINERS: Mapping[str, str] = {
         "closed names of the parts that are verbs, among the parts a word plays in a request",
     "fc15d5d4e0a6899d30dcf0d0770c68491d124111ef525a4ce3789d41a218cf5d":
         "closed names of the parts that name a thing, among the parts a word plays in a request",
-    "fb09e940788bf115d3f9776c3110fb8c6c40cf596c649c03d788ae954e5b92b8":
+    "c346e1123e4c16f6aac526829d71128f309255b685d74103716c5373b9ab5941":
         "closed names of the file operations only the server serves",
+    "8f5bb431c477fc8414a5dffd087ef2df3f19e7a285b2cd102ae2030baa793d87":
+        "closed folder removal error codes mapped to catalog keys",
     "21a3c34c019c326ccb79a4ce5b93331724af907f53c0fab3830d07065bf83505":
         "closed bubblewrap arguments that make the sandbox root read-only",
     "4c50d984fda789acf8a9ab1727957b8a6dedddef12993c042e4833ec7e22e2b4":

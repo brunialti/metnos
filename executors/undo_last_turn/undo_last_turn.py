@@ -33,7 +33,7 @@ from admitted_module_v1 import (  # noqa: E402
 from messages import get as _msg  # noqa: E402
 from executor_helpers import run_stdio  # noqa: E402
 from loader import load_catalog
-from reverse_patterns import PATTERNS, apply_patterns, build_remote_reverse_calls
+from reverse_patterns import PATTERNS, apply_patterns, build_remote_reverse_calls, handles_server_reverse
 from undo import UndoLog
 
 
@@ -145,12 +145,12 @@ def _load_module(ex):
         return None
 
 
-def _unknown_patterns(patterns) -> list[str]:
+def _unknown_patterns(patterns, results) -> list[str]:
     """Restituisce le etichette non appartenenti al catalogo chiuso."""
     names = [patterns] if isinstance(patterns, str) else patterns
     if not isinstance(names, list):
         return [str(patterns)]
-    return [name for name in names if name not in PATTERNS]
+    return [name for name in names if name not in PATTERNS and not handles_server_reverse(name, results)]
 
 
 def _effective_reverse_pattern(ex, rec):
@@ -290,7 +290,7 @@ def invoke(args):
         # eseguita parzialmente: per gli executor manuali cade sul reverse()
         # del modulo. Un pattern CONOSCIUTO che fallisce non usa il fallback,
         # evitando doppi effetti o un reverse diverso da quello dichiarato.
-        unknown = _unknown_patterns(reverse_pattern) if reverse_pattern else []
+        unknown = _unknown_patterns(reverse_pattern, rec.get("results")) if reverse_pattern else []
         if reverse_pattern and not unknown:
             try:
                 if rec.get("device"):

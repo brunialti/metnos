@@ -274,8 +274,9 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
             if "_row_journal" in args:
                 item_args["_row_offset"] = index
             # Check every path before opening it under either Linux identity.
-            for path, action in server.requests(operation, item_args):
-                broker.check(path, action)
+            if operation != 'rmdir':
+                for path, action in server.requests(operation, item_args):
+                    broker.check(path, action)
             if operation == 'move':
                 # Both ends with one identity: a move never spans the two.
                 ends = {_workspace(spec['src']), _workspace(spec['dst'])}
@@ -293,6 +294,8 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
                     host_answer = str(exc)
             if not native and host_answer != 'ok':
                 raise permissions.PermissionError(host_answer)
+            if operation == 'rmdir':
+                broker.check(spec, 'write')
             message = {**envelope, 'args': item_args}
             if operation == 'copy' and _workspace(spec['src']) != native:
                 if native:
@@ -322,7 +325,7 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
                 code = {tool: closed for closed, tool in server._MOVE_CAUSES.items()}.get(code, code)
                 raise permissions.PermissionError(code if code in permissions.ERROR_CODES else 'ERR_FS_IO')
             entry = entries[0]
-            if operation in {'copy', 'write', 'delete', 'mkdir', 'move'}:
+            if operation in {'copy', 'write', 'delete', *permissions.SERVER_OPERATIONS}:
                 entry['_filesystem_backend'] = 'native' if native else 'host'
             results.append(entry)
         except (OSError, ValueError, TypeError, LookupError) as exc:
@@ -330,6 +333,8 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None):
                 exc.permission_result = authority.last_denial
             if operation == 'move':
                 failed.append(server.move_failure(index, spec, exc))
+            elif operation == 'rmdir':
+                failed.append(server._failure(operation, index, spec, exc))
             else:
                 error = server.error_result(exc)
                 failed.append({'index': index, 'error': error['error'], 'error_code': error['error_code'],

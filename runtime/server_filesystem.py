@@ -376,8 +376,8 @@ def requests(operation, args):
         return [(p, "read") for p in paths(args)]
     if operation == "write":
         return [(permissions.normalize_path(e["path"], "posix"), "write") for e in write_specs(args)]
-    if operation == "delete":
-        return [(p, "write") for p in paths(args)]
+    if operation in {"delete", "rmdir"}:
+        return [(p, "write") for p in paths(args, cap=operation == "delete")]
     if operation == "copy":
         return [(e[k], action) for e in copy_specs(args) for k, action in (("src", "read"), ("dst", "write"))]
     if operation == "mkdir":
@@ -420,6 +420,8 @@ def sandbox_shows(manifest, args, path, action):
 
 def needs_extension(owner, manifest, args):
     operation = permissions.served_operation(manifest, args)
+    if operation == "rmdir":
+        return True
     if operation is None:
         return False
     requested = requests(operation, settled(owner, operation, args))
@@ -453,6 +455,9 @@ class LocalAuthority:
                                 db_path=self.db_path, manifest=self.manifest, args=self.args, **kwargs)
         except permissions.PermissionError as exc:
             if str(exc) == "ERR_FS_PERMISSION_REQUIRED":
+                if (permissions.server_contract(self.manifest, self.args) == "rmdir"
+                        and permissions.server_excluded(self.owner, path, action)):
+                    raise permissions.PermissionError("ERR_FS_ACCESS_UNAVAILABLE") from exc
                 originals = self.args.get("_filesystem_original_paths")
                 original = originals.get(path) if isinstance(originals, dict) else None
                 self.last_denial = permission_result(self.owner, self.manifest, self.args,
@@ -1068,9 +1073,11 @@ class Broker:
         _settle(sparent)
         return True
 
-    def rmdir(self, path, identity, *, late=False):
-        """Remove a folder a creation made, only while it is that same folder
-        and still empty; None when it is already gone."""
+    def rmdir(self, path, identity, *, late=False, sync_strict=True):
+        """Remove the identified folder while it is still empty.
+
+        Return None when it is already gone.
+        """
         self.check(path, "write", late=late)
 
         def same(parent, name):
@@ -1099,10 +1106,32 @@ class Broker:
                         if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
                             raise permissions.PermissionError("ERR_FS_FOLDER_NOT_EMPTY") from exc
                         raise
-                    os.fsync(parent)
+                    if sync_strict:
+                        os.fsync(parent)
+                    else:
+                        _settle(parent)
         except FileNotFoundError:
             return None                       # a parent is gone, and the folder with it
         return {"path": path, "removed": True}
+
+    def remove_empty_dir(self, path):
+        self.check(path, "write")
+        try:
+            with io.parent(path) as (parent, name):
+                fd = _folder(parent, name)
+                if fd is not None:
+                    try:
+                        info = os.fstat(fd)
+                        # A failed sync cannot erase the receipt of a removal
+                        # already completed by the kernel.
+                        removed = self.rmdir(path, (info.st_dev, info.st_ino), sync_strict=False)
+                        if removed is not None:
+                            return removed
+                    finally:
+                        os.close(fd)
+        except FileNotFoundError:
+            pass
+        raise permissions.PermissionError("ERR_FS_SOURCE_MISSING")
 
     def _scan(self, current, recursive):
         """The entries of one folder the account may read, as the closed list
@@ -1296,6 +1325,8 @@ def outside_tool_scope(manifest, args, observation):
             except OSError:
                 pass
         if there:
+            if permissions.server_contract(manifest, args) == "rmdir":
+                return error_result(permissions.PermissionError("ERR_FS_ACCESS_UNAVAILABLE"), operation="rmdir")
             from messages import get as _msg
             return {"ok": False, "ok_count": 0, "fail_count": 1, "entries": [], "results": [], "failed": [],
                     "error_code": "ERR_FS_TOOL_SCOPE", "error": _msg("ERR_FS_TOOL_SCOPE", path=value),
@@ -1420,13 +1451,22 @@ def permission_result(owner, manifest, args, denied, *, conn=None, db_path=None)
             "error_class": "filesystem_permission", "_permission_denied": safe}
 
 
-def error_result(error):
+_RMDIR_MESSAGES = {
+    "ERR_FS_SOURCE_MISSING": "MSG_FS_RMDIR_MISSING",
+    "ERR_FS_NOT_A_FOLDER": "MSG_FS_RMDIR_NOT_A_FOLDER",
+    "ERR_FS_ACCESS_UNAVAILABLE": "MSG_FS_RMDIR_UNAVAILABLE",
+    "ERR_FS_BROKER_UNSUPPORTED": "MSG_FS_RMDIR_RECURSIVE",
+}
+
+
+def error_result(error, *, operation=None):
     from messages import get as _msg
     code = str(error) if isinstance(error, permissions.PermissionError) else "ERR_FS_IO"
     if code == "ERR_FS_PERMISSION_REQUIRED" and getattr(error, "permission_result", None) is not None:
         return {**error.permission_result, **getattr(error, "_folder_cleanup", {})}
+    message = _RMDIR_MESSAGES.get(code, code) if operation == "rmdir" else code
     text = (_msg("ERR_FS_TOO_MANY", count=error.count, cap=MAX_ITEMS) if isinstance(error, TooMany)
-            else _msg(code))
+            else _msg(message))
     return {"ok": False, "ok_count": 0, "fail_count": 1, "results": [], "failed": [],
             "error_code": code, "error": text, "error_class": "filesystem_permission",
             **getattr(error, "_folder_cleanup", {})}
@@ -1515,7 +1555,7 @@ def batch_result(owner, manifest, args, turn_id, operation, results, failed, *, 
     if operation == "read" and args.get("parse") == "auto":
         import document_parse
         value.update(document_parse.summarize(results, deduplicate=bool(args.get("deduplicate_content"))))
-    if operation in {"copy", "write", "delete", "mkdir", "move"}:
+    if operation in {"copy", "write", "delete", *permissions.SERVER_OPERATIONS}:
         value["_filesystem"] = {"owner": owner, "manifest": manifest, "args": args, "turn_id": turn_id}
     value.update({**attention, **attention_permission})
     for row in failed:
@@ -1543,10 +1583,18 @@ def _in_groups(owner, manifest, args, turn_id, operation, *, timeout_s, db_path)
     is said, in the tool's own failure shape, never dropped and never undone;
     the result then says how many were done of how many (§2.7, §2.11)."""
     from messages import get as _msg
-    key = "paths" if operation == "mkdir" else "entries"
+    key = "entries" if operation == "move" else "paths"
     items = args.get(key)
     if not isinstance(items, list):
         raise permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED")
+    empty_only = operation == "rmdir" and args.get("empty_only") is True
+    indices = range(len(items))
+    unexpanded = 0
+    if empty_only:
+        indices = [index for index, path in enumerate(items)
+                   if not (isinstance(path, str) and any(mark in path for mark in "*?"))]
+        unexpanded = len(items) - len(indices)
+        items = [items[index] for index in indices]
     until = time.monotonic() + timeout_s
     results, failed, reached, stopped = [], [], 0, 0
     backends = set()
@@ -1572,7 +1620,7 @@ def _in_groups(owner, manifest, args, turn_id, operation, *, timeout_s, db_path)
             rows = [_failure(operation, index, item, error) for index, item in enumerate(group)]
         out_of_time = time.monotonic() >= group_until
         for row in rows:
-            row = {**row, "index": row["index"] + start}
+            row = {**row, "index": indices[start + row["index"]]}
             if row.get("dirs_created"):
                 row.setdefault("_filesystem_backend", backend)
                 backends.add(row["_filesystem_backend"])
@@ -1587,9 +1635,22 @@ def _in_groups(owner, manifest, args, turn_id, operation, *, timeout_s, db_path)
         reached = start + len(group)
     for index in range(reached, len(items)):
         refused = operation == "move" and "refused" in items[index]
-        failed.append(_failure(operation, index, items[index], None, timed_out=not refused))
+        failed.append(_failure(operation, indices[index], items[index], None, timed_out=not refused))
         stopped += 0 if refused else 1
+    not_empty = 0
+    if empty_only:
+        not_empty = sum(row["error_code"] == "ERR_FS_FOLDER_NOT_EMPTY" for row in failed)
+        failed = [row for row in failed if row["error_code"] != "ERR_FS_FOLDER_NOT_EMPTY"]
     value = batch_result(owner, manifest, args, turn_id, operation, results, failed, db_path=db_path)
+    if operation == "rmdir":
+        if results:
+            value["_undo"] = {"outcome": "reversible", "reverse_pattern": "module.reverse", "scope": {"client": "local"}}
+        else:
+            value["_undo"] = {"outcome": "irreversible" if any(row.get("_unsure") for row in failed) else "no_effect"}
+    if empty_only:
+        from backends.files.local import empty_removal_feedback
+        value.update(not_empty_count=not_empty, unexpanded_count=unexpanded)
+        empty_removal_feedback(value)
     if backends:
         value["_filesystem"]["backend"] = backends.pop() if len(backends) == 1 else "mixed"
     if stopped:
@@ -1613,7 +1674,13 @@ def _failure(operation, index, item, error, *, timed_out=False):
         return {"index": index, "path": item, **row}
     if operation == "move":
         return move_failure(index, item, error)
-    failure = error_result(error)
+    if operation == "rmdir":
+        code = str(error)
+        if (code in {"ERR_FS_RESERVED_PATH", "ERR_FS_HOST_OUTDATED", "ERR_FS_HOST_UNAVAILABLE"}
+                or isinstance(error, PermissionError)
+                or isinstance(error, OSError) and error.errno in {errno.EROFS, errno.EBUSY, errno.EOPNOTSUPP}):
+            error = permissions.PermissionError("ERR_FS_ACCESS_UNAVAILABLE")
+    failure = error_result(error, operation=operation)
     path = (os.path.dirname(item["dst"]) if operation == "copy"
             and failure["error_code"] == "ERR_FS_PARENT_MISSING" else item)
     return {"index": index, "error": failure["error"], "error_code": failure["error_code"], "path": path,
@@ -1635,9 +1702,12 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, autho
             raise permissions.PermissionError("ERR_FS_AUTHORITY_INVALID")
         if authority is None:
             args = settled(owner, operation, args)
-        if (operation == "mkdir" and not isinstance(args.get("paths"), list)
+        if (operation in {"mkdir", "rmdir"} and not isinstance(args.get("paths"), list)
                 or operation == "move" and move_rows(args) is None):
             raise permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED")
+        if operation == "rmdir" and args.get("force") is True and args.get("empty_only") is not True:
+            return {**error_result(permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED"), operation=operation),
+                    "_undo": {"outcome": "no_effect"}}
         if operation == "move":
             # What the closed move does not do is refused before any effect.
             if args.get("overwrite") is True or args.get("allow_dirs") is True:
@@ -1686,8 +1756,12 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, autho
                 if operation == "move" and "refused" in spec:
                     failed.append(move_failure(index, spec, None))
                     continue
-                results.append(broker.copy(spec, source_fd=source_fd) if source_fd is not None
-                               else getattr(broker, operation)(spec))
+                if operation == "rmdir":
+                    results.append(broker.remove_empty_dir(spec))
+                elif source_fd is not None:
+                    results.append(broker.copy(spec, source_fd=source_fd))
+                else:
+                    results.append(getattr(broker, operation)(spec))
             except (OSError, ValueError, TypeError, LookupError) as exc:
                 uncertain = False
                 if "_row_journal" in args and saved is not None:
@@ -1729,7 +1803,7 @@ def created_folders(results):
 def undo_plan(operation, pattern, results):
     """What the undo of a server-only operation does, as (entry index, entry,
     folder, identity): a folder to remove (deepest first, only folders the call
-    made) or, with no folder, a moved file to put back. None for the other
+    made) or, with no folder, a file or folder to put back. None for the other
     operations, which keep their own undo."""
     if operation in {"write", "copy"} and pattern == "delete_created_dirs":
         return created_folders(results)
@@ -1738,6 +1812,9 @@ def undo_plan(operation, pattern, results):
                 + created_folders(results))
     if operation not in permissions.SERVER_OPERATIONS:
         return None
+    if operation == "rmdir":
+        return [(index, entry, None, None) for index, entry in reversed(list(enumerate(results.get("results") or [])))
+                if entry.get("removed") is True] if pattern == "module.reverse" else []
     if pattern == "delete_created_dirs" or operation == "mkdir" and pattern == "delete_created_paths":
         return created_folders(results)
     if operation == "move" and pattern == "swap_src_dst":
@@ -1853,8 +1930,6 @@ def _undo_stage_native(pattern, results, *, db_path=None, actor=None, authority=
         owner = trusted_owner
     if owner != context["owner"]:
         return error_result(permissions.PermissionError("ERR_FS_PERMISSION_REQUIRED"))
-    broker = Broker(owner, context["manifest"], context["args"], context["turn_id"], db_path=db_path,
-                    authority=authority, timeout_s=timeout_s)
     done, failed = [], []
     try:
         operation = permissions.served_operation(context["manifest"], context["args"])
@@ -1863,9 +1938,17 @@ def _undo_stage_native(pattern, results, *, db_path=None, actor=None, authority=
         plan = None if operation == "write" and pattern == "delete_created_paths" else undo_plan(operation, pattern, results)
     except (OSError, ValueError, TypeError, LookupError) as exc:
         return error_result(exc)
+    args = context["args"]
+    if operation == "rmdir":
+        args = {**args, "parents": False, "exist_ok": False, "mode": None}
+    broker = Broker(owner, context["manifest"], args, context["turn_id"], db_path=db_path,
+                    authority=authority, timeout_s=timeout_s)
     if plan is not None:
         for index, entry, folder, identity in plan:
             try:
+                if operation == "rmdir":
+                    done.append(broker.mkdir(entry["path"]))
+                    continue
                 if folder is None:
                     done.append(broker.move_back(entry))
                     continue
@@ -1873,7 +1956,8 @@ def _undo_stage_native(pattern, results, *, db_path=None, actor=None, authority=
                 if removed is not None:
                     done.append(removed)
             except (OSError, ValueError, TypeError, LookupError) as exc:
-                failed.append({"index": index, "path": folder or entry.get("dst"), **error_result(exc)})
+                failed.append({"index": index, "path": folder or entry.get("dst") or entry.get("path"),
+                               **error_result(exc)})
         return {"ok": not failed, "ok_count": len(done), "fail_count": len(failed), "results": done, "failed": failed}
     for index, entry in enumerate(results.get("results") or []):
         path = entry.get("dst") or entry.get("path")

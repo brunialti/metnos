@@ -2319,6 +2319,22 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) ->
         folder = _local_person_folder(actor, owner_user_id, create=False)
     final = device_paths.server_roots(final, str(folder))
     final = server_filesystem_host.anchor_named_folders(final, folder)
+    contract = getattr(executor, "filesystem_server", None) or {}
+    if contract.get("operation") == "rmdir" and final.get("client", "local") == "local":
+        originals = {}
+
+        def removal_target(value):
+            # A linked archive can be the parent. The leaf must be a folder
+            # the broker can open without following a link in its place.
+            path = Path(value.strip())
+            parent = person_files.absolute(str(path.parent), folder)
+            real = os.path.normpath(os.path.join(parent, path.name))
+            if real != os.path.normpath(os.path.join(folder, value.strip())):
+                originals[real] = value
+            return real
+
+        rooted = device_paths.rooted(final, removal_target)
+        return {**rooted, "_filesystem_original_paths": originals}
     return device_paths.rooted(final, lambda value: person_files.absolute(value, folder))
 
 

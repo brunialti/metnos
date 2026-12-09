@@ -38,6 +38,18 @@ TRANSLATIONS = {
     'ERR_FS_FOLDER_NOT_EMPTY': (
         'Non ho tolto la cartella: nel frattempo ci è stato messo dentro qualcosa, che resta dov\'è.',
         'I did not remove the folder: something was put in it in the meantime, and it stays where it is.'),
+    'MSG_FS_RMDIR_MISSING': (
+        'La cartella da togliere non c’è più.',
+        'The folder to remove is no longer there.'),
+    'MSG_FS_RMDIR_NOT_A_FOLDER': (
+        'Non ho tolto la cartella: nel percorso c’è un file dove serve una cartella.',
+        'I did not remove the folder: the path has a file where a folder is needed.'),
+    'MSG_FS_RMDIR_UNAVAILABLE': (
+        'Qui non è disponibile la rimozione delle cartelle.',
+        'Folder removal is unavailable here.'),
+    'MSG_FS_RMDIR_RECURSIVE': (
+        'Sul server posso togliere soltanto cartelle vuote, senza cancellarne il contenuto.',
+        'On the server I can remove only empty folders, without deleting their contents.'),
     # A file to move that is no longer where the row says.
     'ERR_FS_SOURCE_MISSING': (
         'Il file di partenza non c\'è più.',

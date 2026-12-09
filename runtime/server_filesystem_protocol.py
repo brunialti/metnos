@@ -323,7 +323,7 @@ def validate_request(request):
         if (set(request) != {"action", "owner", "pattern", "results"}
                 or not isinstance(request["pattern"], str)
                 or request["pattern"] not in {"swap_src_dst", "delete_created_paths", "restore_blob_backup",
-                                              "delete_created_dirs"}
+                                              "delete_created_dirs", "module.reverse"}
                 or not isinstance(request["results"], dict)):
             raise _error()
         context = request["results"].get("_filesystem")
@@ -333,6 +333,9 @@ def validate_request(request):
                           "manifest": context.get("manifest"), "args": context.get("args"),
                           "turn_id": context.get("turn_id")})
         if context["owner"] != owner:
+            raise _error()
+        if (request["pattern"] == "module.reverse"
+                and permissions.served_operation(context["manifest"], context["args"]) != "rmdir"):
             raise _error()
         values = [request["results"], context["args"]]
     else:

@@ -816,11 +816,28 @@ def build_remote_reverse_calls(names, plan: dict, results: dict, *,
     return {"calls": calls, "unsupported": unsupported}
 
 
+def handles_server_reverse(name: str, results: dict) -> bool:
+    """Route undo for a managed directory removal through the broker."""
+    if name != "module.reverse" or not isinstance(results, dict):
+        return False
+    context = results.get("_filesystem")
+    if not isinstance(context, dict):
+        return False
+    manifest, args = context.get("manifest"), context.get("args")
+    if not isinstance(manifest, dict) or not isinstance(args, dict):
+        return False
+    import filesystem_permissions as permissions
+    try:
+        return permissions.served_operation(manifest, args) == "rmdir"
+    except permissions.PermissionError:
+        return False
+
+
 def apply_pattern(name: str, plan: dict, results: dict, *, catalog=None,
                   actor: str | None = None) -> dict:
     """Esegue un pattern singolo. Errore esplicito se nome non in catalog."""
     fn = PATTERNS.get(name)
-    if fn is None:
+    if fn is None and not handles_server_reverse(name, results):
         return {"ok": False, "error": f"unknown reverse_pattern: {name!r}; valid: {sorted(PATTERNS.keys())}"}
     if (results or {}).get("_filesystem"):
         from server_filesystem import undo_stage, undo_seconds_remaining

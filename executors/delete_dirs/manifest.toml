@@ -90,6 +90,10 @@ schema_inline = """
 [undo]
 outcome = "per_execution"
 
+[filesystem_server]
+protocol = "filesystem_broker_v1"
+operation = "rmdir"
+
 [[capabilities]]
 name = "fs:write"
 hint = ["~/notes/**", "/tmp/**"]

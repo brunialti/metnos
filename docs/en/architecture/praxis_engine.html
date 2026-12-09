@@ -115,9 +115,10 @@ ordering, output policy, and consent gates.</p>
 
 <p>When a request limits deletion to empty folders, finalization applies the
 restriction to recovered and resumed plans as well. The engine keeps containers
-and destinations filled earlier in the turn. The local backend removes only
-empty folders. The result counts the folders removed and those left because
-they were full.</p>
+and destinations filled earlier in the turn. The server uses the person's write
+permissions. It removes only empty folders and undo recreates the folders it
+removed. The result counts the folders removed and those left because they
+were full.</p>
 
 <h1 id="cap5">4. A turn's route</h1>
 
