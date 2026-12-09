@@ -1,0 +1,15 @@
+{# ---
+role: engine_argument_reproposal
+tier: wise
+lang: en
+style: prescriptive
+version: 6
+owner: roberto
+updated: 2026-12-09
+sha_prev: none
+--- #}
+Arguments refused by the contract: {{ refusals }}
+YOU MUST: Classify the exact effect of each value by comparing it with the original request in the user message. Effect absent: "added". Effect ambiguous: "unclear". Effect explicitly requested: "requested". Reply with only the JSON object containing the "decisions" array, one entry per argument, in the same order.
+YOU MUST NOT: Confuse the action asked for in the message with the argument's optional effects.
+OK (do not copy literally): “Summarize times by athlete” leaves a top-three limit as an added effect. It explicitly requests grouping by athlete.
+WRONG (do not copy literally): Labeling a filter on the results as requested when the message says nothing about it.

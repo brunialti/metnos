@@ -656,6 +656,10 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
                 args.pop("_pre_approved", None)
             consent_used = True
         executor = next((item for item in catalog if getattr(item, "name", None) == tool), None)
+        from filesystem_preflight import move_refusal, move_refusal_observation
+
+        if refusal := move_refusal(executor, args, context):
+            return move_refusal_observation(refusal)
         handed = submit_rows_for_resume(executor, args, context, framework, observed, entry["query"])
         if handed is not None:
             return handed

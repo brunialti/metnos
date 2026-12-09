@@ -266,6 +266,16 @@ def move_rows(args):
     return rows
 
 
+def move_argument_refusal(args):
+    """The first argument the closed move refuses, independently of its rows."""
+    for argument in ("overwrite", "allow_dirs"):
+        if args.get(argument) is True:
+            return argument, "ERR_FS_BROKER_UNSUPPORTED"
+    if type(args.get("parents", True)) is not bool:
+        return "parents", "ERR_FS_BROKER_UNSUPPORTED"
+    return None
+
+
 def fixed_refusal_preview(owner, manifest, args):
     """Pure preparation shared with execution; no new permission decision."""
     if permissions.served_operation(manifest, args) != "move":
@@ -876,9 +886,8 @@ class Broker:
         src = permissions.normalize_path(spec["src"], "posix")
         dst = permissions.normalize_path(spec["dst"], "posix")
         parents = self.args.get("parents", True)
-        if (self.args.get("overwrite") is True or self.args.get("allow_dirs") is True
-                or type(parents) is not bool):
-            raise permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED")
+        if refusal := move_argument_refusal(self.args):
+            raise permissions.PermissionError(refusal[1])
         if src == dst:
             raise permissions.PermissionError("ERR_FS_DEST_EXISTS")
         self.check(src, "write")
@@ -1709,9 +1718,9 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, autho
             return {**error_result(permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED"), operation=operation),
                     "_undo": {"outcome": "no_effect"}}
         if operation == "move":
-            # What the closed move does not do is refused before any effect.
-            if args.get("overwrite") is True or args.get("allow_dirs") is True:
-                raise permissions.PermissionError("ERR_FS_BROKER_UNSUPPORTED")
+            # Keep the existing per-row report for an invalid parent option.
+            if (refusal := move_argument_refusal(args)) and refusal[0] != "parents":
+                raise permissions.PermissionError(refusal[1])
         if authority is None and whole and operation in permissions.SERVER_OPERATIONS:
             return _in_groups(owner, manifest, args, turn_id, operation, timeout_s=timeout_s, db_path=db_path)
         if authority is None:

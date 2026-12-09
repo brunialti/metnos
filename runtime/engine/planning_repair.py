@@ -1,4 +1,4 @@
-"""One pre-execution correction for an unproved row destination."""
+"""Bounded model corrections before plan execution."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -79,8 +79,8 @@ def _local_target(raw, error, catalog):
     return positions[0], argument, context
 
 
-def _patch_value(response, schema):
-    """Accept exactly one string value; duplicate keys and plans are invalid."""
+def _response_object(response):
+    """Read one bounded JSON response with unique keys."""
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -97,7 +97,13 @@ def _patch_value(response, schema):
     fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", response)
     if fenced:
         response = fenced.group(1)
-    patch = json.loads(response, object_pairs_hook=unique)
+
+    return json.loads(response, object_pairs_hook=unique)
+
+
+def _patch_value(response, schema):
+    """Accept exactly one string value; duplicate keys and plans are invalid."""
+    patch = _response_object(response)
     value = patch.get("value") if isinstance(patch, dict) else None
     if (not isinstance(patch, dict) or set(patch) != {"value"}
             or not isinstance(value, str) or not value.strip()
@@ -111,16 +117,68 @@ def _patch_value(response, schema):
     return value
 
 
-def _patch_call_options(intent):
+def _patch_call_options(intent, *, response_grammar=_PATCH_GRAMMAR, max_tokens=1024):
     """Keep the ordinary planner workload; only the response shape shrinks."""
     from llm_workloads import tier_for
     grammar = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
     fast = intent.confidence >= float(os.environ.get("METNOS_PROPOSER_FAST_CONFIDENCE", "0.70"))
     workload = "planner.grammar" if grammar else "planner.routine" if fast else "planner.deliberate"
-    options = {"max_tokens": 1024, "tier_override": tier_for(workload)}
+    options = {"max_tokens": max_tokens, "tier_override": tier_for(workload)}
     if grammar:
-        options["grammar"] = _PATCH_GRAMMAR
+        options["grammar"] = response_grammar
     return options
+
+
+_ARGUMENT_GRAMMAR = r"""root ::= "{" ws "\"decisions\"" ws ":" ws "[" ws decision (ws "," ws decision){%d} ws "]" ws "}"
+decision ::= "\"requested\"" | "\"added\"" | "\"unclear\""
+ws ::= [ \t\n\r]?"""
+_ARGUMENT_DECISIONS = ("requested", "added", "unclear")
+
+
+def repropose_refused_arguments(framework, refusals, *, catalog, query, intent, lang, llm_call):
+    """Ask the model which refused effects were requested and keep the plan's shape."""
+    from prompt_loader import get
+
+    try:
+        # Only the rejected flags and their declared effects reach this call.
+        declarations = {tool.name: tool for tool in catalog}
+        facts = []
+        for refusal in refusals:
+            step = framework.steps[refusal["step"] - 1]
+            argument = refusal["argument"]
+            value = step.args[argument]
+            schema = declarations[step.tool].args_schema["properties"][argument]
+            description = schema.get("description")
+            if not isinstance(description, str) or not description:
+                return None
+            fact = {**refusal, "description": description}
+            if type(value) is bool:
+                fact["value"] = value
+            else:
+                fact["value_type"] = type(value).__name__
+            facts.append(fact)
+        system = get("engine_argument_reproposal", lang,
+                     refusals=json.dumps(facts, ensure_ascii=False))
+        grammar = _ARGUMENT_GRAMMAR % (len(refusals) - 1)
+        response = llm_call(system, query, **_patch_call_options(
+            intent, response_grammar=grammar, max_tokens=128))
+        decision = _response_object(response)
+        if not isinstance(decision, dict) or set(decision) != {"decisions"}:
+            return None
+        values = decision["decisions"]
+        if (not isinstance(values, list) or len(values) != len(refusals)
+                or not all(value in _ARGUMENT_DECISIONS for value in values)
+                or "added" not in values):
+            return None
+        revised = deepcopy(framework)
+        for refusal, value in zip(refusals, values):
+            if value == "added":
+                del revised.steps[refusal["step"] - 1].args[refusal["argument"]]
+        return revised
+    except Exception:
+        # The original plan still meets the ordinary execution boundaries.
+        log.info("executor argument proposal unavailable")
+        return None
 
 
 class _RepairCallLimit(RuntimeError):

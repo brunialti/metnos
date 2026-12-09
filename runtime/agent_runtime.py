@@ -2280,7 +2280,8 @@ def _local_person_folder(actor, owner_user_id, *, create: bool = True):
     return person_files.ensure(folder, host=owner_user_id == host_user_id())
 
 
-def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) -> dict:
+def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None,
+                                 create_person_folder=True) -> dict:
     """Return the exact server-local child payload before authorization."""
     import sandbox as _sandbox
     final = _fill_runtime_sourced_args(executor, dict(args or {}))
@@ -2314,7 +2315,7 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None) ->
     # The folder exists from the first decision on: the same request must
     # yield the same paths when it is authorised and when it is executed.
     try:
-        folder = _local_person_folder(actor, owner_user_id)
+        folder = _local_person_folder(actor, owner_user_id, create=create_person_folder)
     except OSError:
         folder = _local_person_folder(actor, owner_user_id, create=False)
     final = device_paths.server_roots(final, str(folder))
@@ -2484,11 +2485,10 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # target non impacchettabile → gira locale, non fallisce.
     import sandbox as _sandbox  # lazy: evita import circolare a module-load
     _skill_names = _sandbox.invocation_skills(executor, args)
-    _device_ok = (bool(target_device) and bool(_plc.get("device_ok"))
-                  and not _colocate_server and not _skill_names)
-    if _plc_scope == "device" or _device_ok:
+    import placement as _placement
+    if _placement.uses_device_selection(
+            _plc, target_device, colocated=_colocate_server, skills=_skill_names):
         import devices as _devices
-        import placement as _placement
         import remote_exec as _remote
         # target_device = NOME device dalla chat → choose_placement L1.c lo abbina
         # (con gate connessione + piattaforma). Senza, resta la logica scope.

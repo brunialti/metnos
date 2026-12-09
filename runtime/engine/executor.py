@@ -809,6 +809,24 @@ def _step_list_payload(step_result: dict):
     return None
 
 
+def _needs_template_entries(tool, args):
+    return (tool in _TEMPLATE_CONSUMERS
+            and not any(args.get(name) for name in ("entries", "files", "paths", "content"))
+            and (any(args.get(name) for name in _TEMPLATE_ARGS) or args.get("path")))
+
+
+def _wire_template_entries(args, history):
+    """Fill the implicit input; report a failed producer before that input."""
+    for producer in reversed(history):
+        result = producer.result if isinstance(producer.result, dict) else {}
+        if result.get("error_class") == "unresolved_placeholder":
+            return True
+        if entries := _step_list_payload(result):
+            args["entries"] = entries
+            break
+    return False
+
+
 from from_step_projection import (  # noqa: E402
     CONTEXT_ERRORS_KEY as _FROM_STEP_CONTEXT_ERRORS_KEY,
     consumer_match_arg as _consumer_match_arg,
@@ -2850,6 +2868,42 @@ class Executor:
         log.info("Executor: parallel wave started tools=%s",
                  [framework.steps[index].tool for index in indexes])
 
+    def planned_argument_refusals(self, framework: Framework, context: dict) -> list[dict]:
+        """Find server argument conflicts before executing or admitting a plan."""
+        from filesystem_preflight import move_refusal, possible_move_refusal, targets_server
+
+        possible = {index for index, step in enumerate(framework.steps)
+                    if possible_move_refusal(self._catalog_map.get(step.tool), step.args or {})}
+        if not possible:
+            return []
+        history = list(self.seed_steps)
+        refusals = []
+        device = context.get("target_device")
+        for index, step in enumerate(framework.steps):
+            position = index + len(self.seed_steps) + 1
+            target = self._catalog_map.get(step.tool)
+            args = dict(step.args or {})
+            if device or index in possible:
+                server_paths = {} if device else None
+                args = _resolve_runtime_placeholders(args, context, server_paths=server_paths)
+                if _references_server_producer(step, history) or (
+                        not context.get("device_named")
+                        and has_resolved_server_file_path(target, args, server_paths)):
+                    args["_colocate_server"] = True
+            if index in possible:
+                unresolved = ("from_step" in args or bool(_detect_unresolved_placeholders(args))
+                              or (position > 1 and _needs_template_entries(step.tool, args)))
+                refusal = move_refusal(target, args, context, unresolved=unresolved,
+                                       before_approval=True)
+                if refusal:
+                    argument, code = refusal
+                    refusals.append({"step": index + 1, "argument": argument, "code": code})
+            host = "server" if targets_server(target, args, context) else "device"
+            history.append(StepRun(step_idx=position, tool=step.tool, args=args,
+                result={}, ok=True, latency_ms=0, host=host,
+                data_host=_data_host_for_step(step, history, host)))
+        return refusals
+
     def run(self, framework: Framework, *,
             query: str = "",
             runtime_ctx: Optional[dict] = None,
@@ -2872,6 +2926,38 @@ class Executor:
         def record(observation: StepRun) -> None:
             result.steps.append(observation)
             reference_steps.append(observation)
+
+        def argument_refused(position, tool, args, refusal):
+            from pipeline_effects import committed_mutations, pipeline_effect_counts
+
+            details = []
+            for item in result.steps:
+                if not committed_mutations([item]):
+                    continue
+                hint = _last_self_presentation([item])
+                if hint:
+                    details.append(hint)
+                    continue
+                rows = item.result.get("results")
+                paths = dict.fromkeys(row["path"] for row in rows
+                    if isinstance(row, dict) and isinstance(row.get("path"), str)
+                    and row.get("ok") is not False and row.get("created") is not False
+                ) if isinstance(rows, list) else {}
+                if paths:
+                    details.extend(_msg("MSG_EFFECTS_BEFORE_REFUSAL_PATH", path=path)
+                                   for path in list(paths)[:8])
+                if not paths or len(paths) > 8:
+                    count = (pipeline_effect_counts([item]) or {}).get("mutations") or len(paths)
+                    if count:
+                        details.append(_msg("MSG_EFFECTS_BEFORE_REFUSAL_COUNT", count=count))
+            result.final_text = refusal["error"]
+            if details:
+                result.final_text += "\n\n" + _msg(
+                    "MSG_EFFECTS_BEFORE_REFUSAL", details="\n".join(f"- {item}" for item in details))
+            result.final_kind = "error"
+            result.aborted_reason = refusal["error_class"]
+            record(StepRun(step_idx=position, tool=tool, args=args, result=refusal,
+                           ok=False, latency_ms=0))
 
         result.framework_hash = compute_framework_hash(framework)
         t_start = time.time()
@@ -3165,25 +3251,8 @@ class Executor:
             # sorgente-lista (entries/files/paths) → eredita entries dall'ultimo
             # step produttore (bug q28: write_files(content_template=...) senza
             # from_step → 0 entries → write vuoto → ok=False).
-            if (step.tool in _TEMPLATE_CONSUMERS and result.steps
-                    and not _has_explicit_from_step
-                    and not args.get("entries") and not args.get("files")
-                    and not args.get("paths") and not args.get("content")
-                    and (any(args.get(_t) for _t in _TEMPLATE_ARGS)
-                         or args.get("path"))):
-                # template-arg presente, OPPURE solo un `path` di output scalare
-                # senza alcun content/sorgente-lista → è un write AGGREGATO della
-                # lista prodotta a monte (bug q45: write_files(path=X) con i dati
-                # da filter/read non pipati → 'write non completata').
-                for _prev in reversed(result.steps):
-                    _pr = _prev.result if isinstance(_prev.result, dict) else {}
-                    if _pr.get("error_class") == "unresolved_placeholder":
-                        blocked_reference = True
-                        break
-                    _pe = _step_list_payload(_pr)
-                    if _pe:
-                        args["entries"] = _pe
-                        break
+            if not _has_explicit_from_step and _needs_template_entries(step.tool, args):
+                blocked_reference = _wire_template_entries(args, result.steps) or blocked_reference
             question_template = args.get("prompt") if step.tool == "get_approval" else None
             args = _resolve_stepref(args, reference_steps, self._schema_map.get(step.tool))
             args = _resolve_fillers(args, framework.fillers, self.llm_fast, query)
@@ -3193,27 +3262,57 @@ class Executor:
                 args, runtime_ctx or {}, resolved=resolved, server_paths=server_paths)
             if question_template:
                 from .dispatch import _partition_question_text
+                from filesystem_preflight import (
+                    move_refusal, move_refusal_observation, possible_move_refusal,
+                )
+                import server_filesystem
+
                 preview, refused = "", {}
-                # A folder-creation step may precede the approved move. Only
-                # inspect actions before the next question and rows already
-                # resolved from observations; never execute a step to preview it.
-                if runtime_ctx and not runtime_ctx.get("target_device"):
-                    import server_filesystem
-                    for following in framework.steps[i + 1:]:
-                        if following.tool == "get_approval":
+                stop = None
+                context = runtime_ctx or {}
+                # Only inspect actions before the next question. The current
+                # observations may already contain the rows from a long job.
+                for following_index, following in enumerate(framework.steps[i + 1:], i + 2):
+                    if following.tool == "get_approval":
+                        break
+                    target = self._catalog_map.get(following.tool)
+                    if target is None:
+                        continue
+                    following_args = dict(following.args or {})
+                    check_move = (not context.get("_gate_approved")
+                                  and possible_move_refusal(target, following_args))
+                    check_paths = not preview and runtime_ctx and not context.get("target_device")
+                    if not check_move and not check_paths:
+                        continue
+                    schema = self._schema_map.get(following.tool)
+                    preview_args = _resolve_from_step(
+                        following_args, reference_steps, consumer_schema=schema)
+                    preview_args = _resolve_stepref(preview_args, reference_steps, schema)
+                    if check_move:
+                        if ("from_step" not in following_args
+                                and _needs_template_entries(following.tool, preview_args)):
+                            preview_args = dict(preview_args)
+                            if _wire_template_entries(preview_args, result.steps):
+                                continue
+                        paths = {} if context.get("target_device") else None
+                        placed = _resolve_runtime_placeholders(
+                            preview_args, context, server_paths=paths)
+                        if _references_server_producer(following, reference_steps) or (
+                                not context.get("device_named")
+                                and has_resolved_server_file_path(target, placed, paths)):
+                            placed["_colocate_server"] = True
+                        if "from_step" not in placed and not _detect_unresolved_placeholders(placed):
+                            stop = move_refusal(target, placed, context, before_approval=True)
+                        if stop:
+                            argument_refused(following_index, following.tool, placed,
+                                             move_refusal_observation(stop))
                             break
-                        target = self._catalog_map.get(following.tool)
-                        if target is None:
-                            continue
-                        preview_args = _resolve_from_step(dict(following.args or {}), reference_steps,
-                            consumer_schema=self._schema_map.get(following.tool))
-                        preview_args = _resolve_stepref(preview_args, reference_steps,
-                            self._schema_map.get(following.tool))
+                    if check_paths:
                         preview, refused = server_filesystem.fixed_refusal_preview(
-                            runtime_ctx.get("owner_user_id") or runtime_ctx.get("actor") or "host",
+                            context.get("owner_user_id") or context.get("actor") or "host",
                             server_filesystem.manifest_for(target), preview_args)
-                        if preview:
-                            break
+                if stop:
+                    break
                 options = {"fixed_note": preview, "refused_files": refused} if preview else {}
                 args["prompt"] = _partition_question_text(
                     question_template, args.get("prompt"), reference_steps, **options)
@@ -3633,9 +3732,14 @@ class Executor:
                         from lre_answers import submit_rows_for_resume
                         r = None
                         if not (runtime_ctx or {}).get("_rows_continuation"):
-                            r = submit_rows_for_resume(
-                                self._catalog_map.get(_exec_tool), args, runtime_ctx or {}, framework,
-                                [(item.tool, item.result) for item in result.steps], query)
+                            from filesystem_preflight import move_refusal, move_refusal_observation
+                            closed = move_refusal(executor, args, runtime_ctx or {})
+                            if closed:
+                                r = move_refusal_observation(closed)
+                            else:
+                                r = submit_rows_for_resume(
+                                    executor, args, runtime_ctx or {}, framework,
+                                    [(item.tool, item.result) for item in result.steps], query)
                         if r is None:
                             r = self.invoke(_exec_tool, args)
                 except Exception as ex:
@@ -3653,6 +3757,10 @@ class Executor:
                              "error_class": "exception"}
             if _parallel_call is None:
                 lat_ms = int((time.time() - t0) * 1000)
+
+            if r.get("error_class") == "executor_argument_refused":
+                argument_refused(i + 1, _exec_tool, args, r)
+                break
 
             # Recovery args remediate (1× per step) — mai per needs_inputs
             if (_form_obs is None and not r.get("ok") and remediate_args_cb is not None

@@ -1,0 +1,15 @@
+{# ---
+role: engine_argument_reproposal
+tier: wise
+lang: it
+style: prescriptive
+version: 6
+owner: roberto
+updated: 2026-12-09
+sha_prev: none
+--- #}
+Argomenti respinti dal contratto: {{ refusals }}
+DEVI: Classifica l'effetto preciso di ciascun valore confrontandolo con la richiesta originale nel messaggio utente. Effetto assente: "added". Effetto ambiguo: "unclear". Effetto chiesto espressamente: "requested". Rispondi con il solo oggetto JSON con la lista "decisions", una voce per argomento, nello stesso ordine.
+NON DEVI: Confondere l'azione chiesta nel messaggio con gli effetti facoltativi dell'argomento.
+OK (non copiare letteralmente): «Riepiloga i tempi per atleta» lascia aggiunto un limite ai primi tre. Chiede espressamente il raggruppamento per atleta.
+ERRORE (non copiare letteralmente): Etichettare come richiesto un filtro sui risultati che il messaggio tace.

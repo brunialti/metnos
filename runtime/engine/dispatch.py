@@ -9188,21 +9188,54 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         return [error for error in validator.check(plan).errors
                 if error.code == "column_not_produced"]
 
-    def _invalid_plan(plan, errors):
+    def _invalid_plan(plan, errors, selected):
         return DispatchResult(
             final_text="\n".join(error.detail for error in errors),
             final_kind="error", match_source="validator",
             framework_hash=compute_framework_hash(plan),
             elapsed_ms=int((time.time() - t_start) * 1000),
-            framework=plan, error_class="invalid_args"), None
+            framework=plan, error_class="invalid_args"), None, selected
+
+    argument_reproposal_attempted = False
+
+    def _repropose_refused_arguments(plan: Framework) -> Framework:
+        nonlocal argument_reproposal_attempted
+        context = runtime_ctx or {}
+        if argument_reproposal_attempted or context.get("_gate_approved") or llm_call_wise is None:
+            return plan
+        refusals = executor.planned_argument_refusals(plan, context)
+        if not refusals:
+            return plan
+        argument_reproposal_attempted = True
+        from .planning_repair import repropose_refused_arguments
+
+        _turn_measure("proposal", "executor_argument")
+        candidate = repropose_refused_arguments(
+            plan, refusals, catalog=catalog, query=clause_text, intent=intent, lang=lang,
+            llm_call=llm_call_wise)
+        _measure("observe", "executor_argument:reproposal", candidate)
+        if candidate is None:
+            return plan
+        errors = validator.check(candidate).errors
+        if errors:
+            # Finalization can defer values until execution. Preserve only
+            # diagnostics the same validation found on unchanged steps.
+            original_errors = validator.check(plan).errors
+            if any(error not in original_errors
+                   or candidate.steps[error.step_idx - 1] != plan.steps[error.step_idx - 1]
+                   for error in errors):
+                return plan
+        _turn_measure("selected", "executor_argument")
+        return candidate
 
     def _execute_with_lre_boundary(
         framework_to_run: Framework,
-    ) -> tuple[Optional[DispatchResult], Optional[RunResult]]:
+    ) -> tuple[Optional[DispatchResult], Optional[RunResult], Framework]:
         """Use the single durable boundary before every inline execution."""
         # Also covers direct technical/upload routes which skip finalization.
         # A typed refusal escapes to run_turn's terminal boundary, before any
         # form, durable admission, confirmation or executor can be invoked.
+        selected = framework_to_run
         _measure("observe", "pre_execution", framework_to_run)
         framework_to_run = _partition_plan_to_served_form(
             framework_to_run, catalog, query=query)
@@ -9214,7 +9247,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         # before any executor or durable admission can leave a partial result.
         column_errors = _column_errors(framework_to_run)
         if column_errors:
-            return _invalid_plan(framework_to_run, column_errors)
+            return _invalid_plan(framework_to_run, column_errors, selected)
 
         prohibited = _prohibited_plan_verbs(framework_to_run, query)
         if prohibited:
@@ -9227,7 +9260,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 framework_hash=compute_framework_hash(framework_to_run),
                 elapsed_ms=int((time.time() - t_start) * 1000),
                 framework=framework_to_run,
-                error_class="capability_missing"), None
+                error_class="capability_missing"), None, selected
 
         if _accepted_rejection(framework_to_run, query):
             from messages import get as _msg_get
@@ -9238,7 +9271,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 framework_hash=compute_framework_hash(framework_to_run),
                 elapsed_ms=int((time.time() - t_start) * 1000),
                 framework=framework_to_run,
-                error_class="capability_missing"), None
+                error_class="capability_missing"), None, selected
 
         if (any(navigation is None for _, _, navigation, _ in
                 _site_record_routes(framework_to_run.steps))
@@ -9250,7 +9283,11 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 final_kind="error", match_source="site_collection",
                 framework_hash=compute_framework_hash(framework_to_run),
                 elapsed_ms=int((time.time() - t_start) * 1000),
-                framework=framework_to_run, error_class="navigation_missing"), None
+                framework=framework_to_run, error_class="navigation_missing"), None, selected
+
+        candidate = _repropose_refused_arguments(framework_to_run)
+        if candidate is not framework_to_run:
+            framework_to_run = selected = candidate
 
         before_selection = len(framework_to_run.steps)
         record_kind = _record_kind_form(framework_to_run, query, llm_call_fast, runtime_ctx)
@@ -9261,11 +9298,11 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 framework_hash=compute_framework_hash(framework_to_run),
                 elapsed_ms=int((time.time() - t_start) * 1000),
                 framework=framework_to_run, error_class="missing_input",
-                needs_inputs_obs=record_kind), None
+                needs_inputs_obs=record_kind), None, selected
         if len(framework_to_run.steps) != before_selection:
             errors = validator.check(framework_to_run).errors
             if errors:
-                return _invalid_plan(framework_to_run, errors)
+                return _invalid_plan(framework_to_run, errors, selected)
 
         framework_to_run.file_path_query = clause_text
         _measure("finish", framework_to_run, intent, catalog)
@@ -9273,7 +9310,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             framework_to_run, admit_long_work_cb, started_at=t_start,
         )
         if durable is not None:
-            return durable, None
+            return durable, None, selected
         run = executor.run(
             framework_to_run,
             query=query,
@@ -9283,6 +9320,13 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         )
         _inject_gate_resume_if_paused(
             run, query, runtime_ctx, framework=framework_to_run, catalog=catalog)
+        if run.aborted_reason == "executor_argument_refused":
+            return DispatchResult(
+                final_text=run.final_text, final_kind="error",
+                match_source="executor_argument_refused", framework_hash=run.framework_hash,
+                elapsed_ms=int((time.time() - t_start) * 1000), run=run,
+                framework=framework_to_run, error_class=run.aborted_reason,
+            ), None, selected
         if run.final_kind == "error":
             failed = next((step.result for step in run.steps
                            if is_device_failure(step.result)), None)
@@ -9296,8 +9340,8 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                     match_source="device_failure", framework_hash=run.framework_hash,
                     elapsed_ms=int((time.time() - t_start) * 1000), run=run,
                     framework=framework_to_run, error_class=error_class,
-                ), None
-        return None, run
+                ), None, selected
+        return None, run, selected
 
     # Ingresso tecnico LRE: il nome letterale non e' un indizio da affidare al
     # proposer.  Il contratto chiuso (profilo registrato + path assoluto) rende
@@ -9307,7 +9351,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         query, catalog, runtime_ctx=runtime_ctx,
     )
     if _technical_lre is not None:
-        durable, run = _execute_with_lre_boundary(_technical_lre)
+        durable, run, _technical_lre = _execute_with_lre_boundary(_technical_lre)
         if durable is not None:
             return durable
         return DispatchResult(
@@ -9335,7 +9379,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             from .types import Framework as _Fw, StepSpec as _St
             _undo_fw = _Fw(steps=[_St(tool="undo_last_turn", args={}),
                                   _St(tool="final_answer", args={})])
-            durable, run = _execute_with_lre_boundary(_undo_fw)
+            durable, run, _undo_fw = _execute_with_lre_boundary(_undo_fw)
             if durable is not None:
                 return durable
             return DispatchResult(
@@ -9373,7 +9417,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 from .types import Framework as _Fw, StepSpec as _St
                 _fw = _Fw(steps=[_St(tool=_face, args={}),
                                  _St(tool="final_answer", args={})])
-                durable, run = _execute_with_lre_boundary(_fw)
+                durable, run, _fw = _execute_with_lre_boundary(_fw)
                 if durable is not None:
                     return durable
                 # Volto non risolto → descrivi + cerca per contenuto.
@@ -9388,7 +9432,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                             args={"query_text": "${step2.query_text}",
                                   "idx": "scene"}),
                         _St(tool="final_answer", args={})])
-                    durable, run2 = _execute_with_lre_boundary(_fw2)
+                    durable, run2, _fw2 = _execute_with_lre_boundary(_fw2)
                     if durable is not None:
                         return durable
                     if run2.final_kind == "answer":
@@ -9472,7 +9516,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             # `get_now -> @count` continuava a rispondere “Totale: 0”.
             fp_hit.framework = _finalize_framework_for_run(
                 fp_hit.framework, intent, query, catalog, runtime_ctx)
-            durable, run = _execute_with_lre_boundary(fp_hit.framework)
+            durable, run, fp_hit.framework = _execute_with_lre_boundary(fp_hit.framework)
             if durable is not None:
                 # Long work served from this row: a ✗ on it removes the row.
                 durable.fastpath_rows = (fp_hit.fp_id,)
@@ -9584,7 +9628,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             # drift fra piani cached e piani freschi su presentazione e gate.
             ap_hit.framework = _finalize_framework_for_run(
                 ap_hit.framework, intent, query, catalog, runtime_ctx)
-            durable, run = _execute_with_lre_boundary(ap_hit.framework)
+            durable, run, ap_hit.framework = _execute_with_lre_boundary(ap_hit.framework)
             if durable is not None:
                 return durable
             # Self-healing su ERRORE (1/7/2026, gemello di L0): il champion che
@@ -9860,7 +9904,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             framework, query, intent, _missing_actions, t_start=t_start)
 
     # Execute
-    durable, run = _execute_with_lre_boundary(framework)
+    durable, run, framework = _execute_with_lre_boundary(framework)
     if durable is not None:
         return durable
     # Record observation (per future feedback). Skip se non cacheabile
@@ -9973,7 +10017,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                     framework_alt = None
             if framework_alt is not None:
                 _turn_measure("selected", "recovery")
-                durable, run2 = _execute_with_lre_boundary(framework_alt)
+                durable, run2, framework_alt = _execute_with_lre_boundary(framework_alt)
                 if durable is not None:
                     return durable
                 # Any input pause keeps the recovered plan's tail, including

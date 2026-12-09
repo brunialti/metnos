@@ -9,6 +9,74 @@ import filesystem_permissions as permissions
 import server_filesystem as files
 
 
+def targets_server(executor, args, context):
+    from placement import uses_device_selection
+
+    manifest = getattr(executor, "placement", None) or {}
+    target = context.get("target_device")
+    if (manifest.get("scope") or "").strip().lower() == "server":
+        return True
+    if target and manifest.get("device_ok"):
+        from sandbox import invocation_skills
+        skills = invocation_skills(executor, args)
+    else:
+        skills = ()
+    return not uses_device_selection(
+        manifest, target, colocated=bool(args.get("_colocate_server")), skills=skills)
+
+
+def possible_move_refusal(executor, args):
+    if getattr(executor, permissions.SERVER_TABLE, None):
+        return files.move_argument_refusal(args)
+    return None
+
+
+def move_refusal(executor, args, context, *, unresolved=False, before_approval=False):
+    """Preview the exact closed argument verdict without running the move."""
+    refusal = possible_move_refusal(executor, args)
+    if not refusal or not targets_server(executor, args, context):
+        return None
+    manifest = files.manifest_for(executor)
+    try:
+        if permissions.served_operation(manifest, args) != "move":
+            return None
+        if unresolved:
+            return refusal
+        from agent_runtime import finalize_local_executor_args
+        from devices import owner_id_for_actor
+        from lre_submission import row_submission_policy
+        from undo import _ROWS
+
+        if (_ROWS.get() is not None
+                or ((before_approval or context.get("_gate_approved"))
+                    and row_submission_policy(executor, args))):
+            return refusal
+        actor = context.get("actor") or "host"
+        owner = context.get("owner_user_id")
+        placed = finalize_local_executor_args(
+            executor, {**args, "_actor": actor}, owner_user_id=owner,
+            create_person_folder=False)
+        if files.needs_extension(owner or owner_id_for_actor(actor), manifest, placed):
+            return refusal
+    except (LookupError, OSError, TypeError, ValueError, sqlite3.Error):
+        # Leave malformed requests and unavailable services to the live gate.
+        return None
+    return None
+
+
+def move_refusal_observation(refusal):
+    from messages import get
+
+    argument, code = refusal
+    message = {
+        "overwrite": "MSG_FS_MOVE_WITHOUT_OVERWRITE",
+        "allow_dirs": "MSG_FS_MOVE_FILES_ONLY",
+        "parents": "MSG_FS_MOVE_PARENTS_BOOLEAN",
+    }[argument]
+    return {"ok": False, "error_class": "executor_argument_refused",
+            "error_code": code, "error": get(message), "_undo": {"outcome": "no_effect"}}
+
+
 @contextmanager
 def _grants():
     import devices

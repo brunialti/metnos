@@ -15,7 +15,7 @@ en = "SCOPO: starts a registered LRE plan for integrations that know its profile
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:38ee9c52eccd18a5f1aebbd5ce32d6de967e07de3477c9426499f3e778ebd4c5"
+digest = "sha256:802b2f66437ea51e661de89abc418ec2e56f3c669847bbb0a368999b7e4df613"
 
 [args]
 type = "object"

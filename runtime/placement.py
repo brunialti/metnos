@@ -24,6 +24,13 @@ HEARTBEAT_FRESH_S = 60  # gate L1.d (§10)
 SERVER = "server"
 
 
+def uses_device_selection(manifest, target_device, *, colocated=False, skills=()):
+    scope = (manifest.get("scope") or "").strip().lower()
+    return scope == "device" or (
+        bool(target_device) and bool(manifest.get("device_ok"))
+        and not colocated and not skills)
+
+
 class PlacementError(Exception):
     """Placement impossibile: errore ONESTO §2.8 (mai fallback silenzioso).
 

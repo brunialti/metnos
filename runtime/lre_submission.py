@@ -426,12 +426,20 @@ def _direct_or_partitioned(executor, args, target_device, list_children):
     return candidate, inventory, candidate["stages"][2], excluded_files
 
 
-def submit_rows(executor, args, context, framework, replay, query):
-    """The resolved invocation boundary, after the ordinary approval gate."""
+def row_submission_policy(executor, args):
+    """Return the contract when the resolved list needs row admission."""
     from server_filesystem import MAX_ITEMS
-    import lre_answers
     policy = row_policy(executor)
     if not policy or len(args.get(policy["list_arg"], [])) <= MAX_ITEMS:
+        return None
+    return policy
+
+
+def submit_rows(executor, args, context, framework, replay, query):
+    """The resolved invocation boundary, after the ordinary approval gate."""
+    import lre_answers
+    policy = row_submission_policy(executor, args)
+    if not policy:
         return None
     if executor.execution_policy["effect"] != "read_only" and not context.get("_gate_approved"):
         return None
