@@ -276,16 +276,17 @@ class MetisRecovery:
         SENZA sessione (session_ids/from_step/entries) = manca il precursore
         `open_sites` (il proposer è andato diretto al consumer; il PLANNER locale
         Qwen non incatena i 3 step). Ricostruisce la catena canonica F1 a partire
-        dall'URL esplicito nella query: open_sites → [login_sites] → [read_sites].
+        dall'indirizzo attestato nella richiesta: open_sites → [login_sites] → [read_sites].
         Deterministico §7.9, gemello di `_fix_needs_file_discovery`.
 
         `delete_sites` (kill-switch) è ESCLUSO: opera su ids espliciti o
-        all=true, non apre sessioni. Serve un URL http(s) nella query (senza,
-        no-fire → re-propose)."""
+        all=true, non apre sessioni. Senza indirizzo, passa alla riproposta."""
+        from .dispatch import _site_request_url, _site_session_consumer
+
         if not failed_run.steps:
             return None
         last = failed_run.steps[-1]
-        if last.tool not in ("login_sites", "read_sites", "act_sites") or last.ok:
+        if not _site_session_consumer(last.tool) or last.ok:
             return None
         a = last.args if isinstance(last.args, dict) else {}
         if any(a.get(k) for k in
@@ -294,17 +295,9 @@ class MetisRecovery:
         if catalog is not None and not any(
                 getattr(e, "name", None) == "open_sites" for e in catalog):
             return None
-        import re as _re
-        m = _re.search(r"https?://[^\s'\"<>]+", query or "")
-        if m:
-            url = m.group(0).rstrip(".,;)")
-        else:
-            m = _re.search(
-                r"(?<![@\w])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-                r"[a-z]{2,63})(?![\w])", query or "", _re.IGNORECASE)
-            if not m:
-                return None
-            url = "https://" + m.group(1).lower()
+        url = _site_request_url(query, intent)
+        if not url:
+            return None
         acts = getattr(intent, "actions", None) or []
         verbs = {(x.get("verb") or "").lower() for x in acts
                  if isinstance(x, dict)}

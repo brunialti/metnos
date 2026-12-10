@@ -316,6 +316,7 @@ def _early_report(state: _State, result) -> dict:
     if boundary not in {
         ("error", "terminator", "capability_missing"),
         ("needs_inputs", "record_kind", "missing_input"),
+        ("ask", "site_session", "missing_input"),
         ("error", "partition_destination", "wrong_args"),
         ("error", "validator", "invalid_args"),
         ("error", "site_collection", "navigation_missing"),

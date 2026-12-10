@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Iterator
 from contextvars import ContextVar
 from copy import copy
 from dataclasses import dataclass
@@ -4772,28 +4773,55 @@ def _strip_unknown_args(framework: Framework,
         return framework
 
 
-_IPV4_RE = re.compile(
-    r"(?<![\w.])((?:25[0-5]|2[0-4]\d|1?\d?\d)"
-    r"(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})(?::(\d{1,5}))?(?![\w.])")
+_SITE_EXPLICIT_URL = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
+_IPV4_OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+_SITE_BARE_ADDRESS = re.compile(
+    r"(?<![\w.@/\\-])"
+    r"(?:(?P<domain>(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})"
+    rf"|{_IPV4_OCTET}(?:\.{_IPV4_OCTET}){{3}})"
+    r"(?::(?P<port>\d{1,5}))?(?![\w@/\\:-]|\.[\w./\\-])",
+    re.IGNORECASE)
 
 
-def _site_url_from_host_token(text: str) -> Optional[str]:
-    """Deriva un URL sito da un IPv4 nudo (con porta opzionale) in `text`.
+def _site_filesystem_scope(clause: str) -> bool:
+    from tool_grammar import _strip_fs_paths
 
-    I pannelli LAN/self-hosted (router, NAS) vengono nominati come IP senza
-    schema; un IPv4 non ha TLD e sfugge alla regex dominio. Schema http://:
-    è la norma degli admin panel locali e coincide col piano che l'utente ha
-    già visto aprirsi. Ritorna None se non c'è un IPv4 valido."""
-    if not text:
-        return None
-    m = _IPV4_RE.search(text)
-    if not m:
-        return None
-    host = m.group(1)
-    port = m.group(2)
-    if port is not None and not (0 < int(port) <= 65535):
-        return None
-    return f"http://{host}:{port}" if port else f"http://{host}"
+    return (_dl_match("parser.grounding.folder_word", clause)
+            or _strip_fs_paths(clause) != clause)
+
+
+def _site_clause_bare_urls(clause: str, *, file_intent: bool = False) -> Iterator[str]:
+    """A schemeless address must belong to a web clause."""
+    import detection_lexicon as _dl
+    from compound_decomposer import detect_chunk_action
+    from detection_lexicon_seed_resolvers import ensure_registered as register_resolvers
+
+    # Explicit URLs already have an origin. Skip addresses in their paths,
+    # query strings and credentials.
+    bare_text = _SITE_EXPLICIT_URL.sub(lambda match: " " * len(match[0]), clause)
+    for match in _SITE_BARE_ADDRESS.finditer(bare_text):
+        # The splitter can rejoin fragments without a canonical verb. Read
+        # the file scope around this address without classifying the address itself.
+        lead = bare_text[:match.start()].rpartition(", ")[2].rstrip(" \t\"'«“„")
+        tail = bare_text[match.end():].partition(", ")[0]
+        scope = f"{lead} {tail}"
+        if _site_filesystem_scope(scope):
+            continue
+        action = detect_chunk_action(scope)
+        if file_intent or (action and action[1] in _FS_SIBLING_OBJECTS):
+            # A search can name documents and give the site as their source.
+            if not _dl_match("sites.search_action_verb", lead):
+                continue
+            register_resolvers()
+            anchors = _dl.mapping("resolver.target_device").get("locative_anchor", ())
+            if not (_dl_match("sites.external_search_scope", lead)
+                    or any(re.search(rf"(?<!\w){re.escape(anchor)}\Z", lead, re.IGNORECASE)
+                           for anchor in anchors)):
+                continue
+        port = match["port"]
+        if port is None or 0 < int(port) <= 65535:
+            scheme = "https" if match["domain"] else "http"
+            yield f"{scheme}://{match[0].lower()}"
 
 
 def _ensure_site_goal_read(framework: Framework, intent,
@@ -4851,6 +4879,41 @@ def _site_request_clauses(text: str) -> list[str]:
         return split_query_chunks(text or "") or [text or ""]
     except Exception:  # noqa: BLE001 -- preserve the original request
         return [text or ""]
+
+
+def _site_request_url(query: str, intent: Intent,
+                      clauses: Optional[list[str]] = None) -> Optional[str]:
+    """Get an address grounded in the request, independent of the proposed plan."""
+    match = _SITE_EXPLICIT_URL.search(query or "")
+    if match:
+        return match[0].rstrip(".,;)")
+    clauses = clauses if clauses is not None else _site_request_clauses(query)
+    file_intent = len(clauses) == 1 and intent.object in _FS_SIBLING_OBJECTS
+    return next((url for clause in clauses
+                 for url in _site_clause_bare_urls(clause, file_intent=file_intent)), None)
+
+
+def _site_session_consumer(tool: str) -> bool:
+    return tool in ("login_sites", "read_sites", "act_sites")
+
+
+def _site_session_needs_address(framework: Framework, intent: Intent, query: str,
+                                runtime_ctx, prior_steps: Optional[list[StepRun]]) -> bool:
+    if not any(_site_session_consumer(step.tool) for step in framework.steps):
+        return False
+    if intent.object != "sites" and not any(
+            action.get("object") == "sites" for action in (intent.actions or [])
+            if isinstance(action, dict)):
+        return False
+    if (runtime_ctx or {}).get("site_invocation_url") or _site_request_url(query, intent):
+        return False
+    # A resumed turn may already have the broker's result in its seed state.
+    return not any(
+        step.ok and (step.tool == "open_sites" or _site_session_consumer(step.tool))
+        and any(isinstance(row, dict) and row.get("session_id")
+                for row in (step.result.get("entries") or ()))
+        for step in prior_steps or ()
+    )
 
 
 def _site_clause_phrases(clause: str) -> list[str]:
@@ -4911,6 +4974,27 @@ def _site_collection_requested(text: str) -> bool:
                if _dl_match("parser.compound.tabular_noun", phrase)))
 
 
+def _site_search_clauses(clauses: list[str]) -> tuple[dict[str, list[str]], set[str]]:
+    """Separate file searches from goals for the authenticated session."""
+    from compound_decomposer import detect_chunk_action
+
+    searches: dict[str, list[str]] = {}
+    file_searches: set[str] = set()
+    for clause in clauses:
+        if not _dl_match("sites.search_action_verb", clause):
+            continue
+        explicit = [match[0].rstrip(".,;)") for match in _SITE_EXPLICIT_URL.finditer(clause)]
+        addresses = explicit + list(_site_clause_bare_urls(clause))
+        action = detect_chunk_action(clause)
+        if not addresses and (_site_filesystem_scope(clause)
+                              or (action and action[1] in _FS_SIBLING_OBJECTS
+                                  and _SITE_BARE_ADDRESS.search(clause))):
+            file_searches.add(clause)
+        else:
+            searches[clause.strip(" ,.;")] = addresses
+    return searches, file_searches
+
+
 def _ensure_site_session_precursor(framework: Framework, intent, query: str,
                                    catalog: Optional[list]) -> Framework:
     """Spec sites F1/F2: un consumer (login/read/act_sites)
@@ -4929,16 +5013,20 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
     steps = list(getattr(framework, "steps", []) or [])
     if not steps:
         return framework
-    _site_consumers = {"login_sites", "read_sites", "act_sites"}
     tools_present = {(getattr(s, "tool", "") or "") for s in steps}
     consumers = [s for s in steps
-                 if (getattr(s, "tool", "") or "") in _site_consumers]
+                 if _site_session_consumer(getattr(s, "tool", ""))]
     acts = getattr(intent, "actions", None) or []
     action_objects = {
         (x.get("object") or "").lower()
         for x in acts if isinstance(x, dict)
     }
     root_object = str(getattr(intent, "object", "") or "").lower()
+    has_site_context = ("open_sites" in tools_present
+                        or root_object == "sites"
+                        or "sites" in action_objects)
+    if not consumers and not has_site_context:
+        return framework
     strong_login_intent = (
         _dl_match("sites.login_intent", query)
         or _dl_match("sites.session_entry_intent", query))
@@ -4947,31 +5035,30 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
     )
 
     scope_clauses = _site_request_clauses(query)
+    searches, file_searches = _site_search_clauses(scope_clauses)
+    site_clauses = [clause for clause in scope_clauses if clause not in file_searches]
+    site_query = ", ".join(site_clauses) if file_searches else query
 
     def _scope_for_action(args: dict) -> str:
         action = str(args.get("action") or "")
         if args.get("value_ref") or not is_goal_navigation_request(action):
             return ""
-        sources = {scope for clause in scope_clauses
+        sources = {scope for clause in site_clauses
                    for scope in goal_scope_sources(clause, action)}
         return next(iter(sources)) if len(sources) == 1 else ""
 
     # A destination verb can ask for a whole set too. Bind its quantifier to
     # an existing navigation goal before treating it as a collection request.
-    structured_record_request = (_site_collection_requested(query) or any(
+    structured_record_request = (_site_collection_requested(site_query) or any(
         _scope_for_action(dict(getattr(step, "args", {}) or {}))
         for step in consumers if getattr(step, "tool", "") == "act_sites"))
-    has_site_context = ("open_sites" in tools_present
-                        or root_object == "sites"
-                        or "sites" in action_objects)
-    if not consumers and not (
-            (strong_login_intent or structured_record_request)
-            and has_site_context):
+    if not consumers and not (strong_login_intent or structured_record_request):
         return framework  # nessun consumer sites → non ci riguarda
 
-    # Prefer the bound address, then an opener, the request, or a consumer.
+    # Prefer the bound address, then an opener or an address in the request.
     import re as _re
     site_url = _SITE_INVOCATION_URL.get()
+    root_verb = str(getattr(intent, "verb", "") or "").lower()
     url = None
     original_open = None
     for s in steps:
@@ -4984,57 +5071,11 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
             if isinstance(u, str) and u:
                 url = u
                 break
-    url = site_url or url
+    url = site_url or url or _site_request_url(query, intent, scope_clauses)
     if not url:
-        m = _re.search(r"https?://[^\s'\"<>]+", query or "")
-        if m:
-            url = m.group(0).rstrip(".,;)")
-    if not url:
-        # UX sites: l'utente nomina normalmente un dominio, non un URL.
-        # Derivazione stretta e deterministica; niente correzione ortografica
-        # silenziosa (cloudfare.com resta cloudfare.com).
-        m = _re.search(
-            r"(?<![@\w])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-            r"[a-z]{2,63})(?![\w])", query or "", _re.IGNORECASE)
-        if m:
-            url = "https://" + m.group(1).lower()
-    if not url:
-        # Pannelli LAN/self-hosted: l'utente nomina un IP nudo (router, NAS).
-        # Un IPv4 non ha TLD, quindi la regex dominio non lo prende; qui lo
-        # deriva su http:// (schema tipico degli admin panel locali, coerente
-        # col piano che l'utente ha già visto funzionare).
-        url = _site_url_from_host_token(query or "")
-    if not url:
-        for s in consumers:
-            for v in (getattr(s, "args", {}) or {}).values():
-                # Il planner può mettere l'host in un arg scalare O come unico
-                # elemento di `session_ids` (scambiato per un session_id): in
-                # entrambi i casi ne deriviamo l'URL della sessione mancante.
-                for token in ((v,) if isinstance(v, str)
-                              else tuple(v) if isinstance(v, (list, tuple))
-                              else ()):
-                    if not isinstance(token, str):
-                        continue
-                    if token.startswith("http"):
-                        url = token.rstrip(".,;)")
-                        break
-                    derived = _site_url_from_host_token(token)
-                    if not derived and _re.fullmatch(
-                            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-                            r"[a-z]{2,63}", token, _re.IGNORECASE):
-                        derived = "https://" + token.lower()
-                    if derived:
-                        url = derived
-                        break
-                if url:
-                    break
-            if url:
-                break
-    if not url:
-        return framework  # nessun URL derivabile → fallimento onesto a valle
+        return framework
 
     verbs = {(x.get("verb") or "").lower() for x in acts if isinstance(x, dict)}
-    root_verb = str(getattr(intent, "verb", "") or "").lower()
     want_login = (strong_login_intent or root_verb == "login"
                   or "login" in verbs or "login_sites" in tools_present)
     want_read = (root_verb in ("read", "describe")
@@ -5095,30 +5136,27 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
     # Una ricerca nominata DOPO l'accesso appartiene alla sessione autenticata,
     # non al crawler pubblico find_urls. Conserva la frase naturale come fine di
     # act_sites; l'executor la scompone internamente in navigazioni bounded.
-    search_chunks: list[str] = []
     accepted_search_chunks: list[str] = []
     absorbed_site_search = False
-    try:
-        from compound_decomposer import split_query_chunks
-        search_chunks = [
-            chunk.strip(" ,.;") for chunk in split_query_chunks(query or "")
-            if _dl_match("sites.search_action_verb", chunk)
-        ]
-    except Exception:  # noqa: BLE001 -- nessuna inferenza se split fallisce
-        search_chunks = []
     try:
         import urllib.parse as _urlparse
         session_host = (_urlparse.urlsplit(url).hostname or "").lower()
     except ValueError:
         session_host = ""
 
-    def _search_on_other_host(chunk: str) -> bool:
-        domains = _re.findall(
-            r"(?<![@\w])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
-            r"[a-z]{2,63})(?![\w])", chunk, _re.IGNORECASE)
-        return any(domain.lower() != session_host for domain in domains)
+    search_hosts = {}
+    for chunk, urls in searches.items():
+        hosts = set()
+        for address in urls:
+            try:
+                host = _urlparse.urlsplit(address).hostname
+            except ValueError:
+                continue
+            if host:
+                hosts.add(host.lower())
+        search_hosts[chunk] = hosts
 
-    external_site_search = any(_search_on_other_host(chunk) for chunk in search_chunks)
+    external_site_search = any(hosts - {session_host} for hosts in search_hosts.values())
     if want_login and not _dl_match("sites.external_search_scope", query):
         existing_actions = {
             str((getattr(step, "args", {}) or {}).get("action") or "").strip().lower()
@@ -5225,8 +5263,8 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
 
         existing_search_targets = set().union(*(
             _search_target_keys(action) for action in existing_actions))
-        for chunk in search_chunks:
-            if _search_on_other_host(chunk):
+        for chunk, hosts in search_hosts.items():
+            if hosts - {session_host}:
                 continue
             accepted_search_chunks.append(chunk)
             chunk_targets = _search_target_keys(chunk, session_prefix=True)
@@ -5304,17 +5342,10 @@ def _ensure_site_session_precursor(framework: Framework, intent, query: str,
         # breath, and handing all of it to the pilot buries the one thing it
         # has to find: measured on turn `b04f266f` (10/9/2026), the pilot got
         # the entire sentence as its goal and never left the landing page.
-        # The splitter is the one already used a few lines above.
-        try:
-            from compound_decomposer import split_query_chunks
-            clausole = [chunk.strip(" ,.;")
-                        for chunk in split_query_chunks(query or "")]
-        except Exception:  # noqa: BLE001 -- senza split resta la frase intera
-            clausole = []
-        chiedenti = [chunk for chunk in clausole
-                     if chunk and _site_collection_requested(chunk)]
+        chiedenti = [chunk.strip(" ,.;") for chunk in site_clauses
+                     if _site_collection_requested(chunk)]
         post_login_acts.append(StepSpec(tool="act_sites", args={
-            "action": recovery_goal or (chiedenti[-1] if chiedenti else query),
+            "action": recovery_goal or (chiedenti[-1] if chiedenti else site_query),
             **({"ambito": "personale"} if want_login else {}),
         }))
 
@@ -9288,6 +9319,16 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         candidate = _repropose_refused_arguments(framework_to_run)
         if candidate is not framework_to_run:
             framework_to_run = selected = candidate
+
+        if _site_session_needs_address(framework_to_run, intent, clause_text,
+                                       runtime_ctx, seed_state):
+            from messages import get as _msg_get
+            return DispatchResult(
+                final_text=_msg_get("MSG_LOOP_BREAK_HINT_URLS"),
+                final_kind="ask", match_source="site_session",
+                framework_hash=compute_framework_hash(framework_to_run),
+                elapsed_ms=int((time.time() - t_start) * 1000),
+                framework=framework_to_run, error_class="missing_input"), None, selected
 
         before_selection = len(framework_to_run.steps)
         record_kind = _record_kind_form(framework_to_run, query, llm_call_fast, runtime_ctx)
