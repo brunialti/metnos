@@ -107,7 +107,7 @@
 {% block body %}
 <section class="virt-hero">
   <div class="virt-hero-copy">
-    <p class="eyebrow">{{ msg("UI_VIRT_EYEBROW") }}</p>
+    <p class="eyebrow">{{ msg("UI_SERVICES_EYEBROW") }}</p>
     <h1>{{ msg("UI_VIRT_TITLE") }}</h1>
     <p class="page-sub">{{ msg("UI_VIRT_LEAD") }}</p>
   </div>
@@ -143,7 +143,7 @@
       <div class="virt-family-actions">
         {% if edit_family == family.key %}
         <button class="btn primary" type="submit" form="virt-edit-{{ family.key }}">{{ msg("UI_VIRT_SAVE") }}</button>
-        <a class="btn" href="/admin/virt#virt-{{ family.key }}">{{ msg("UI_VIRT_CANCEL") }}</a>
+        <a class="btn" href="/admin/virt#virt-{{ family.key }}">{{ msg("MSG_BTN_CANCEL") }}</a>
         {% else %}
         <a class="btn" href="/admin/virt?edit={{ family.key }}#virt-{{ family.key }}">{{ msg("UI_VIRT_EDIT") }}</a>
         {% endif %}
@@ -309,7 +309,7 @@
   </div>
   {% if edit_family == family.key %}
     <div class="virt-edit-bar">
-      <a class="btn" href="/admin/virt#virt-{{ family.key }}">{{ msg("UI_VIRT_CANCEL") }}</a>
+      <a class="btn" href="/admin/virt#virt-{{ family.key }}">{{ msg("MSG_BTN_CANCEL") }}</a>
       <button class="btn primary" type="submit">{{ msg("UI_VIRT_SAVE") }}</button>
     </div>
   </form>

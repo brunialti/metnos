@@ -148,9 +148,10 @@ and users. Detail pages keep different operational questions separate:</p>
 </table>
 
 <p><code>runtime/ui_surfaces.py</code> is the canonical description of visible
-pages and their navigation routes. Tutor uses the same registry, so a
-structural interface change also requires an updated navigation guide and a
-rebuilt Tutor index.</p>
+pages, their navigation routes, and their message keys. Settings and Tutor read
+the text from the active language catalog, populated by the message seed.
+A structural interface change also requires an updated navigation guide and
+a rebuilt Tutor index.</p>
 
 <h2>Monitor: requests and model performance</h2>
 

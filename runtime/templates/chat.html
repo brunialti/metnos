@@ -389,7 +389,7 @@ body.readonly #log .dialog-stale button{opacity:.5;pointer-events:none;cursor:no
     <p id="sessionModalBody">{{ msg("MSG_CHAT_SESSION_CONFLICT_BODY") }}</p>
     <p class="countdown">{{ msg("MSG_CHAT_SESSION_AUTO_CANCEL_PREFIX") }} <span id="sessionCountdown">10</span>{{ msg("MSG_CHAT_SESSION_AUTO_CANCEL_SUFFIX") }}</p>
     <div class="actions">
-      <button type="button" class="secondary" id="sessionDeclineBtn">{{ msg("MSG_CHAT_SESSION_CANCEL") }}</button>
+      <button type="button" class="secondary" id="sessionDeclineBtn">{{ msg("MSG_BTN_CANCEL") }}</button>
       <button type="button" class="secondary" id="sessionCurrentBtn">{{ msg("MSG_CHAT_SESSION_ACTIVATE_CURRENT") }}</button>
       <button type="button" class="primary" id="sessionContinueBtn">{{ msg("MSG_CHAT_SESSION_CONTINUE_EXISTING") }}</button>
     </div>
@@ -458,7 +458,7 @@ const CHAT_I18N = {
   codePrefillHint: {{ msg("MSG_CHAT_CODE_PREFILL_HINT")|tojson }},
   dialogAria: {{ msg("MSG_CHAT_DIALOG_ARIA")|tojson }},
   dialogReference: {{ msg("MSG_CHAT_DIALOG_REFERENCE")|tojson }},
-  authRedirect: {{ msg("MSG_CHAT_AUTH_REDIRECT")|tojson }},
+  authRedirect: {{ msg("MSG_CHAT_DIALOG_AUTH_OPENING")|tojson }},
   authPending: {{ msg("MSG_CHAT_AUTH_PENDING")|tojson }},
   authOpen: {{ msg("MSG_CHAT_AUTH_OPEN")|tojson }},
   downloadFile: {{ msg("MSG_CHAT_DOWNLOAD_FILE")|tojson }},
@@ -935,7 +935,7 @@ function mergeDialogCompletionMeta(originMeta, eventTurnId, turnMeta){
     inline_forms: Array.isArray(resumed.inline_forms) ? resumed.inline_forms : [],
     path: resumedPath.length ? resumedPath : originPath,
     where: resumed.target_device || origin.where
-           || {{ msg("MSG_CHAT_EXEC_LOCAL")|tojson }},
+           || {{ msg("MSG_FS_SERVER")|tojson }},
     whereRemote: !!resumed.target_device,
     left: (turnId
       ? {{ msg("MSG_CHAT_TURN_LABEL")|tojson }} + turnId.slice(0,8) : '')
@@ -1618,7 +1618,7 @@ function renderCompletedTurn(data, options){
           .map(s => ({tool: s.tool, ok: s.ok, cloud: !!s.cloud}))
           .filter(s => !!s.tool)
       : [];
-  const where = data.target_device || {{ msg("MSG_CHAT_EXEC_LOCAL")|tojson }};
+  const where = data.target_device || {{ msg("MSG_FS_SERVER")|tojson }};
   const leftParts = [];
   if(turnId){
     leftParts.push({{ msg("MSG_CHAT_TURN_LABEL")|tojson }} + turnId.slice(0,8));

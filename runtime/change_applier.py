@@ -556,7 +556,7 @@ def push_ready_candidate(ci: ChangeIntent, proposal_id: str) -> None:
           buttons=[[
               {"text": _msg("UI_CHANGE_BTN_ACTIVATE"),
                "data": f"{PUSH_PREFIX}{_PUSH_ACTIVATE}:{ci.id}"},
-              {"text": _msg("UI_CHANGE_BTN_DECLINE"),
+              {"text": _msg("MSG_BTN_NO"),
                "data": f"{PUSH_PREFIX}{_PUSH_DECLINE}:{ci.id}"},
           ]])
     try:

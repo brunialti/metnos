@@ -32,9 +32,6 @@ COLLECTION_TRANSLATIONS = {
     "MSG_SITES_COLLECTION_NOT_NAVIGATED": (
         "Non ho percorso le pagine del sito per raccogliere i dati.",
         "I did not navigate the site's pages to collect the data."),
-    "MSG_SITES_COLLECTION_PARTIAL": (
-        "Completezza della raccolta non verificata. {reason}",
-        "Collection completeness has not been verified. {reason}"),
     "MSG_COLLECTION_LIMIT_SECONDS": (
         "Raggiunto il limite di {cap_value} secondi per la raccolta sul sito.",
         "The limit of {cap_value} seconds for collection on the site was reached."),

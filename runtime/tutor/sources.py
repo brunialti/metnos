@@ -340,6 +340,7 @@ def declared_source_files() -> tuple[Path, ...]:
         REPO_ROOT / "runtime" / "published_docs.py",
         REPO_ROOT / "runtime" / "services_registry.py",
         REPO_ROOT / "runtime" / "ui_surfaces.py",
+        REPO_ROOT / "install" / "data" / "i18n_seed.sqlite",
     ]
     files.extend(document.path for document in published_documents())
     for source in _read_registry():

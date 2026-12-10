@@ -722,7 +722,7 @@ def _card(resolved, uninstall, scope, machine=""):
     # portata (tutti gli utenti contro l'utente corrente) e si legge come il
     # nome di un computer: chi approva non sapeva su quale macchina stesse
     # per installare (segnalato da Roberto sul turno 762e0f20, 17/8/2026).
-    dove = machine or _msg("MSG_PACKAGES_CARD_MACHINE_UNKNOWN")
+    dove = machine or _msg("MSG_LOCAL_HERE")
     # La testa dice DOVE e CHE COSA. La portata non si annuncia qui: la
     # sceglie chi conferma, premendo un bottone. Annunciarla prima della
     # scelta significherebbe dichiarare una decisione non ancora presa.

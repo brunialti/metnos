@@ -150,7 +150,6 @@ TRANSLATIONS = {
     'UI_CHANGE_READY_CASES': (
         'Prove su cui è stato costruito: {n}', 'Cases it was built on: {n}'),
     'UI_CHANGE_BTN_ACTIVATE': ('Attiva', 'Activate'),
-    'UI_CHANGE_BTN_DECLINE': ('No', 'No'),
     'UI_CHANGE_ACTIVATING': (
         'Attivazione in corso: controlli finali e firma. Può richiedere qualche minuto.',
         'Activation in progress: final checks and signature. It can take a few minutes.'),

@@ -393,7 +393,7 @@ def _build_final_message_hint(state: dict, fmt: str) -> str:
     lines.append(_msg("MSG_ORCH_STEP_PROMPT", n=n, prompt=prompt))
     schema = first.get("schema") or {}
     if schema.get("kind") == "credentials":
-        lines.append(_msg("MSG_ORCH_MASKED_HINT"))
+        lines.append(_msg("MSG_DIALOG_MASKED_HINT").removeprefix("\n"))
     elif schema.get("kind") == "choice":
         choices = schema.get("choices") or []
         if choices:
@@ -3077,7 +3077,7 @@ def _fmt_health_block(h: dict, host: str = "", sections: set | None = None) -> s
 
 def _fmt_documents_block(docs: list) -> str:
     """Lista compatta dei documenti scoperti."""
-    out = [_msg("MSG_DOCS_DISCOVERED", n=len(docs))]
+    out = [_msg("MSG_SEARCH_DOCS_HEADER", n=len(docs))]
     for d in docs[:15]:
         if not isinstance(d, dict):
             continue

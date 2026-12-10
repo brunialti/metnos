@@ -230,7 +230,6 @@ TRANSLATIONS = {
 def sync(path: Path) -> int:
     sys.path.insert(0, str(ROOT / "runtime"))
     import i18n
-    import ui_surfaces
 
     i18n.DB_PATH = path
     i18n._SEED_DB_PATH = path
@@ -243,10 +242,6 @@ def sync(path: Path) -> int:
     )
     catalog = {f"UI_MONITOR_{suffix}": {"it": it, "en": en}
                for suffix, (it, en) in TRANSLATIONS.items()}
-    for lang in ("it", "en"):
-        for key, text in ui_surfaces.localization_inventory(lang):
-            if key == "UI_SECTION_MONITOR_LABEL" or key == "UI_SURFACE_EXECUTOR_STATS_LABEL" or key.startswith("UI_SURFACE_MONITOR_"):
-                catalog.setdefault(key, {})[lang] = text
     for key, translations in sorted(catalog.items()):
         for lang, previous in conn.execute(
             "SELECT lang, text FROM i18n WHERE key=? AND text IS NOT NULL", (key,),

@@ -10,7 +10,7 @@
   <p data-notice style="padding:.5rem .7rem;border:1px solid var(--warn-line);border-radius:6px;background:var(--warn-soft);color:var(--warn-fg);overflow-wrap:anywhere;white-space:pre-line">{{ notice|e }}</p>
   {% endif %}
   <p class="muted" style="font-size:.78rem;overflow-wrap:anywhere;">
-    {% if origin_turn_id %}{{ msg("MSG_CHAT_DIALOG_TURN_ID_LABEL") }} <code>{{ origin_turn_id|e }}</code> · {% endif %}
+    {% if origin_turn_id %}{{ msg("MSG_CHAT_TURN_LABEL") }} <code>{{ origin_turn_id|e }}</code> · {% endif %}
     {{ msg("MSG_CHAT_DIALOG_ID_LABEL") }} <code>{{ dialog_id|e }}</code>
   </p>
 
@@ -170,7 +170,7 @@
     submitError: {{ msg("MSG_CHAT_DIALOG_SUBMIT_ERROR")|tojson }},
     networkError: {{ msg("MSG_CHAT_DIALOG_NETWORK_ERROR")|tojson }},
     httpError: {{ msg("MSG_CHAT_HTTP_ERROR")|tojson }},
-    turnIdLabel: {{ msg("MSG_CHAT_DIALOG_TURN_ID_LABEL")|tojson }},
+    turnIdLabel: {{ msg("MSG_CHAT_TURN_LABEL")|tojson }},
     dialogIdLabel: {{ msg("MSG_CHAT_DIALOG_ID_LABEL")|tojson }},
   };
   function dialogText(name, values){

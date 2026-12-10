@@ -45,7 +45,6 @@ TRANSLATIONS = {
     'UI_SCORE_COL_ANSWERED': ('Con risposta', 'Answered'),
     'UI_SCORE_COL_FAILED_STEP': ('Con un passo fallito', 'With a failed step'),
     'UI_SCORE_COL_SERVED': ('Come è stata servita', 'How it was served'),
-    'UI_SCORE_COL_SECONDS': ('Tempo tipico', 'Typical time'),
     'UI_SCORE_COL_OUTSIDE': ('Fuori dagli strumenti', 'Outside the tools'),
     'UI_SCORE_COL_MODEL': ('Chiamate al modello', 'Model calls'),
     'UI_SCORE_COL_DISTINCT': ('Frasi diverse', 'Distinct phrasings'),

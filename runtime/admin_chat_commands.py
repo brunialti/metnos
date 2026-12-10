@@ -160,7 +160,7 @@ def _user_create(args: list, *, origin: str = "") -> str:
     try:
         u = users.create_user(name=name, role=role)
     except ValueError as ex:
-        return _msg("ERR_ADMIN_GENERIC", error=ex)
+        return _msg("MSG_CHAT_ERROR_PREFIX", message=ex)
     return _msg("MSG_ADMIN_USER_CREATED", name=u["name"], id=u["id"][:16],
                 role=u["role"])
 

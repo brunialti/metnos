@@ -342,8 +342,8 @@ def invoke(args: dict) -> dict:
     partials = [r for r in results if r.get("collection_partial")]
     if partials:
         out.update(collection_partial=True, partial=True,
-                   partial_reason=_msg("MSG_SITES_COLLECTION_PARTIAL",
-                                       reason=_failure_message(partials)),
+                   partial_reason=_msg("MSG_COLLECTION_COMPLETENESS_UNVERIFIED",
+                                       detail=_failure_message(partials)),
                    cap_expandable=False)
     cloud = sum(r.get("cloud_llm_calls", 0) for r in results)
     if cloud:

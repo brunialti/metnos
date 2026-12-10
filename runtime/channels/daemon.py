@@ -1037,7 +1037,7 @@ class ChannelDaemon:
         next_kind = (next_step.get("schema") or {}).get("kind")
         masked_hint = ""
         if next_kind == "credentials":
-            masked_hint = _msg("MSG_DIALOG_MASKED_HINT")
+            masked_hint = "\n" + _msg("MSG_DIALOG_MASKED_HINT").removeprefix("\n")
         return (_msg("MSG_DIALOG_STEP_PROMPT", n=idx + 2, total=len(dialog),
                      prompt=next_prompt, hint=masked_hint),
                 False, None)

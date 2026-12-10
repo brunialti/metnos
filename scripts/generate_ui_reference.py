@@ -15,12 +15,15 @@ from __future__ import annotations
 
 import argparse
 import html
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime"
+SEED = ROOT / "install/data/i18n_seed.sqlite"
 OUTPUTS = {
     "it": ROOT / "docs" / "it" / "interface.html",
     "en": ROOT / "docs" / "en" / "interface.html",
@@ -29,7 +32,7 @@ OUTPUTS = {
 if str(RUNTIME) not in sys.path:
     sys.path.insert(0, str(RUNTIME))
 
-from ui_surfaces import settings_navigation  # noqa: E402
+from ui_surfaces import TextLookup, catalog, settings_navigation  # noqa: E402
 
 
 TEXT = {
@@ -328,7 +331,7 @@ _ROW_H = 62
 _ROW_GAP = 12
 
 
-def _map_svg(lang: str) -> str:
+def _map_svg(lang: str, navigation: tuple[dict, ...], lookup: TextLookup) -> str:
     """Mappa a colpo d'occhio: dai due canali a Settings, sezione per sezione.
 
     Il segmentatore del Tutor considera solo blocchi testuali (h1-h3, p, li,
@@ -337,7 +340,6 @@ def _map_svg(lang: str) -> str:
     """
 
     text = TEXT[lang]
-    navigation = settings_navigation(lang)
     groups = [g for g in navigation if g["items"] and g["label"]]
     root = next(s for g in navigation if not g["label"] for s in g["items"])
 
@@ -400,7 +402,7 @@ def _map_svg(lang: str) -> str:
         f'<rect class="root" x="{centre - _ROOT_W // 2}" y="{root_y}" '
         f'width="{_ROOT_W}" height="{_ROOT_H}" rx="5"/>'
         f'<text class="root-label" x="{centre}" y="{root_y + 26}">'
-        f'{html.escape(root.label(lang))}</text>'
+        f'{html.escape(root.label(lang, lookup=lookup))}</text>'
         f'<text class="root-route" x="{centre}" y="{root_y + 46}">'
         f'{html.escape(root.route)} · {html.escape(text["map_root_note"])}'
         '</text>')
@@ -433,53 +435,65 @@ def _map_svg(lang: str) -> str:
                 f'<rect class="edge" x="{x}" y="{y}" width="4" '
                 f'height="{_ROW_H}"/>'
                 f'<text class="page-label" x="{x + 16}" y="{y + 25}">'
-                f'{html.escape(surface.label(lang))}</text>'
+                f'{html.escape(surface.label(lang, lookup=lookup))}</text>'
                 f'<text class="page-route" x="{x + 16}" y="{y + 45}">'
                 f'{html.escape(surface.route)}</text>')
     out.append("</svg>")
     return "".join(out)
 
 
-def _page_item(surface, lang: str) -> str:
+def _page_item(surface, lang: str, lookup: TextLookup) -> str:
     """One map entry: name, where it is, its address, one line of purpose."""
 
     return (
         "<li>"
-        f"<strong>{html.escape(surface.label(lang))}</strong>"
-        f'<span class="where">{html.escape(surface.breadcrumb(lang))}'
+        f"<strong>{html.escape(surface.label(lang, lookup=lookup))}</strong>"
+        f'<span class="where">{html.escape(surface.breadcrumb(lang, lookup=lookup))}'
         f" · <code>{html.escape(surface.route)}</code></span>"
-        f"<p>{html.escape(surface.summary(lang))}</p>"
+        f"<p>{html.escape(surface.summary(lang, lookup=lookup))}</p>"
         "</li>"
     )
 
 
-def _groups(lang: str) -> tuple[str, int]:
-    """Render the Settings map; return the markup and the page count."""
+def _groups(lang: str, navigation: tuple[dict, ...], lookup: TextLookup) -> str:
+    """Render the Settings map."""
 
     text = TEXT[lang]
     blocks: list[str] = []
-    pages = 0
-    for group in settings_navigation(lang):
+    for group in navigation:
         if not group["items"]:
             continue
         label = group["label"] or text["root_label"]
-        items = "".join(_page_item(s, lang) for s in group["items"])
-        pages += len(group["items"])
+        items = "".join(_page_item(s, lang, lookup) for s in group["items"])
         blocks.append(
             f'<div class="group"><h3>{html.escape(label)}</h3>'
             f'<ul class="pages">{items}</ul></div>')
-    return "".join(blocks), pages
+    return "".join(blocks)
 
 
 def render(lang: str) -> str:
     text = TEXT[lang]
     other = "en" if lang == "it" else "it"
-    groups, pages = _groups(lang)
+    # Public documentation uses the shipped edition of every page text.
+    with closing(sqlite3.connect(f"{SEED.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+        texts = {
+            (key, language): value
+            for key, language, value in conn.execute(
+                "SELECT key, lang, text FROM i18n WHERE lang=? "
+                "AND needs_translation=0 AND trim(text)<>''", (lang,),
+            )
+        }
+
+    def lookup(key: str, language: str) -> str:
+        return texts[key, language]
+
+    navigation = settings_navigation(lang, lookup=lookup)
+    groups = _groups(lang, navigation, lookup)
     figure = (
-        f'<figure>{_map_svg(lang)}'
+        f'<figure>{_map_svg(lang, navigation, lookup)}'
         f'<figcaption>{html.escape(text["map_caption"])}</figcaption></figure>')
-    sections = len([g for g in settings_navigation(lang)
-                    if g["items"] and g["label"]])
+    pages = len(catalog())
+    sections = sum(bool(group["items"] and group["label"]) for group in navigation)
     return f'''<!DOCTYPE html>
 <!-- Generated by scripts/generate_ui_reference.py; edit the generator, not this file. -->
 <html lang="{lang}"><head>
@@ -551,8 +565,7 @@ def main() -> int:
         print("ui reference docs are stale", file=sys.stderr)
         return 1
     if not args.check:
-        _groups_markup, pages = _groups("it")
-        print(f"generated {pages} interface pages in 2 locales")
+        print(f"generated {len(catalog())} interface pages in 2 locales")
     return 0
 
 

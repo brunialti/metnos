@@ -124,7 +124,7 @@ def create_pending(*, sender_id: str, principal: TutorPrincipal,
                 {"value": "execute",
                  "label": _msg("MSG_TUTOR_HANDOFF_CONTINUE")},
                 {"value": "cancel",
-                 "label": _msg("MSG_TUTOR_HANDOFF_CANCEL")},
+                 "label": _msg("MSG_BTN_CANCEL")},
             ]},
             "optional": False,
         }],
@@ -194,7 +194,7 @@ def create_pending(*, sender_id: str, principal: TutorPrincipal,
     rendered = (
         f"{answer.answer_md.rstrip()}\n\n{prompt}\n\n"
         f"1. {_msg('MSG_TUTOR_HANDOFF_CONTINUE')}\n"
-        f"2. {_msg('MSG_TUTOR_HANDOFF_CANCEL')}"
+        f"2. {_msg('MSG_BTN_CANCEL')}"
     )
     return replace(
         answer,

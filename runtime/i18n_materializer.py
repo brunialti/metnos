@@ -719,52 +719,36 @@ def _query_rows(path: Path, query: str, params: tuple[Any, ...]) -> list[sqlite3
 
 
 def _iter_message_items(paths: LocalizationPaths, source_lang: str) -> Iterator[InventoryItem]:
-    public_keys = {
-        str(row["key"])
-        for row in _query_rows(
-            paths.public_messages_db,
-            "SELECT key FROM i18n WHERE lang=? AND text IS NOT NULL ORDER BY key",
-            (source_lang,),
-        )
+    query = "SELECT key,text FROM i18n WHERE lang=? AND text IS NOT NULL ORDER BY key"
+    public = {
+        str(row["key"]): str(row["text"])
+        for row in _query_rows(paths.public_messages_db, query, (source_lang,))
     }
-    rows = _query_rows(
-        paths.messages_db,
-        "SELECT key,text FROM i18n WHERE lang=? AND text IS NOT NULL AND trim(text)<>'' ORDER BY key",
-        (source_lang,),
+    texts = dict(public)
+    texts.update(
+        (str(row["key"]), str(row["text"]))
+        for row in _query_rows(paths.messages_db, query, (source_lang,))
+        if str(row["text"]).strip()
     )
-    for row in rows:
-        source = str(row["text"])
-        yield InventoryItem(
-            resource_id=f"message:{row['key']}", layer="message",
-            source_lang=source_lang, source_hash=sha256_text(source),
-            source_text=source, metadata={
-                "key": str(row["key"]),
-                "public": str(row["key"]) in public_keys,
-            },
-        )
-
-
-def _iter_runtime_catalog_items(source_lang: str) -> Iterator[InventoryItem]:
-    """Enumerate typed runtime prose catalogs through one open protocol."""
-
-    from services_registry import localization_inventory as service_inventory
-    from ui_surfaces import localization_inventory as surface_inventory
-
-    providers = (
-        ("services", service_inventory),
-        ("settings", surface_inventory),
-    )
-    for catalog_name, provider in providers:
-        for key, source in sorted(provider(source_lang)):
+    for key, source in texts.items():
+        if source.strip():
             yield InventoryItem(
                 resource_id=f"message:{key}", layer="message",
                 source_lang=source_lang, source_hash=sha256_text(source),
-                source_text=source,
-                metadata={
-                    "key": key, "public": False,
-                    "catalog": catalog_name,
-                },
+                source_text=source, metadata={"key": key, "public": key in public},
             )
+
+
+def _iter_runtime_catalog_items(source_lang: str) -> Iterator[InventoryItem]:
+    from services_registry import localization_inventory
+
+    for key, source in sorted(localization_inventory(source_lang)):
+        yield InventoryItem(
+            resource_id=f"message:{key}", layer="message",
+            source_lang=source_lang, source_hash=sha256_text(source),
+            source_text=source,
+            metadata={"key": key, "public": False, "catalog": "services"},
+        )
 
 
 def _iter_detection_items(paths: LocalizationPaths, source_lang: str) -> Iterator[InventoryItem]:
