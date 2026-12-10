@@ -1089,15 +1089,10 @@ def _is_vocabulary_term(key: str) -> bool:
     if vocab.canonical_object(key):
         return True
     forms = {key, key.replace(" ", "-")}
-    for action, spec in vocab.ACTION_MAPPING.items():
-        if action in forms:
-            return True
-        for value in (spec.values() if isinstance(spec, dict) else ()):
-            if isinstance(value, (list, tuple)) and any(
-                    isinstance(word, str) and word.casefold() in forms
-                    for word in value):
-                return True
-    return False
+    return any(
+        action in forms or any(word.casefold() in forms for word in surfaces)
+        for action, surfaces in vocab.action_recognition_mapping().items()
+    )
 
 
 def _invocation_name(name: str) -> tuple[str, str]:

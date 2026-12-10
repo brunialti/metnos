@@ -161,20 +161,20 @@ def calendar_periods(text: str, today=None, *, observed: bool = False) -> tuple[
     year_pat = rf"(?P<year>{year_number})" if observed else r"(?P<year>20\d{2}|\d{2})"
     month_names = month_alt if observed else full_alt
     patterns = (
-        ("iso", rf"(?<![\w/.-])(?P<year>{year_number})-(?P<month>\d{{1,2}})-(?P<day>\d{{1,2}})(?![\w/-])"),
-        ("numeric", rf"(?<![\w/.-])(?P<day>\d{{1,2}})[/.-](?P<month>\d{{1,2}})(?:[/.-]{year_pat})?(?![\w/-])"),
-        ("named_day", rf"(?<!\w)(?P<day>\d{{1,2}})\s+(?P<mname>{month_alt})(?:\s+(?P<year>{year_number}))?(?!\w)"),
-        ("month", rf"(?<!\w)(?P<mname>{month_names})(?:\s+(?:{_phrase_alt(lexicon['parser.time.absolute_year_prefix'])})?\s*(?P<year>{year_number}))?(?!\w)"),
+        rf"(?<![\w/.-])(?P<year>{year_number})-(?P<month>\d{{1,2}})-(?P<day>\d{{1,2}})(?![\w/-])",
+        rf"(?<![\w/.-])(?P<day>\d{{1,2}})[/.-](?P<month>\d{{1,2}})(?:[/.-]{year_pat})?(?![\w/-])",
+        rf"(?<!\w)(?P<day>\d{{1,2}})\s+(?P<mname>{month_alt})(?:\s+(?P<year>{year_number}))?(?!\w)",
+        rf"(?<!\w)(?P<mname>{month_names})(?:\s+(?:{_phrase_alt(lexicon['parser.time.absolute_year_prefix'])})?\s*(?P<year>{year_number}))?(?!\w)",
     )
     if observed:
         patterns += (
-            ("named_month_day", rf"(?P<mname>{month_alt})\s+(?P<day>\d{{1,2}})(?:,?\s+(?P<year>\d{{4}}))?"),
-            ("year", r"(?P<year>\d{4})"),
+            rf"(?P<mname>{month_alt})\s+(?P<day>\d{{1,2}})(?:,?\s+(?P<year>\d{{4}}))?",
+            r"(?P<year>\d{4})",
         )
 
     def mentions(segment: str, *, bare_day: bool = False) -> list[dict]:
         found, taken = [], []
-        for kind, pattern in patterns:
+        for pattern in patterns:
             matches = ([re.fullmatch(pattern, segment.strip(), re.IGNORECASE)] if observed
                        else re.finditer(pattern, segment, re.IGNORECASE))
             for match in matches:

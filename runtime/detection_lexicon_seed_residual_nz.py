@@ -145,9 +145,9 @@ TELOS_OVERLAP_STOP_PAYLOAD = [
     "il", "la", "i", "gli", "le", "un", "una", "di", "da", "del",
     "della", "dei", "delle", "a", "al", "alla", "ai", "alle", "in",
     "con", "su", "per", "tra", "fra", "e", "o", "ma", "che", "mi",
-    "ci", "ti", "si", "ho", "ha", "hai", "the", "a", "an", "of",
-    "to", "in", "is", "it", "for", "on", "with", "and", "or", "but",
-    "this", "that", "una", "sono", "ci",
+    "ci", "ti", "si", "ho", "ha", "hai", "the", "an", "of",
+    "to", "is", "it", "for", "on", "with", "and", "or", "but",
+    "this", "that", "sono",
 ]
 
 TOOL_SCHEMA_BOUNDARY_PAYLOAD = [

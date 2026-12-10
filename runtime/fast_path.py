@@ -194,13 +194,6 @@ _FAST_PATTERN_BY_INTENT = dict(zip(
 ))
 
 
-# Pre-build di un dict pattern→FastPattern per lookup O(1).
-_PATTERN_INDEX: dict[str, FastPattern] = {}
-for fp in _FAST_PATTERNS:
-    for p in fp.patterns:
-        _PATTERN_INDEX[p] = fp
-
-
 def _pattern_index(lang: str) -> dict[str, FastPattern]:
     mapping = _intent_mapping(lang)
     return {

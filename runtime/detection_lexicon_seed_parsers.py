@@ -268,6 +268,11 @@ def register_all() -> None:
 
     R = _dl.register
 
+    R("parser.writing.question_mark", "phrases", review_policy="manual",
+      it=["?"], en=["?"], translations={"el": [";"], "ar": ["؟"]})
+    R("parser.writing.decimal_separator", "phrases", review_policy="manual",
+      it=[",", "."], en=["."], translations={"el": [",", "."], "ar": ["٫", "."]})
+
     target = r'''(?:"[^"\n]+"|'[^'\n]+'|«[^»\n]+»|[^\n,;!?]+)'''
     container_it = (r"(?:(?:in|dentro)\s+(?:la\s+)?|nell[ae]\s+|all'interno\s+dell[ae]\s+)"
                     r"(?:(?:cartella|directory)\s+)?(?P<container>" + target + r")")

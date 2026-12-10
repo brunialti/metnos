@@ -39,6 +39,7 @@ log = get_logger(__name__)
 sys.path.insert(0, str(Path(__file__).parent))
 
 import config as _C  # §7.11 — rispetta METNOS_USER_STATE
+import detection_lexicon as _dl
 import detection_lexicon_seed_parsers as _parser_lex
 DB_PATH = _C.DB_RECURRING_TASKS
 
@@ -445,15 +446,15 @@ def _strip_clause(query: str, span: tuple[int, int],
 
 def _recurrence_lexicon(query: str) -> dict | None:
     """Only a complete lexical family and a non-interrogative request."""
-    if not query or not isinstance(query, str):
+    if not isinstance(query, str) or not query or _dl.question_ending(query) is not False:
         return None
     lexicon = _parser_lex.load_family("recurrence")
     if lexicon is None:
         return None
     interrogatives = _phrase_alt(lexicon["parser.recurrence.interrogative"])
-    if query.rstrip().endswith("?") or (interrogatives and re.match(
+    if interrogatives and re.match(
             rf"^\s*(?:{interrogatives})(?!\w)", query,
-            re.IGNORECASE | re.UNICODE)):
+            re.IGNORECASE | re.UNICODE):
         return None
     return lexicon
 

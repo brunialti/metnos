@@ -42,6 +42,7 @@ from . import Channel, ChannelNotConfigured, InboundMessage, OutboundMessage  # 
 from .telegram import TelegramChannel  # noqa: E402
 import config as _C  # noqa: E402  §7.11
 import detection_lexicon as _dl  # noqa: E402  lessici NL traducibili
+from detection_lexicon import question_ending  # noqa: E402
 import detection_lexicon_seed_dialog as _dialog_cancel_lex  # noqa: E402
 from messages import get as _msg  # noqa: E402  §11 i18n (fonte unica)
 from credential_intake import scrub_sensitive_text  # noqa: E402
@@ -271,9 +272,8 @@ def _media_group_sweep_expired(now: float | None = None) -> list[tuple[str, str,
     return out
 
 
-# Punctuation a reply may carry around the word without changing it. Used
-# both to trim the form and to read the trailing run back as a question mark.
-_REPLY_PUNCTUATION = " \t\r\n.,;:!?…\"'«»()[]{}*>-_"
+# Punctuation a reply may carry around the word without changing it.
+_REPLY_PUNCTUATION = " \t\r\n.,;:!…\"'«»()[]{}*>-_"
 
 
 def _fold_reply(text: str) -> str:
@@ -292,18 +292,7 @@ def _normalize_reply(text: str) -> str:
     return _fold_reply(text).strip(_REPLY_PUNCTUATION)
 
 
-def _asks_instead_of_answering(text: str) -> bool:
-    """True when the reply ends its punctuation run with a question mark.
-
-    Read on the ALREADY normalized text, not on the raw one: the fullwidth
-    «？» only becomes «?» after NFKC, and a tail like «?!» or «?»» hides the
-    mark behind other punctuation that the form-trim then removes anyway.
-    """
-    folded = _fold_reply(text)
-    return "?" in folded[len(folded.rstrip(_REPLY_PUNCTUATION)):]
-
-
-def _classify_yes_no(text: str) -> str:
+def _classify_yes_no(text: str, *, allow_technical: bool = False) -> str:
     """Classify a reply as 'yes', 'no' or 'other'.
 
     The whole reply, stripped of punctuation, must BE a confirmation form.
@@ -328,16 +317,16 @@ def _classify_yes_no(text: str) -> str:
     It is also the rule `parse_step_value` already applies to a dialog step:
     one door, one criterion.
     """
-    if not text or len(text) > 30:
-        return "other"
-    if _asks_instead_of_answering(text):
-        # A question is not an answer: «ok?» and «si?» ask, they do not
-        # confirm. Punctuation, not vocabulary — a closed rule that does not
-        # grow with the language.
+    if not text or len(text) > 30 or question_ending(text) is not False:
         return "other"
     norm = _normalize_reply(text)
     if not norm:
         return "other"
+    if allow_technical:
+        if norm in ("true", "1"):
+            return "yes"
+        if norm in ("false", "0"):
+            return "no"
     yes = norm in _dialog_forms("confirm.yes")
     no = norm in _dialog_forms("confirm.no")
     if yes and no:
@@ -441,34 +430,29 @@ def parse_step_value(raw: str, schema: dict) -> tuple[bool, object, str]:
         return ((True, True, "") if s == "true" else
                 (False, None, _msg("MSG_BROWSER_USER_PROMPT")))
     if kind == "yes_no":
-        # Language forms come from the lexicon, single authority together
-        # with `_classify_yes_no`; the technical literals stay here because
-        # they are not language and are not translated. Exact equality, not
-        # containment: the answer to a dialog step is one word, and a whole
-        # sentence containing «si» is not a confirmation.
-        #
-        # Same normalization and same question rule as `_classify_yes_no`:
-        # one door, one criterion. Before this the two diverged on nine real
-        # forms («si.», «ok...», «(si)», the fullwidth «Ｏｋ»), where the
-        # dialog re-asked a question the user had already answered.
-        low = _normalize_reply(s)
-        if low in ("true", "1"):
-            return True, True, ""
-        if low in ("false", "0"):
-            return True, False, ""
-        decision = _classify_yes_no(s)
+        decision = _classify_yes_no(s, allow_technical=True)
         if decision == "yes":
             return True, True, ""
         if decision == "no":
             return True, False, ""
         return False, None, _msg("ERR_DIALOG_PARSE_YESNO")
     if kind == "number":
+        separators = _dl.native_ready_forms(
+            "parser.writing.decimal_separator", require_manual=True,
+        )
+        separator = next((form for form in separators if form in s), None)
         try:
-            if "." in s or "e" in s.lower():
+            if separator:
+                whole, _, fraction = s.partition(separator)
+                if "." not in whole and "." not in fraction:
+                    return True, float(f"{whole}.{fraction}"), ""
+            elif re.fullmatch(r"[+-]?\d(?:_?\d)*[eE][+-]?\d(?:_?\d)*", s):
                 return True, float(s), ""
-            return True, int(s), ""
+            else:
+                return True, int(s), ""
         except ValueError:
-            return False, None, _msg("ERR_DIALOG_PARSE_NUMBER")
+            pass
+        return False, None, _msg("ERR_DIALOG_PARSE_NUMBER")
     if kind == "date":
         m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
         if m_iso:

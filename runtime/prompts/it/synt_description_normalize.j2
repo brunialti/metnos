@@ -21,7 +21,9 @@ Tool da normalizzare:
   shape OUT atteso (§2.6, verbo {{ verb }}): {{ out_shape_hint }}
   tool fratelli sullo stesso oggetto (per il capitolo NON:): {{ siblings_block }}
   termini user-facing distintivi (affinity, l'utente li userebbe): {{ affinity_terms }}
-{% if verb_ortho %}  BOUNDARY §2.2 verbi-produttori (per disambiguare get/read/find/list/filter): {{ verb_ortho }}
+{% if verb_ortho_it %}  BOUNDARY §2.2 verbi-produttori (per disambiguare get/read/find/list/filter):
+    IT: {{ verb_ortho_it }}
+    EN: {{ verb_ortho_en }}
 {% endif %}{% if fmt_qualifier %}  >>> QUALIFIER DI FORMATO '{{ fmt_qualifier }}': il router sceglie PER FORMATO. Lo SCOPO DEVE nominare il TRIGGER concreto (file/URL con estensione/tipo '{{ fmt_qualifier }}', es. "file .{{ fmt_qualifier }}" o "URL che termina in .{{ fmt_qualifier }}"). Se '{{ fmt_qualifier }}' e' il formato GENERALE del web (html), dichiaralo default ("qualsiasi pagina web/URL non-PDF"). Cosi' un .html NON viene scambiato per PDF.
 {% endif %}
 

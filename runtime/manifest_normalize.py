@@ -35,15 +35,7 @@ import prompt_loader  # noqa: E402
 from manifest_lint import lint_manifest  # noqa: E402
 from manifest_rules import CHAPTERS, HEAD_MAX, DESC_MAX  # noqa: E402
 
-try:
-    from vocab import PRODUCER_VERBS, DESTRUCTIVE_VERBS  # noqa: E402
-except Exception:
-    PRODUCER_VERBS = frozenset({"read", "find", "list", "get", "filter", "sort",
-                                "group", "classify", "compute", "compare",
-                                "describe", "extract"})
-    DESTRUCTIVE_VERBS = frozenset({"move", "delete", "send", "write", "create",
-                                   "change", "order", "share", "reply", "set",
-                                   "install", "run"})
+from vocab import DESTRUCTIVE_VERBS, action_boundary  # noqa: E402
 
 _EXEC = _RT.parent / "executors"
 # Qualifier di FORMATO (§2.2 Famiglia 1, SoT vocab). Un tool con questo qualifier
@@ -67,14 +59,14 @@ def _desc_pair(m: dict) -> tuple[str, str]:
     return (d or "", d or "")
 
 
-def _first_sentence(s: str) -> str:
+def _first_sentence(s: str, *, limit: int | None = 140) -> str:
     s = (s or "").strip().replace("\n", " ")
     # se gia' a capitoli, lo SCOPO e' la testa naturale
     if s.startswith("SCOPO:"):
         cut = s.find("PATTERN:")
         return s[:cut].strip() if cut > 0 else s[:120]
     m = re.search(r"\.\s", s)
-    return (s[:m.start() + 1] if m else s)[:140].strip()
+    return (s[:m.start() + 1] if m else s)[:limit].strip()
 
 
 def _builtin_tool_names() -> set:
@@ -153,31 +145,14 @@ def _format_qualifier(name: str) -> str:
 _PRODUCER_ORTHO_VERBS = ("get", "read", "find", "list", "filter")
 
 
-def _verb_ortho(verb: str) -> str:
-    """Boundary §2.2 ortogonale dei 5 verbi-produttori (SoT: vocab.ACTION_MAPPING).
-
-    Iniettato SOLO per i produttori, dove la confusione get/read/find/list/filter
-    e' il misroute classico (es. get_urls vs read_urls_html). Grounding generale,
-    non per-manifest: la doctrina §2.2 vale per ogni dominio.
-    """
+def _verb_ortho(verb: str, lang: str | None = None) -> str:
+    """Confini §2.2 dei cinque verbi produttori, dal catalogo i18n."""
     if verb not in _PRODUCER_ORTHO_VERBS:
         return ""
-    try:
-        from vocab import ACTION_MAPPING, _boundary_text
-    except Exception:
-        return ("get=id noti o snapshot grezzo; read=id->contenuto estratto; "
-                "find=pattern/query (discovery); list=enum container senza contenuto; "
-                "filter=lista preesistente+predicato")
-    out = []
-    for v in _PRODUCER_ORTHO_VERBS:
-        # `boundary` è str (18 verbi) o {it,en} (5 produttori, schema misto
-        # transitorio): SEMPRE via _boundary_text, mai accesso diretto — è un
-        # SoT con più consumatori (synt stage-1, intent v4, qui-importer).
-        b = _boundary_text(ACTION_MAPPING.get(v) or {}, "it")
-        first = _first_sentence(b)
-        if first:
-            out.append(f"{v}: {first}")
-    return " | ".join(out)
+    return " | ".join(
+        f"{action}: {_first_sentence(action_boundary(action, lang, fallback=False), limit=None)}"
+        for action in _PRODUCER_ORTHO_VERBS
+    )
 
 
 def _out_shape_hint(verb: str) -> str:
@@ -344,6 +319,8 @@ def normalize_one(name: str, cat: dict, llm, *, max_retry=5) -> dict:
     # nomi dei tool validi che il NON: puo' citare (grounding anti-allucinazione)
     valid_refs = sorted({n for n, m in cat.items()
                          if m["object"] == meta["object"] and n != name})
+    verb_ortho_it = _verb_ortho(meta["verb"], "it")
+    verb_ortho_en = _verb_ortho(meta["verb"], "en")
     feedback = ""
     last = None
     for attempt in range(max_retry):
@@ -353,7 +330,7 @@ def normalize_one(name: str, cat: dict, llm, *, max_retry=5) -> dict:
             args_block=_args_block(meta["props"]),
             out_shape_hint=_out_shape_hint(meta["verb"]),
             siblings_block=sib_block,
-            verb_ortho=_verb_ortho(meta["verb"]),
+            verb_ortho_it=verb_ortho_it, verb_ortho_en=verb_ortho_en,
             fmt_qualifier=_format_qualifier(name),
             affinity_terms=", ".join(meta["affinity"][:14]),
             source_it=meta["it"], source_en=meta["en"],

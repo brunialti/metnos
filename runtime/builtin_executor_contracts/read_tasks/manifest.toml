@@ -15,7 +15,7 @@ en = "SCOPO: Reads details for one known scheduled task. PATTERN: natural reques
 
 [code]
 files = ["implementation.py.src"]
-digest = "sha256:52fc6e052fd35cdc841cf3d419dede13f80e92d4c5d02d42523ef021e75340b4"
+digest = "sha256:053a6d9cfce8fcba1a955d63691e0cf100177cd10c91e09d8c7381e6fa5d0088"
 
 [args]
 type = "object"

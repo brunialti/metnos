@@ -79,30 +79,8 @@ _FILE_EXT_RE = re.compile(
     r"(?![\w/\\\-]|\.[\w.])"
 )
 
-# Nome-linguaggio/formato → estensione glob. L'utente dice «file python», non
-# «file .py»: il nome del linguaggio (6+ lettere, fuori dal range estensione)
-# va tradotto nell'estensione canonica. Mappa GENERALE (§7.3), non per-query.
-# Chiave = parola intera in minuscolo; valore = estensione senza punto.
-_LANG_EXT_MAP = {
-    "python": "py", "javascript": "js", "typescript": "ts", "markdown": "md",
-    "golang": "go", "rust": "rs", "ruby": "rb", "java": "java", "kotlin": "kt",
-    "swift": "swift", "shell": "sh", "bash": "sh", "powershell": "ps1",
-    "yaml": "yaml", "json": "json", "toml": "toml", "html": "html", "css": "css",
-    "csharp": "cs", "cpp": "cpp", "header": "h", "perl": "pl", "php": "php",
-    "scala": "scala", "elixir": "ex", "haskell": "hs", "lua": "lua", "sql": "sql",
-    "text": "txt", "csv": "csv", "xml": "xml",
-}
-# Ordinato per lunghezza decrescente: «javascript» prima di «java» (evita che
-# «file javascript» matchi «java»). Confine di parola su entrambi i lati.
-_LANG_EXT_RE = re.compile(
-    r"\b(" + "|".join(sorted(_LANG_EXT_MAP, key=len, reverse=True)) + r")\b",
-    re.IGNORECASE,
-)
-
-# Estensioni/formati riconosciuti dopo «file …» (whitelist, NON blacklist: cosi'
-# «file ci sono» non genera *.ci). Include i target di _LANG_EXT_MAP + i formati
-# di documento/dato/media comuni. Tutto minuscolo, senza punto.
-_KNOWN_EXTENSIONS = set(_LANG_EXT_MAP.values()) | {
+# Estensioni riconosciute dopo un nome di file. Minuscole, senza punto.
+_KNOWN_EXTENSIONS = {
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "rtf",
     "txt", "md", "csv", "tsv", "json", "yaml", "yml", "toml", "xml", "ini",
     "log", "conf", "cfg", "env", "lock",
@@ -225,16 +203,12 @@ def _extract_file_ext_glob(query: str) -> Optional[str]:
     V1.5 19/5 v5: supporta esplicitamente "file PDF" / "files PDF" /
     "file di tipo PDF" senza punto. Caso live: il PLANNER spesso vede
     l'utente scrivere "file PDF" o "documenti PDF" senza glob.
-    v6 25/6: nome-linguaggio ("file python" → *.py) via _LANG_EXT_MAP, perche'
-    «python»/«javascript» eccedono il range estensione e darebbero *.python.
+    Il nome esteso di un formato si risolve nel lessico.
     """
     m = _FILE_EXT_RE.search(query)
     if m:
         return f"*.{m.group('ext').lower()}"
     query = _file_filter_prose(query)
-    # Nome di linguaggio/formato esteso ("python", "javascript", ...) → estensione
-    # canonica. Precede il fallback generico "{2,5} lettere" perche' quei nomi
-    # sono piu' lunghi e non finirebbero mai per essere catturati come estensione.
     try:
         import detection_lexicon as _detlex
         file_nouns = _detlex.native_ready_forms(
@@ -242,14 +216,28 @@ def _extract_file_ext_glob(query: str) -> Optional[str]:
             require_manual=True,
             include_reviewed_baselines=True,
         )
+        formats = (
+            _detlex.native_ready_mapping(
+                "args.file_format",
+                require_manual=True,
+                include_reviewed_baselines=True,
+            )
+            if any(_phrase_occurs(query, noun) for noun in file_nouns)
+            else {}
+        )
     except Exception:
-        file_nouns = []
-    has_file_noun = any(
-        _phrase_occurs(query, noun) for noun in file_nouns
-    )
-    ml = _LANG_EXT_RE.search(query) if has_file_noun else None
-    if ml:
-        return f"*.{_LANG_EXT_MAP[ml.group(1).lower()]}"
+        formats = {}
+    extensions = {
+        form.casefold(): extension
+        for extension, forms in formats.items()
+        if extension in _KNOWN_EXTENSIONS
+        for form in forms
+    }
+    if extensions:
+        alternatives = "|".join(map(re.escape, sorted(extensions, key=len, reverse=True)))
+        match = re.search(rf"(?<!\w)(?:{alternatives})(?!\w)", query.casefold())
+        if match:
+            return f"*.{extensions[match.group()]}"
     # The noun/linker clause can inject a glob into mutating schemas.  It is
     # therefore served only as one complete, manually reviewed native regex
     # family; missing/pending locale coverage means no inferred glob.

@@ -260,6 +260,7 @@ def register_detection() -> None:
             "del server", "dello .33", "questo server", "il server",
             "metnos server", "server metnos", "questo metnos",
         ],
+        "server_name": ["server"],
     }, en={
         "locative_anchor": ["on", "onto"],
         "nominal_anchor": ["the", "of", "from"],
@@ -270,6 +271,7 @@ def register_detection() -> None:
         "local_nominal": ["my pc", "my computer"],
         "server_adjunct": ["on the server", "on server", "server side"],
         "server_nominal": ["of the server", "this server", "the server"],
+        "server_name": ["server"],
     }, review_policy="manual")
 
 

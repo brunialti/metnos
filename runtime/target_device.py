@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import detection_lexicon as _detlex
 import detection_lexicon_seed_resolvers as _resolver_seed
@@ -41,13 +41,21 @@ SERVER = "server"
 # girano sul server anche con destinazione appiccicosa a un PC — così «che ore
 # sono» dopo un'operazione sul PC non fallisce (get_now non è impacchettabile).
 
-_TARGET_LEXICON_KEYS = frozenset({
-    "locative_anchor", "nominal_anchor", "local_marker",
-    "server_adjunct", "server_nominal", "local_nominal",
-})
+@dataclass(frozen=True)
+class _TargetLexicon:
+    locative_anchor: list[str]
+    nominal_anchor: list[str]
+    local_marker: list[str]
+    server_adjunct: list[str]
+    server_nominal: list[str]
+    server_name: list[str]
+    local_nominal: list[str]
 
 
-def _target_lexicon() -> dict | None:
+_TARGET_LEXICON_KEYS = frozenset(item.name for item in fields(_TargetLexicon))
+
+
+def _target_lexicon() -> _TargetLexicon | None:
     """Mapping completo e reviewed per la lingua attiva, o fail-closed."""
     _resolver_seed.ensure_registered()
     resource = _detlex.resource_for_language(
@@ -70,7 +78,7 @@ def _target_lexicon() -> dict | None:
             )):
         return None
     merged = _detlex.mapping("resolver.target_device")
-    return merged if set(merged) == _TARGET_LEXICON_KEYS else None
+    return _TargetLexicon(**merged) if set(merged) == _TARGET_LEXICON_KEYS else None
 
 
 def _anchor_regex(forms) -> str:
@@ -143,10 +151,15 @@ def is_server_reference(value: object) -> bool:
     if not isinstance(value, str):
         return False
     name = _norm(value)
-    if name == SERVER or name in _server_aliases():
+    if name in _server_aliases():
         return True
-    lexicon = _target_lexicon() or {}
-    return any(name == _norm(form) for form in lexicon.get("server_nominal", ()))
+    lexicon = _target_lexicon()
+    if lexicon is None:
+        return False
+    return any(
+        name == _norm(form)
+        for form in (*lexicon.server_name, *lexicon.server_nominal)
+    )
 
 
 def _has_machine_focus(query: str) -> bool:
@@ -206,8 +219,8 @@ def _find_named_device(qn: str, devices):
     lexicon = _target_lexicon()
     if lexicon is None:
         return None
-    locative_anchor = _anchor_regex(lexicon["locative_anchor"])
-    nominal_anchor = _anchor_regex(lexicon["nominal_anchor"])
+    locative_anchor = _anchor_regex(lexicon.locative_anchor)
+    nominal_anchor = _anchor_regex(lexicon.nominal_anchor)
     matches = []  # (device, span, name, nominal)
     for d in devices:
         name = _norm(getattr(d, "name", "") or "")
@@ -291,13 +304,13 @@ def _surface_mentions(
 
 
 def _named_device_mentions(qn: str, devices,
-                           lexicon: dict | None = None) -> list[_TargetMention]:
+                           lexicon: _TargetLexicon | None = None) -> list[_TargetMention]:
     """All ordered named-device mentions, excluding nested bare duplicates."""
     lexicon = lexicon or _target_lexicon()
     if lexicon is None:
         return []
-    locative_anchor = _anchor_regex(lexicon["locative_anchor"])
-    nominal_anchor = _anchor_regex(lexicon["nominal_anchor"])
+    locative_anchor = _anchor_regex(lexicon.locative_anchor)
+    nominal_anchor = _anchor_regex(lexicon.nominal_anchor)
     out: list[_TargetMention] = []
     for device in devices:
         name = _norm(getattr(device, "name", "") or "")
@@ -431,8 +444,8 @@ def resolve_target(query: str,
     # local marker versus a named device). This prevents an earlier assertion
     # from bypassing a later revocation and honors later target corrections.
     server_specs = [
-        *((marker, True) for marker in target_lexicon["server_adjunct"]),
-        *((marker, False) for marker in target_lexicon["server_nominal"]),
+        *((marker, True) for marker in target_lexicon.server_adjunct),
+        *((marker, False) for marker in target_lexicon.server_nominal),
     ]
     server_mentions = _surface_mentions(
         qn, server_specs, identity=SERVER, source="server", strong=True,
@@ -440,18 +453,20 @@ def resolve_target(query: str,
     if machine_focus:
         server_mentions.extend(_surface_mentions(
             qn,
-            ((alias, False) for alias in (*_server_aliases(server_aliases), SERVER)),
+            ((alias, False) for alias in (
+                *_server_aliases(server_aliases), *target_lexicon.server_name,
+            )),
             identity=SERVER,
             source="alias",
             strong=False,
         ))
     local_mentions = _surface_mentions(
-        qn, ((marker, True) for marker in target_lexicon["local_marker"]),
+        qn, ((marker, True) for marker in target_lexicon.local_marker),
         identity="__local__", source="local", strong=True,
     )
     if machine_focus:
         local_mentions.extend(_surface_mentions(
-            qn, ((marker, False) for marker in target_lexicon["local_nominal"]),
+            qn, ((marker, False) for marker in target_lexicon.local_nominal),
             identity="__local__", source="local", strong=True))
     mentions = list(server_mentions)
     mentions.extend(_named_device_mentions(qn, devices, target_lexicon))
@@ -601,18 +616,19 @@ def references_device(query: str, devices: list, *, server_aliases=None) -> bool
     if target_lexicon is None:
         return True
     server_markers = [
-        *target_lexicon["server_adjunct"],
-        *target_lexicon["server_nominal"],
+        *target_lexicon.server_adjunct,
+        *target_lexicon.server_nominal,
     ]
     if _find_marker(qn, server_markers):
         return True
-    if _find_marker(qn, target_lexicon["local_marker"]):
+    if _find_marker(qn, target_lexicon.local_marker):
         return True
     if devices and _find_named_device(qn, devices):
         return True
     if _has_machine_focus(qn) and (
-            _find_server_alias(qn, server_aliases) or _find_marker(qn, [SERVER])
-            or _find_marker(qn, target_lexicon["local_nominal"])):
+            _find_server_alias(qn, server_aliases)
+            or _find_marker(qn, target_lexicon.server_name)
+            or _find_marker(qn, target_lexicon.local_nominal)):
         return True
     return False
 

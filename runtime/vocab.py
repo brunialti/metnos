@@ -7,7 +7,7 @@ da QUI. Aggiungere/togliere un verbo si fa qui, non sparso in 5 file.
 Convenzione: aggiungere un verbo richiede:
 1. Aggiungerlo alla tupla `ACTIONS` (in coda, mai inserire in mezzo).
 2. Aggiungere la categoria in `ACTION_CATEGORIES` (es. {"check": "verifica"}).
-3. Aggiungere le risorse seed + confine semantico in `ACTION_MAPPING`.
+3. Registrare le forme nel lessico e i confini semantici nel catalogo i18n.
 4. Classificarlo come PRODUCER/CONSUMER/DESTRUCTIVE in `PRODUCER_VERBS`,
    `DESTRUCTIVE_VERBS` (sotto).
 5. Aggiungere mapping in `intent_extractor` se serve disambiguazione vs
@@ -18,8 +18,7 @@ elenchi esaustivi devono essere derivati o verificati contro questo modulo.
 
 Multilingua (seed it+en, catalogo aperto):
 - Vocabolario CANONICO in inglese (ACTIONS, OBJECTS, QUALIFIERS).
-- ACTION_MAPPING contiene soltanto le risorse seed editoriali. Le superfici
-  operative vivono nel detection lexicon versionato; i confini nel catalogo
+- Le forme sono nel detection lexicon versionato e i confini nel catalogo
   i18n. Le altre lingue sono materializzate dalla pipeline RM-0005.
 - Le lingue operative sono enumerate dal catalogo i18n, non da una costante
   del vocabolario.
@@ -653,294 +652,6 @@ SYSTEM_EXECUTOR_NAMES = frozenset({
 # `location` alla generazione di nuovi executor.
 SINGULAR_EXECUTOR_NAMES = frozenset({"get_now", "get_location"})
 
-# ── MAPPING bilingue per stage 1 di synt + intent extractor ───────────
-# Per ogni verbo: sinonimi IT, sinonimi EN, confine semantico (1 frase).
-# Stage 1 di synt LO ESPONE INTERAMENTE nel prompt. L'intent extractor
-# lo USA INTERAMENTE per la disambiguazione cross-language.
-ACTION_MAPPING = {
-    "read": {
-        "it": ["leggi", "apri", "visualizza", "mostra-il-contenuto", "conta-occorrenze-in",
-                "scarica-contenuto", "richiedi-da-url"],
-        "en": ["read", "open", "view", "show-contents", "count-occurrences-in",
-                "download-content", "fetch-from-url"],
-        "boundary": {
-            "it": "Materializza il CONTENUTO/corpo GREZZO di un oggetto identificato per id/path/URL: byte, testo, JSON, forma decodificata. Input = id/path/URL NOTO (oggetto `urls` SOLO se la query contiene un url/endpoint esplicito http(s); altrimenti l'oggetto è quello di dominio: files/messages/numbers/…). side_effect=fetch_content, illimitato, tipizzato per formato (read_*_csv/_pdf/_ocr). NON describe (riassumi/sintetizza/aggrega = describe: read consegna il grezzo, non lo riassume) · NON get (snapshot/metadata, senza corpo) · NON list (solo nomi) · NON find (non sai ancora quali).",
-            "en": "Materialize the RAW CONTENT/body of an object identified by id/path/URL: bytes, text, JSON, decoded form. Input = KNOWN id/path/URL (object `urls` ONLY if the query contains an explicit http(s) url/endpoint; otherwise the object is the domain one: files/messages/numbers/…). side_effect=fetch_content, unbounded, format-typed (read_*_csv/_pdf/_ocr). NOT describe (summarize/aggregate = describe: read delivers the raw, doesn't summarize) · NOT get (snapshot/metadata, no body) · NOT list (names only) · NOT find (you don't know which yet).",
-        },
-    },
-    "write": {
-        "it": ["scrivi", "salva", "sostituisci-il-contenuto", "sovrascrivi",
-                "carica", "caricare"],
-        "en": ["write", "save", "replace-contents", "overwrite", "persist",
-                "upload"],
-        "boundary": {
-            "it": "Crea o sostituisce contenuto di un file specifico; incluso l'UPLOAD di file/foto verso un servizio o provider («carica su drive/google photos»). NON send (send = destinatari o canali umani: mail, chat, notifiche).",
-            "en": "Creates or replaces the content of a specific file; including the UPLOAD of files/photos to a service or provider (\"upload to drive/google photos\"). NOT send (send = human recipients or channels: mail, chat, notifications).",
-        },
-    },
-    "create": {
-        "it": ["crea-cartella", "crea-dir", "nuova-directory", "mkdir",
-                "costruisci-indice", "crea-indice", "indicizza", "reindicizza",
-                "rebuilda-indice", "ricostruisci-indice", "prepara-ricerca", "aggiorna-indice"],
-        "en": ["create-folder", "create-directory", "mkdir", "make-dir",
-                "build-index", "create-index", "index", "reindex", "rebuild-index",
-                "prepare-search", "refresh-index", "update-index"],
-        "boundary": {
-            "it": "Crea contenitori o derivati persistenti del dominio. COSTRUIRE, AGGIORNARE e RICOSTRUIRE un INDICE sono sempre create: `create_<dom>_indices` costruisce o aggiorna l'indice; l'oggetto resta il dominio indicizzato (foto=images, documenti=files, messaggi=messages), non dirs solo perché è nominata la cartella sorgente. NON order (ordine degli elementi), NON change (modifica del contenuto sorgente), NON write (contenuto di un file).",
-            "en": "Creates containers or persistent domain derivatives. BUILDING, UPDATING and REBUILDING an INDEX are always create: `create_<dom>_indices` builds or updates the index; the object remains the indexed domain (photos=images, documents=files, messages=messages), not dirs merely because the source folder is named. NOT order (element ordering), NOT change (editing source content), NOT write (file content).",
-        },
-    },
-    "move": {
-        "it": ["sposta", "rinomina", "muovi", "cambia-estensione", "sposta-in"],
-        "en": ["move", "rename", "relocate", "change-extension"],
-        "boundary": {
-            "it": "Cambia path o nome di file/dir esistente. Reversibile via swap_src_dst.",
-            "en": "Changes the path or name of an existing file/directory. Reversible through swap_src_dst.",
-        },
-    },
-    "delete": {
-        # Closing terminates a session but retains an editable issue. Shared
-        # forms stay ambiguous in lexical recognition; the boundary decides.
-        "it": ["cancella", "elimina", "rimuovi", "butta-via", "chiudi"],
-        "en": ["delete", "remove", "erase", "drop", "discard", "close"],
-        "boundary": {
-            "it": "Distrugge un oggetto (irreversibile o reversibile con backup blob) oppure termina/revoca un'entità con un ciclo di vita. Chiudere o terminare una sessione browser è delete/sites: sites indica la sessione con stato, urls l'indirizzo o il contenuto di una pagina. La chiusura della sessione non cancella dati del sito né cambia preferenze. NON set: set mantiene l'entità viva e modificabile, aggiornandone lo stato.",
-            "en": "Destroys an object (irreversible, or reversible when a blob backup exists) or terminates/revokes an entity with a lifecycle. Closing or terminating a browser session is delete/sites: sites denotes the stateful session, urls a page address or content. Closing the session does not delete website data or change preferences. NOT set: set keeps the entity alive and editable while updating its state.",
-        },
-    },
-    "find": {
-        "it": ["trova", "cerca", "cerca-per-nome", "cerca-pattern", "localizza",
-                "cerca-i-file-che", "cerca-un-pacchetto", "cerca-un-luogo",
-                "cerca-foto-simili", "cerca-volti", "ricerca-semantica"],
-        "en": ["find", "locate", "search", "search-by-name", "search-pattern",
-                "glob", "lookup-by-pattern", "semantic-search", "find-similar-photos",
-                "search-faces"],
-        "boundary": {
-            "it": "DISCOVERY: cerca su una sorgente di verità per PATTERN/QUERY (`patterns`, `query`, `name`). Non sai in anticipo cosa esiste; lo scopri. Un elemento indicato solo da un criterio relativo («più recente», «per ultimo», «primo») deve prima essere scoperto tra i membri della sorgente: è find, anche con «mostrami/dammi» e senza il verbo «cerca». Il percorso noto del contenitore delimita la ricerca, non identifica l’elemento richiesto. Output = lista che matcha (vuota = assente; sussume la verifica-esistenza E il conteggio «quanti/conta X»: enumeri gli ELEMENTI per contarli → find_<dom>, oggetto = l'elemento). NON get (get prende id NOTI, non un pattern di ricerca; «quanti file in DIR» = find_files, non get) · NON filter (filter resta in memoria su una lista già in mano; find va alla sorgente). Eccezione controllata `find_<dom>_indices` (ADR 0086): `_indices` = il MEZZO di ricerca è un indice persistente, l'output resta entries del dominio (find_images_indices → foto).",
-            "en": "DISCOVERY: search a source of truth by PATTERN/QUERY (`patterns`, `query`, `name`). You don't know in advance what exists; you discover it. A member identified only by a relative criterion («most recent», «last modified», «first») must first be discovered among the source members: this is find, including «show/give me» without the verb «search». A known container path bounds the search, it does not identify the requested member. Output = matching list (empty = absent; subsumes existence-check AND counting «how-many/count X»: you enumerate the ELEMENTS to count them → find_<dom>, object = the element). NOT get (get takes KNOWN ids, not a search pattern; «how many files in DIR» = find_files, not get) · NOT filter (filter stays in-memory on a list already held; find hits the source). Controlled exception `find_<dom>_indices` (ADR 0086): `_indices` = the search MEDIUM is a persistent index, output stays domain entries (find_images_indices → photos).",
-        },
-    },
-    "list": {
-        "it": ["elenca", "lista", "mostra-il-contenuto-di", "dammi-l'elenco-di"],
-        "en": ["list", "enumerate", "show-contents-of", "ls"],
-        "boundary": {
-            "it": "ENUMERA tutti i membri di un container SENZA scaricarne il contenuto (nomi file in una dir, folder IMAP). Se la richiesta seleziona quali elementi soddisfano un criterio, anche di ordinamento, è discovery (find), non un semplice elenco del contenitore. NON read (read scarica il contenuto dei membri) · NON find (find prende un pattern; list prende il container).",
-            "en": "ENUMERATE all members of a container WITHOUT fetching content (file names in a dir, IMAP folders). If the request selects which members satisfy a criterion, including ordering, that is discovery (find), not a simple container listing. NOT read (read pulls the members' content) · NOT find (find takes a pattern; list takes the container).",
-        },
-    },
-    "filter": {
-        "it": ["filtra", "tieni", "scarta", "escludi", "seleziona", "subset",
-                "estrai-righe", "estrai-da-testo"],
-        "en": ["filter", "keep", "discard", "exclude", "select", "subset",
-                "extract-lines", "extract-from-text"],
-        "boundary": {
-            "it": "RIDUCE una lista PREESISTENTE di entries (via `from_step:N` o argomento `entries`) al sottoinsieme che soddisfa un predicato (regex, range, soglia). Pure compute, niente I/O verso sorgenti di sistema. NON get/find (quelli prendono dati NUOVI; filter ha già la lista in mano). Copre anche selezionare un sottoinsieme di righe da un testo (filter_texts_lines): è `filter`, non `extract`.",
-            "en": "REDUCE a PRE-EXISTING list of entries (via `from_step:N` or the `entries` arg) to the subset matching a predicate (regex, range, threshold). Pure compute, no I/O to system sources. NOT get/find (those fetch NEW data; filter already holds the list). Also covers selecting a subset of text lines (filter_texts_lines): that is `filter`, not `extract`.",
-        },
-    },
-    "sort": {
-        "it": ["ordina", "classifica", "top", "primi", "ultimi"],
-        "en": ["sort", "rank", "order", "top", "first", "last"],
-        "boundary": {
-            "it": "Riordina entries per chiave. Opzionale top-K. Pure compute.",
-            "en": "Reorders entries by a key, optionally keeping the top K. Pure computation.",
-        },
-    },
-    "group": {
-        "it": ["raggruppa", "aggrega-per", "partiziona-per"],
-        "en": ["group", "aggregate-by", "partition-by"],
-        "boundary": {
-            "it": "Divide una lista in sottoliste per valore di una chiave. Pure compute.",
-            "en": "Partitions one list into sublists by a field value. Pure computation.",
-        },
-    },
-    "merge": {
-        "it": ["unisci", "combina", "concatena"],
-        "en": ["merge", "combine", "concatenate"],
-        "boundary": {
-            "it": "Unisce più liste in una, senza chiavi e senza togliere righe uguali. Pure compute.",
-            "en": "Concatenates lists into one, without keys or removing equal rows. Pure computation.",
-        },
-    },
-    "classify": {
-        "it": ["classifica", "categorizza", "etichetta", "assegna-categoria"],
-        "en": ["classify", "categorize", "label", "assign-category"],
-        "boundary": {
-            "it": "Aggiunge un'etichetta a ogni entry secondo un criterio (LLM-augmented).",
-            "en": "Adds a label to every entry according to a criterion (LLM-augmented).",
-        },
-    },
-    "get": {
-        "it": ["ottieni", "dimmi", "dammi", "che-ora-e", "dove-sono", "metadati-di",
-                "leggi-stato", "elenca-processi", "snapshot"],
-        "en": ["get", "obtain", "tell-me", "give-me", "what-time", "where-am-i",
-                "metadata-of", "read-state", "list-processes", "snapshot"],
-        # DISGIUNZIONE (24/6): rimossi `scarica/download/fetch/richiedi-da-url/
-        # GET-http/leggi-questi-paths` → l'asse ratificato li assegna a `read`
-        # (fetch del CONTENUTO/body). Restavano qui per la vecchia doctrine
-        # "HTTP GET=get_urls", ora superata. Token sotto UN solo verbo (no
-        # contaminazione lessicale, no priming d'ordine nei prompt).
-        "boundary": {
-            "it": "Ottiene uno SNAPSHOT per IDENTIFICATORI NOTI (paths, signatures, lat/lon, pid) OPPURE snapshot completo del dominio (filtri accessori `user`/`pid`/`top=N`): metadata/attributi/scalare freschi, SENZA il corpo/contenuto. side_effect=fetch_metadata|none, economico, agnostico al formato. Input = identificatori DEGLI OGGETTI richiesti o nulla (=tutto), MAI un pattern di ricerca. L’identificatore del contenitore non identifica gli elementi da selezionare al suo interno: quella è una ricerca (find). NON read (read scarica il CORPO/contenuto: il JSON di una URL, il testo di un file → read) · NON find (find prende un pattern; get prende id o nulla) · NON filter (filter riduce una lista già in mano).",
-            "en": "Retrieve a SNAPSHOT for KNOWN identifiers (paths, signatures, lat/lon, pid) OR a whole-domain snapshot (accessory filters `user`/`pid`/`top=N`): fresh metadata/attributes/scalar, WITHOUT the content body. side_effect=fetch_metadata|none, cheap, format-agnostic. Input = identifiers OF THE REQUESTED OBJECTS or nothing (=all), NEVER a search pattern. A container identifier does not identify the members to select inside it: that is discovery (find). NOT read (read pulls the BODY/content: a URL's JSON, a file's text → read) · NOT find (find takes a pattern; get takes ids or nothing) · NOT filter (filter reduces a list already held).",
-        },
-    },
-    "set": {
-        "it": ["imposta", "configura", "set", "modifica-il-valore",
-               "chiudi", "riapri", "assegna", "etichetta", "cambia-stato"],
-        "en": ["set", "configure", "update-value",
-               "close", "reopen", "assign", "label", "change-state"],
-        "boundary": {
-            "it": "Upsert idempotente di STATO/labels/assignee/metadata di un'entità ESISTENTE (config locale O entità remota), per IDENTIFICATORE noto: il record resta vivo e modificabile, cambia un suo campo di stato. Es. «chiudi/riapri la issue» (state=closed/open), «assegna», «etichetta», impostare una config. side_effect=state_update, reversibile via diff/stato-precedente. NON delete (delete distrugge o termina/revoca l'entità: chiudere una issue conservata è set/issues, terminare una sessione browser è delete/sites) · NON change (change trasforma FORMA/contenuto: resize/convert/merge; set tocca STATO/labels, non i pixel/il corpo) · NON create (create fa un'entità NUOVA; set modifica una esistente).",
-            "en": "Idempotent upsert of STATE/labels/assignee/metadata of an EXISTING entity (local config OR remote entity), by KNOWN identifier: the record stays alive and editable, a status field changes. E.g. «close/reopen the issue» (state=closed/open), «assign», «label», set a config. side_effect=state_update, reversible via diff/prior-state. NOT delete (delete destroys or terminates/revokes the entity: closing a retained issue is set/issues, terminating a browser session is delete/sites) · NOT change (change transforms FORM/content: resize/convert/merge; set touches STATE/labels, not pixels/body) · NOT create (create makes a NEW entity; set modifies an existing one).",
-        },
-    },
-    "send": {
-        "it": ["invia", "manda", "mandami", "spedisci", "inoltra", "publica",
-               "notifica", "notificami", "avvisami", "scrivimi"],
-        "en": ["send", "deliver", "forward", "publish",
-               "email", "notify", "message", "post", "tell"],
-        "boundary": {
-            "it": "Side-effect remoto verso DESTINATARI o canali (mail SMTP, push, webhook, messaggio). NON l'upload di file/foto a un servizio di storage («carica su drive/photos» → write). Irreversibile.",
-            "en": "Remote side-effect towards RECIPIENTS or channels (SMTP mail, push, webhook, message). NOT uploading files/photos to a storage service (\"upload to drive/photos\" → write). Irreversible.",
-        },
-    },
-    "describe": {
-        "it": ["riassumi", "sintetizza", "descrivi", "punti-importanti", "panoramica"],
-        "en": ["describe", "summarize", "synthesize", "highlights", "overview"],
-        "boundary": {
-            "it": "Insight aggregato/condensato di una lista (LLM-augmented). Opposto di get.",
-            "en": "Produces an aggregated or condensed insight from a list (LLM-augmented). Unlike get, it interprets data already available.",
-        },
-    },
-    "render": {
-        "it": ["mostra", "fammi-vedere", "visualizza", "format-come"],
-        "en": ["render", "show", "display", "format-as"],
-        "boundary": {
-            "it": "Format di dati gia' disponibili (markdown/html/json). Non prende dati nuovi.",
-            "en": "Formats data that is already available (Markdown/HTML/JSON). It does not fetch new data.",
-        },
-    },
-    "extract": {
-        "it": ["scompatta", "decomprimi", "estrai-da-archivio", "unzip", "untar",
-               "estrai-record", "estrai-strutturati", "ricava-dati", "parsa"],
-        "en": ["extract", "unpack", "decompress", "unzip", "untar",
-               "extract-records", "structured-extract", "parse-out"],
-        "boundary": {
-            "it": "Tira fuori STRUTTURA incapsulata in un contenitore. Due usi (§2.2, allargato 3/6): (1) decompressione archivi zip/tar/gz → `extract_files`; (2) RECORD STRUTTURATI da testo NON strutturato (web, mail, pdf) → `extract_entries` (es. eventi {summary,start,end}, voci di spesa). NON: «estrai righe da un testo» = `filter` (filter_texts_lines); «estrai campi da entries GIÀ strutturate» = `get`; «estrai testo GREZZO da PDF/HTML» = `read` (read_files_pdf/html). Differenza con (2): qui il testo è libero e produci record TIPIZZATI nuovi, non selezioni/leggi.",
-            "en": "Extracts STRUCTURE encapsulated in a container. It has two uses: (1) decompressing zip/tar/gz archives → `extract_files`; (2) producing STRUCTURED RECORDS from unstructured text (web, mail, PDF) → `extract_entries`, such as events {summary,start,end} or expense items. NOT selecting text lines = `filter` (filter_texts_lines); NOT reading fields from already structured entries = `get`; NOT reading RAW text from PDF/HTML = `read` (read_files_pdf/html). In the second use, free text becomes new TYPED records rather than being merely selected or read.",
-        },
-    },
-    "compress": {
-        "it": ["comprimi", "archivia", "zippa", "gzippa", "crea-archivio"],
-        "en": ["compress", "archive", "zip", "gzip", "pack", "bundle"],
-        "boundary": {
-            "it": "Crea archivio compresso da file/dir.",
-            "en": "Creates a compressed archive from files/directories.",
-        },
-    },
-    "compute": {
-        "it": ["calcola", "valuta", "risolvi", "fai-il-conto", "somma", "calcola-l'hash",
-               "conta", "conteggia"],
-        "en": ["compute", "evaluate", "calculate", "eval-expression", "hash", "checksum",
-               "count", "tally"],
-        "boundary": {
-            "it": "Calcolo deterministico puro (math, eval, unit convert, hashing, conteggi). Nessun side-effect.",
-            "en": "Performs pure deterministic computation (math, evaluation, unit conversion, hashing, counting). No side effects.",
-        },
-    },
-    "compare": {
-        "it": ["confronta", "fai-diff", "differenza", "uguale?", "matcha?"],
-        "en": ["compare", "diff", "difference", "equals", "match", "identical"],
-        "boundary": {
-            "it": "Confronto fra due (o piu') entita' → relazione/diff/booleano.",
-            "en": "Compares two or more entities and produces a relationship, difference, or Boolean result.",
-        },
-    },
-    "change": {
-        "it": ["cambia", "modifica", "ridimensiona", "ridimensionare", "trasforma",
-                "converti", "ruota", "ritaglia", "normalizza", "rinomina-formato"],
-        "en": ["change", "modify", "resize", "transform", "convert", "rotate",
-                "crop", "normalize", "reformat"],
-        "boundary": {
-            "it": "Modifica FORMA/parametri/contenuto di un dato senza cambio di natura (resize, convert format, rotate, crop, merge di una PR). L'oggetto resta dello stesso tipo (un'immagine resta immagine: cambiano dimensione/pixel). NON set (set tocca STATO/labels/metadata, non la forma: «chiudi la issue»=set, non change) · NON compress (compress archivia in container) · NON render (render = format di OUTPUT).",
-            "en": "Modify the FORM/parameters/content of a datum without changing its nature (resize, convert format, rotate, crop, merge a PR). The object stays the same type (an image stays an image: size/pixels change). NOT set (set touches STATE/labels/metadata, not form: «close the issue»=set, not change) · NOT compress (compress archives into a container) · NOT render (render = OUTPUT format).",
-        },
-    },
-    "order": {
-        "it": ["materializza-ordinamento"],
-        "en": ["order", "materialize-order"],
-        "boundary": {
-            "it": "Materializza un ORDINE PERSISTENTE degli elementi di un corpus. Distinto da sort, che ordina una lista in memoria nel turno corrente. NON costruzione, aggiornamento o ricostruzione di un indice di ricerca: quelle operazioni sono create, con l'oggetto del dominio indicizzato.",
-            "en": "Materializes a PERSISTENT ORDER of the elements in a corpus. Unlike sort, which orders an in-memory list in the current turn. NOT building, updating or rebuilding a search index: those operations are create, with the object of the indexed domain.",
-        },
-    },
-    "share": {
-        "it": ["condividi", "concedi-accesso", "invita", "dai-permesso",
-                "rendi-pubblico", "rendi-accessibile"],
-        "en": ["share", "grant-access", "give-permission", "invite-to",
-                "make-public", "make-accessible"],
-        "boundary": {
-            "it": "OUTBOUND CONSENT (ADR 0128): grant access a una risorsa senza spostarla o duplicarla. Crea un permission/ACL grant remoto sull'entita' identificata da `id`/`ids`. Distinto da `send` (outbound copy o notifica: il destinatario riceve un OGGETTO, es. una mail) e da `set` (upsert idempotente di valori/labels/metadata interni al record). Esempio: condividere un Drive file con un utente = share_files (l'entita' resta nel proprio drive, il destinatario riceve solo un permesso di lettura/scrittura). Reversibile via revoke (`delete_<obj>_permissions_by_id` 5° reverse_pattern §2.3).",
-            "en": "OUTBOUND CONSENT (ADR 0128): grants access to a resource without moving or duplicating it. Creates a remote permission/ACL grant on the entity identified by `id`/`ids`. Unlike `send` (outbound copy or notification, where the recipient receives an OBJECT such as an email) and unlike `set` (idempotent upsert of values, labels, or metadata inside the record). For example, sharing a Drive file with a user = share_files: the entity remains in its drive and the recipient receives only read/write permission. Reversible by revocation (`delete_<obj>_permissions_by_id`, fifth reverse_pattern in §2.3).",
-        },
-    },
-    "open": {
-        "it": ["apri-il-sito", "apri-la-sessione", "vai-sul-sito", "apri-il-portale"],
-        "en": ["open-site", "open-session", "go-to-site", "open-portal"],
-        "boundary": {
-            "it": "Apre una SESSIONE browser persistente e autenticabile su un sito (dominio `sites`, spec F1): un contesto con cookie/stato pronto per login e lettura. NON read (read_urls_html legge una pagina PUBBLICA senza stato) · NON get (get_urls = fetch HTTP singolo). Il session_id e' interno, cablato via from_step.",
-            "en": "Opens a persistent, authenticatable browser SESSION on a website (`sites` domain, F1): a stateful/cookie context ready for login and reading. NOT read (read_urls_html reads a PUBLIC stateless page) · NOT get (get_urls = single HTTP fetch). The session_id is internal, wired via from_step.",
-        },
-    },
-    "login": {
-        "it": ["accedi", "fai-il-login", "autenticati", "entra-nel-sito", "logga"],
-        "en": ["login", "log-in", "sign-in", "authenticate"],
-        "boundary": {
-            "it": "Autentica una SESSIONE `sites` con le credenziali cifrate GIA' salvate nel vault: il BROKER inietta il segreto (l'agente/planner non lo vede mai, §3.2). NON get_inputs (raccolta interattiva di valori dall'utente) · NON set_credentials (salvataggio metadata della credenziale). Usa credenziali gia' presenti; se assenti, fallisce onestamente.",
-            "en": "Authenticates a `sites` SESSION with the encrypted credentials ALREADY stored in the vault: the BROKER injects the secret (the agent/planner never sees it, §3.2). NOT get_inputs (interactive value collection from the user) · NOT set_credentials (storing credential metadata). Uses already-stored credentials; if absent, fails honestly.",
-        },
-    },
-    "act": {
-        "it": ["compi-azione", "agisci-sul-sito", "clicca", "compila-e-invia"],
-        "en": ["act", "do-action", "click", "fill-and-submit"],
-        "boundary": {
-            "it": "Compie un'AZIONE su una sessione `sites` autenticata (click/compila/invia — F2). Le azioni sensibili (submit/POST/navigazione) passano da un gate di approvazione umana BATCH (§4.2). NON change (trasforma la FORMA di un dato) · NON send (destinatari umani). Solo F2.",
-            "en": "Performs an ACTION on an authenticated `sites` session (click/fill/submit — F2). Sensitive actions (submit/POST/navigation) go through a BATCH human-approval gate (§4.2). NOT change (transforms a datum's FORM) · NOT send (human recipients). F2 only.",
-        },
-    },
-    "install": {
-        "it": ["installa", "installare", "metti-su", "aggiungi-il-programma",
-               "scarica-e-installa", "disinstalla", "rimuovi-il-programma"],
-        "en": ["install", "set-up", "add-the-program", "uninstall",
-               "remove-the-program"],
-        "boundary": {
-            "it": "Mette o toglie SOFTWARE su una macchina tramite il suo gestore di pacchetti (winget su Windows, apt/dnf su Linux). Input = identificativo del pacchetto, mai una riga di comando. La DISINSTALLAZIONE e' lo stesso verbo con la direzione negli argomenti, non un verbo diverso. NON create (fa nascere un oggetto nostro: file, cartella, evento) · NON write (scrive contenuto in un file) · NON get (scarica e basta, senza installare: get_urls) · NON admin (esegue un comando qualunque). «Controlla se X e' installato» NON e' install: e' find_packages.",
-            "en": "Puts SOFTWARE on a machine or takes it off, through the machine's package manager (winget on Windows, apt/dnf on Linux). Input = a package identifier, never a command line. UNINSTALLING is the same verb with the direction in the arguments, not a different verb. NOT create (brings one of our own objects into being: file, directory, event) · NOT write (writes content into a file) · NOT get (downloads only, without installing: get_urls) · NOT admin (runs an arbitrary command). «Check whether X is installed» is NOT install: that is find_packages.",
-        },
-    },
-    "run": {
-        "it": ["avvia", "avviare", "lancia-programma", "esegui-programma",
-               "fai-partire"],
-        "en": ["run", "start", "launch", "run-program", "start-program",
-               "launch-program"],
-        "boundary": {
-            "it": "Avvia SOFTWARE GIA' INSTALLATO su un dispositivo tramite l'identificativo registrato del pacchetto e produce un processo. Un nome umano viene prima risolto dalla sorgente software del dispositivo; ambiguita' o assenza non autorizzano supposizioni. NON open (apre una sessione browser persistente del dominio sites) · NON install (aggiunge o rimuove software) · NON admin (esegue comandi arbitrari) · NON create (crea oggetti del dominio). Non accetta path, righe di comando o script.",
-            "en": "Starts ALREADY-INSTALLED SOFTWARE on a device through its registered package identifier and produces a process. A human name is first resolved against the device software source; ambiguity or absence never permits guessing. NOT open (opens a persistent browser session in the sites domain) · NOT install (adds or removes software) · NOT admin (runs arbitrary commands) · NOT create (creates domain objects). It does not accept paths, command lines, or scripts.",
-        },
-    },
-    "organize": {
-        "it": ["organizza", "organizzare", "riorganizza", "riorganizzare",
-               "sistema-i-file"],
-        "en": ["organize", "organise", "reorganize", "reorganise",
-               "arrange-files"],
-        "boundary": {
-            "it": "Applica a un corpus una politica persistente di organizzazione: scopre gli elementi, li classifica e materializza la disposizione risultante. NON move (trasferisce elementi gia' individuati verso destinazioni gia' definite) · NON sort/group (riordinano o raggruppano entries in memoria) · NON classify (assegna categorie senza materializzare la disposizione del filesystem) · NON order (costruisce un indice persistente per query future).",
-            "en": "Applies a persistent organization policy to a corpus: discovers items, classifies them, and materializes the resulting arrangement. NOT move (transfers already identified items to already defined destinations) · NOT sort/group (reorder or group in-memory entries) · NOT classify (assigns categories without materializing a filesystem arrangement) · NOT order (builds a persistent index for future queries).",
-        },
-    },
-}
-
 # NB: `check`/`verifica` NON e' verbo canonico — sussunto da `find`. Una
 # query come "controlla se ffmpeg e' installato" si mappa a
 # `find_packages(packages=['ffmpeg'])`. Dal 17/8/2026 la risposta e' una
@@ -1133,12 +844,15 @@ def canonical_object(token: str | None) -> str | None:
     """
     if not token:
         return None
-    t = str(token).lower().strip()
-    if t in OBJECTS:
-        return t
+    t = str(token).casefold().strip()
+    concept = "routing.object_synonym"
     try:
+        from detection_lexicon import native_ready_mapping
         from detection_lexicon_seed_routing import native_manual_mapping
-        aliases = native_manual_mapping("routing.object_synonym")
+        aliases = native_manual_mapping(concept)
+        if not aliases:
+            english = native_ready_mapping(concept, require_manual=True, language="en")
+            return t if t in english.get(t, ()) else None
     except Exception:
         return None
     owners = {
@@ -1148,9 +862,7 @@ def canonical_object(token: str | None) -> str | None:
     }
     if len(owners) != sum(len(forms) for forms in aliases.values()):
         return None
-    if t in owners:
-        return owners[t]
-    return None
+    return owners.get(t)
 
 
 def detect_implicit_actions(query: str,
@@ -1396,29 +1108,6 @@ def render_action_categories_block() -> str:
     return "\n".join(lines)
 
 
-def action_seed_languages() -> tuple[str, ...]:
-    """Lingue editoriali presenti per *tutte* le risorse action del seed.
-
-    Non e' il registro delle lingue operative: serve solo a verificare e
-    distribuire la baseline. L'insieme e' derivato dai dati, mai enumerato.
-    """
-    if not ACTIONS:
-        return ()
-    first = ACTION_MAPPING.get(ACTIONS[0], {})
-    ordered = [key for key in first if key != "boundary"]
-    return tuple(
-        lang for lang in ordered
-        if all(
-            isinstance(ACTION_MAPPING.get(action, {}).get(lang), list)
-            and isinstance(
-                ACTION_MAPPING.get(action, {}).get("boundary", {}).get(lang),
-                str,
-            )
-            for action in ACTIONS
-        )
-    )
-
-
 def action_boundary_key(action: str) -> str:
     """Chiave i18n stabile del confine semantico di un'azione canonica."""
     if action not in ACTIONS:
@@ -1426,17 +1115,13 @@ def action_boundary_key(action: str) -> str:
     return f"{ACTION_BOUNDARY_KEY_PREFIX}{action.upper()}_BOUNDARY"
 
 
-def _seed_action_surfaces(lang: str) -> dict[str, list[str]]:
-    """Fallback distribuito, usato solo se il catalogo non e' disponibile."""
-    import i18n as _i18n
+def _action_surfaces(candidate: dict, lang: str) -> dict[str, list[str]]:
+    import detection_lexicon as _dl
 
-    for candidate in _i18n.language_chain(lang):
-        if candidate in action_seed_languages():
-            return {
-                action: list(ACTION_MAPPING[action][candidate])
-                for action in ACTIONS
-            }
-    return {}
+    validation = _dl.validate_mapping_payload(dict.fromkeys(ACTIONS), candidate)
+    if not validation["ok"]:
+        raise RuntimeError(f"missing or invalid detection resource {ACTION_SURFACES_CONCEPT} ({lang})")
+    return validation["mapping"]
 
 
 def action_surface_mapping(lang: str | None = None, *, fallback: bool = True,
@@ -1446,49 +1131,17 @@ def action_surface_mapping(lang: str | None = None, *, fallback: bool = True,
     import i18n as _i18n
 
     requested = _i18n.normalize_language(lang) or _i18n.current_lang()
-    source = _seed_action_surfaces(requested)
     candidate = _dl.mapping_for_language(
-        ACTION_SURFACES_CONCEPT,
-        requested,
-        fallback=fallback,
-        ready_only=ready_only,
+        ACTION_SURFACES_CONCEPT, requested, fallback=fallback, ready_only=ready_only,
     )
-    validation = _dl.validate_mapping_payload(source, candidate)
-    if validation["ok"]:
-        return validation["mapping"]
-    return source if fallback else {}
+    return _action_surfaces(candidate, requested)
 
 
 def action_recognition_mapping() -> dict[str, list[str]]:
-    """Superfici additive per il riconoscimento nella lingua del turno.
-
-    A differenza del renderer monolingue, il riconoscitore conserva anche le
-    forme seed come prestiti/compatibilita', seguendo la semantica additiva
-    centrale del detection lexicon. Se il DB non e' ancora aggiornabile al
-    primo boot, la stessa union viene ricostruita dai seed editoriali.
-    """
+    """Superfici additive del lessico per il riconoscimento durante il turno."""
     import detection_lexicon as _dl
 
-    seed_union = {action: [] for action in ACTIONS}
-    for lang in action_seed_languages():
-        for action in ACTIONS:
-            for surface in ACTION_MAPPING[action][lang]:
-                if surface not in seed_union[action]:
-                    seed_union[action].append(surface)
-    candidate = _dl.mapping(ACTION_SURFACES_CONCEPT)
-    validation = _dl.validate_mapping_payload(seed_union, candidate)
-    return validation["mapping"] if validation["ok"] else seed_union
-
-
-def _seed_boundary(action: str, lang: str) -> str:
-    import i18n as _i18n
-
-    seed = ACTION_MAPPING[action]["boundary"]
-    for candidate in _i18n.language_chain(lang):
-        text = seed.get(candidate)
-        if text:
-            return text
-    return ""
+    return _action_surfaces(_dl.mapping(ACTION_SURFACES_CONCEPT), _dl.current_lang())
 
 
 def action_boundary(action: str, lang: str | None = None, *,
@@ -1497,13 +1150,14 @@ def action_boundary(action: str, lang: str | None = None, *,
     import i18n as _i18n
 
     requested = _i18n.normalize_language(lang) or _i18n.current_lang()
+    key = action_boundary_key(action)
     resource = _i18n.resource_for_language(
-        action_boundary_key(action), requested,
+        key, requested,
         fallback=fallback, ready_only=ready_only,
     )
-    if resource:
-        return str(resource["text"])
-    return _seed_boundary(action, requested) if fallback else ""
+    if not resource:
+        raise RuntimeError(f"missing catalog resource {key} ({requested})")
+    return str(resource["text"])
 
 
 def action_vocabulary_coverage(lang: str) -> dict:
@@ -1514,12 +1168,11 @@ def action_vocabulary_coverage(lang: str) -> dict:
     requested = _i18n.normalize_language(lang)
     if not requested:
         return {"lang": str(lang), "ok": False, "error": "invalid_language"}
-    source = _seed_action_surfaces(requested)
     surface_resource = _dl.resource_for_language(
         ACTION_SURFACES_CONCEPT, requested, fallback=False, ready_only=True,
     )
     candidate = surface_resource["payload"] if surface_resource else None
-    validation = _dl.validate_mapping_payload(source, candidate)
+    validation = _dl.validate_mapping_payload(dict.fromkeys(ACTIONS), candidate)
     missing_boundaries: list[str] = []
     for action in ACTIONS:
         if not _i18n.resource_for_language(

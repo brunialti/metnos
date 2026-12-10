@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
 """Sincronizza i confini action e object nel seed i18n distribuito.
 
-I sorgenti editoriali sono ``vocab.ACTION_MAPPING`` e le definizioni qui sotto; il runtime legge solo
-chiavi versionate dal catalogo. Lo storico degli hash permette agli upgrade di
-aggiornare una vecchia baseline senza sovrascrivere revisioni locali.
+I confini delle azioni hanno come sorgente il seme SQLite distribuito.
+Questo script li verifica nel seme o li copia in un altro database con --db.
+Le definizioni degli oggetti si aggiornano qui. Lo storico degli hash conserva
+le revisioni note agli upgrade.
 """
 from __future__ import annotations
 
 import argparse
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runtime"))
+SEED_DB = ROOT / "install" / "data" / "i18n_seed.sqlite"
 
 import i18n  # noqa: E402
 from vocab import (  # noqa: E402
     ACTIONS,
     ACTION_BOUNDARY_KEY_PREFIX,
-    ACTION_MAPPING,
     action_boundary_key,
-    action_seed_languages,
 )
 
 
@@ -41,7 +42,32 @@ OBJECT_DEFINITIONS = {
 }
 
 
+def _action_translations(keys: set[str]) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    with closing(sqlite3.connect(SEED_DB.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT key, lang, text, source_lang FROM i18n "
+            "WHERE key LIKE ? AND needs_translation=0 AND trim(text)<>''",
+            (f"{ACTION_BOUNDARY_KEY_PREFIX}%_BOUNDARY",),
+        ).fetchall()
+    translations: dict[str, dict[str, str]] = {key: {} for key in keys}
+    source_languages: dict[str, str] = {}
+    for key, lang, text, source_lang in rows:
+        if key in keys:
+            translations[key][lang] = text
+            if source_lang is None:
+                source_languages[key] = lang
+    languages = {lang for entries in translations.values() for lang in entries}
+    for key in sorted(keys):
+        if key not in source_languages or translations[key].keys() != languages:
+            raise RuntimeError(f"incomplete action boundary in {SEED_DB}: {key}")
+    return translations, source_languages
+
+
 def sync(path: Path) -> tuple[int, int]:
+    path = path.resolve()
+    keys = [action_boundary_key(action) for action in ACTIONS]
+    expected = set(keys)
+    action_translations, source_languages = _action_translations(expected)
     i18n.DB_PATH = path
     i18n._SEED_DB_PATH = path
     i18n._conn = None
@@ -51,7 +77,6 @@ def sync(path: Path) -> tuple[int, int]:
         "key TEXT NOT NULL, lang TEXT NOT NULL, version_hash TEXT NOT NULL, "
         "PRIMARY KEY (key, lang, version_hash))"
     )
-    expected = {action_boundary_key(action) for action in ACTIONS}
     existing = {
         row[0] for row in conn.execute(
             "SELECT DISTINCT key FROM i18n WHERE key LIKE ?",
@@ -67,29 +92,21 @@ def sync(path: Path) -> tuple[int, int]:
             stale,
         )
 
-    languages = action_seed_languages()
-    if not languages:
-        raise RuntimeError("action vocabulary has no complete seed language")
     written = 0
-    for action in ACTIONS:
-        key = action_boundary_key(action)
-        for lang, old_text in conn.execute(
-            "SELECT lang, text FROM i18n WHERE key=? AND text IS NOT NULL",
-            (key,),
-        ).fetchall():
-            conn.execute(
-                "INSERT OR IGNORE INTO i18n_seed_history"
-                "(key,lang,version_hash) VALUES (?,?,?)",
-                (key, lang, i18n._sha256_full(old_text)),
-            )
-        translations = {
-            lang: ACTION_MAPPING[action]["boundary"][lang]
-            for lang in languages
-        }
-        i18n.set_catalog_translations(
-            key, translations, source_lang=languages[0],
-        )
-        written += len(translations)
+    if path != SEED_DB:
+        for key in keys:
+            for lang, old_text in conn.execute(
+                "SELECT lang, text FROM i18n WHERE key=? AND text IS NOT NULL",
+                (key,),
+            ).fetchall():
+                conn.execute(
+                    "INSERT OR IGNORE INTO i18n_seed_history"
+                    "(key,lang,version_hash) VALUES (?,?,?)",
+                    (key, lang, i18n._sha256_full(old_text)),
+                )
+            translations = action_translations[key]
+            i18n.set_catalog_translations(key, translations, source_lang=source_languages[key])
+            written += len(translations)
     for obj, translations in OBJECT_DEFINITIONS.items():
         i18n.set_catalog_translations(
             f"VOCAB_OBJECT_{obj.upper()}_BOUNDARY", translations,
@@ -105,11 +122,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--db", type=Path,
-        default=ROOT / "install" / "data" / "i18n_seed.sqlite",
+        default=SEED_DB,
     )
     args = parser.parse_args()
     written, removed = sync(args.db.resolve())
-    print(f"action boundary rows synchronized={written}; stale removed={removed}")
+    print(f"vocabulary boundary rows synchronized={written}; stale action keys removed={removed}")
 
 
 if __name__ == "__main__":

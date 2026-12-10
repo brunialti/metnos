@@ -82,6 +82,23 @@ def register_all() -> None:
         it=["file", "documento", "documenti"],
         en=["file", "files", "document", "documents"],
     )
+    file_formats = {
+        "py": ["python"], "js": ["javascript"], "ts": ["typescript"],
+        "md": ["markdown"], "go": ["golang"], "rs": ["rust"], "rb": ["ruby"],
+        "java": ["java"], "kt": ["kotlin"], "swift": ["swift"],
+        "sh": ["shell", "bash"], "ps1": ["powershell"], "yaml": ["yaml"],
+        "json": ["json"], "toml": ["toml"], "html": ["html"], "css": ["css"],
+        "cs": ["csharp"], "cpp": ["cpp"], "h": ["header"], "pl": ["perl"],
+        "php": ["php"], "scala": ["scala"], "ex": ["elixir"], "hs": ["haskell"],
+        "lua": ["lua"], "sql": ["sql"], "txt": ["text"], "csv": ["csv"],
+        "xml": ["xml"],
+    }
+    register(
+        "args.file_format", "mapping", match_mode="word",
+        review_policy="manual",
+        it=file_formats,
+        en=file_formats,
+    )
     register(
         "args.file_extension_clause", "regex", match_mode="word",
         review_policy="manual",

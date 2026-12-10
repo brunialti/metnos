@@ -41,6 +41,7 @@ import json
 import logging
 import re
 import sqlite3
+import unicodedata
 import threading
 from collections.abc import Mapping
 from functools import wraps
@@ -905,12 +906,13 @@ def native_ready_patterns(
 def native_ready_mapping(
     concept: str, *, require_manual: bool = False,
     include_reviewed_baselines: bool = False,
+    language: str | None = None,
 ) -> dict[str, list[str]]:
     """Exact-language mapping after provenance, shape and policy checks."""
     start_data_version = _sync_cache_data_version()
     if start_data_version is None:
         return {}
-    active = current_lang()
+    active = current_lang() if language is None else language
     if not native_resource_status(concept, active)["ok"]:
         return {}
     resource = resource_for_language(
@@ -1264,6 +1266,22 @@ def forms(concept: str) -> list[str]:
         return []
     payload = res[2]
     return list(payload) if isinstance(payload, list) else []
+
+
+def question_ending(text: str) -> bool | None:
+    """Read the trailing punctuation using the active writing convention."""
+    marks = {
+        unicodedata.normalize("NFKC", form)
+        for form in native_ready_forms("parser.writing.question_mark", require_manual=True)
+    }
+    if not marks:
+        return None
+    for char in reversed(unicodedata.normalize("NFKC", text)):
+        if char in marks:
+            return True
+        if not (char.isspace() or unicodedata.category(char).startswith(("P", "S"))):
+            break
+    return False
 
 
 def phrase_before(concept: str, text: str, end: int) -> tuple[int, int] | None:

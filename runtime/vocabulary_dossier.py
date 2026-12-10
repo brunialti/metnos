@@ -79,9 +79,9 @@ def classify(word: str, affinities: dict[str, Iterable[str]] | None = None) -> d
             return {"word": word, "verdict": "exists", "term": word, "kind": kind}
     if word in FORBIDDEN_BY_NAMING_RULES:
         return {"word": word, "verdict": "forbidden"}
-    for verb, mapping in vocab.ACTION_MAPPING.items():
-        forms = {str(form).lower() for language in ("it", "en") for form in mapping.get(language, ())}
-        if word in forms:
+    action_surfaces = vocab.action_recognition_mapping()
+    for verb in vocab.ACTIONS:
+        if any(word == form.lower() for form in action_surfaces[verb]):
             return {"word": word, "verdict": "synonym", "term": verb}
     for obj, words in object_hint_mapping().items():
         if word in {str(form).lower() for form in words}:

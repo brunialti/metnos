@@ -20,8 +20,6 @@ from __future__ import annotations
 
 import detection_lexicon as _dl
 from vocab import (  # identita' canoniche = vocabolario (SoT unica)
-    ACTIONS,
-    ACTION_MAPPING,
     ACTION_SURFACES_CONCEPT,
     PROVIDER_SUFFIXES,
 )
@@ -283,8 +281,147 @@ def register_all() -> None:
         ACTION_SURFACES_CONCEPT,
         "mapping",
         match_mode="word",
-        it={action: list(ACTION_MAPPING[action]["it"]) for action in ACTIONS},
-        en={action: list(ACTION_MAPPING[action]["en"]) for action in ACTIONS},
+        it={
+            "read": [
+                "leggi", "apri", "visualizza", "mostra-il-contenuto", "conta-occorrenze-in",
+                "scarica-contenuto", "richiedi-da-url",
+            ],
+            "write": [
+                "scrivi", "salva", "sostituisci-il-contenuto", "sovrascrivi", "carica",
+                "caricare",
+            ],
+            "move": ["sposta", "rinomina", "muovi", "cambia-estensione", "sposta-in"],
+            "delete": ["cancella", "elimina", "rimuovi", "butta-via", "chiudi"],
+            "create": [
+                "crea-cartella", "crea-dir", "nuova-directory", "mkdir", "costruisci-indice",
+                "crea-indice", "indicizza", "reindicizza", "rebuilda-indice",
+                "ricostruisci-indice", "prepara-ricerca", "aggiorna-indice",
+            ],
+            "find": [
+                "trova", "cerca", "cerca-per-nome", "cerca-pattern", "localizza",
+                "cerca-i-file-che", "cerca-un-pacchetto", "cerca-un-luogo",
+                "cerca-foto-simili", "cerca-volti", "ricerca-semantica",
+            ],
+            "list": ["elenca", "lista", "mostra-il-contenuto-di", "dammi-l'elenco-di"],
+            "filter": [
+                "filtra", "tieni", "scarta", "escludi", "seleziona", "subset", "estrai-righe",
+                "estrai-da-testo",
+            ],
+            "sort": ["ordina", "classifica", "top", "primi", "ultimi"],
+            "group": ["raggruppa", "aggrega-per", "partiziona-per"],
+            "classify": ["classifica", "categorizza", "etichetta", "assegna-categoria"],
+            "get": [
+                "ottieni", "dimmi", "dammi", "che-ora-e", "dove-sono", "metadati-di",
+                "leggi-stato", "elenca-processi", "snapshot",
+            ],
+            "set": [
+                "imposta", "configura", "set", "modifica-il-valore", "chiudi", "riapri",
+                "assegna", "etichetta", "cambia-stato",
+            ],
+            "send": [
+                "invia", "manda", "mandami", "spedisci", "inoltra", "publica", "notifica",
+                "notificami", "avvisami", "scrivimi",
+            ],
+            "describe": ["riassumi", "sintetizza", "descrivi", "punti-importanti", "panoramica"],
+            "render": ["mostra", "fammi-vedere", "visualizza", "format-come"],
+            "extract": [
+                "scompatta", "decomprimi", "estrai-da-archivio", "unzip", "untar",
+                "estrai-record", "estrai-strutturati", "ricava-dati", "parsa",
+            ],
+            "compress": ["comprimi", "archivia", "zippa", "gzippa", "crea-archivio"],
+            "compute": [
+                "calcola", "valuta", "risolvi", "fai-il-conto", "somma", "calcola-l'hash",
+                "conta", "conteggia",
+            ],
+            "compare": ["confronta", "fai-diff", "differenza", "uguale?", "matcha?"],
+            "change": [
+                "cambia", "modifica", "ridimensiona", "ridimensionare", "trasforma",
+                "converti", "ruota", "ritaglia", "normalizza", "rinomina-formato",
+            ],
+            "order": ["materializza-ordinamento"],
+            "share": [
+                "condividi", "concedi-accesso", "invita", "dai-permesso", "rendi-pubblico",
+                "rendi-accessibile",
+            ],
+            "open": ["apri-il-sito", "apri-la-sessione", "vai-sul-sito", "apri-il-portale"],
+            "login": ["accedi", "fai-il-login", "autenticati", "entra-nel-sito", "logga"],
+            "act": ["compi-azione", "agisci-sul-sito", "clicca", "compila-e-invia"],
+            "install": [
+                "installa", "installare", "metti-su", "aggiungi-il-programma",
+                "scarica-e-installa", "disinstalla", "rimuovi-il-programma",
+            ],
+            "run": ["avvia", "avviare", "lancia-programma", "esegui-programma", "fai-partire"],
+            "organize": [
+                "organizza", "organizzare", "riorganizza", "riorganizzare", "sistema-i-file",
+            ],
+            "merge": ["unisci", "combina", "concatena"],
+        },
+        en={
+            "read": [
+                "read", "open", "view", "show-contents", "count-occurrences-in",
+                "download-content", "fetch-from-url",
+            ],
+            "write": ["write", "save", "replace-contents", "overwrite", "persist", "upload"],
+            "move": ["move", "rename", "relocate", "change-extension"],
+            "delete": ["delete", "remove", "erase", "drop", "discard", "close"],
+            "create": [
+                "create-folder", "create-directory", "mkdir", "make-dir", "build-index",
+                "create-index", "index", "reindex", "rebuild-index", "prepare-search",
+                "refresh-index", "update-index",
+            ],
+            "find": [
+                "find", "locate", "search", "search-by-name", "search-pattern", "glob",
+                "lookup-by-pattern", "semantic-search", "find-similar-photos", "search-faces",
+            ],
+            "list": ["list", "enumerate", "show-contents-of", "ls"],
+            "filter": [
+                "filter", "keep", "discard", "exclude", "select", "subset", "extract-lines",
+                "extract-from-text",
+            ],
+            "sort": ["sort", "rank", "order", "top", "first", "last"],
+            "group": ["group", "aggregate-by", "partition-by"],
+            "classify": ["classify", "categorize", "label", "assign-category"],
+            "get": [
+                "get", "obtain", "tell-me", "give-me", "what-time", "where-am-i",
+                "metadata-of", "read-state", "list-processes", "snapshot",
+            ],
+            "set": [
+                "set", "configure", "update-value", "close", "reopen", "assign", "label",
+                "change-state",
+            ],
+            "send": [
+                "send", "deliver", "forward", "publish", "email", "notify", "message", "post",
+                "tell",
+            ],
+            "describe": ["describe", "summarize", "synthesize", "highlights", "overview"],
+            "render": ["render", "show", "display", "format-as"],
+            "extract": [
+                "extract", "unpack", "decompress", "unzip", "untar", "extract-records",
+                "structured-extract", "parse-out",
+            ],
+            "compress": ["compress", "archive", "zip", "gzip", "pack", "bundle"],
+            "compute": [
+                "compute", "evaluate", "calculate", "eval-expression", "hash", "checksum",
+                "count", "tally",
+            ],
+            "compare": ["compare", "diff", "difference", "equals", "match", "identical"],
+            "change": [
+                "change", "modify", "resize", "transform", "convert", "rotate", "crop",
+                "normalize", "reformat",
+            ],
+            "order": ["order", "materialize-order"],
+            "share": [
+                "share", "grant-access", "give-permission", "invite-to", "make-public",
+                "make-accessible",
+            ],
+            "open": ["open-site", "open-session", "go-to-site", "open-portal"],
+            "login": ["login", "log-in", "sign-in", "authenticate"],
+            "act": ["act", "do-action", "click", "fill-and-submit"],
+            "install": ["install", "set-up", "add-the-program", "uninstall", "remove-the-program"],
+            "run": ["run", "start", "launch", "run-program", "start-program", "launch-program"],
+            "organize": ["organize", "organise", "reorganize", "reorganise", "arrange-files"],
+            "merge": ["merge", "combine", "concatenate"],
+        },
     )
 
     # ── PREFILTER: residuo lessicale RM-0005 F6 ───────────────────────

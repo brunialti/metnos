@@ -2788,6 +2788,9 @@ def _process_resume_planner_with_dialog_values(
     # a failure when the engine produces no result.
     try:
         import agent_runtime
+        from i18n import current_lang
+        from prompt_loader import get as get_prompt
+
         # `get_inputs` is intentionally removed from executable seed steps so
         # it cannot shift `${stepN}` references.  Preserve its authoritative
         # values in the continuation request instead: otherwise the proposer
@@ -2799,9 +2802,8 @@ def _process_resume_planner_with_dialog_values(
         values_note = _json.dumps(
             dict(values or {}), ensure_ascii=False, sort_keys=True)
         resumed_query = (
-            original_query
-            + "\n\nDIALOG VALUES ALREADY COLLECTED; do not ask again: "
-            + values_note
+            original_query + "\n\n"
+            + get_prompt("planner_resume_dialog_values", current_lang(), values_note=values_note).strip()
         )
         new_log = agent_runtime.run_turn(
             resumed_query,
