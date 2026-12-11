@@ -168,12 +168,16 @@ contents or modify files. If access is unavailable, the grant is not saved.
 Opening the page also checks active grants: a resource that has become
 inaccessible appears as <strong>Unavailable</strong> and can still be revoked.</p>
 
-<p>The main service applies the grants belonging to the Metnos account that
-requested the operation. For files outside the service's private workspaces,
-the installed configuration uses a local component running as the ordinary
-operating-system user fixed during installation. Selecting a Metnos account does not change
-that identity or grant access to other accounts. The component performs only
-filesystem operations authorized by the main service.</p>
+<p>The main service checks the requesting account's current grants at each
+tool invocation. A local file reader can open paths supplied by the user or
+returned by an earlier step. It sees a granted folder as a whole, read-only,
+when its grant is recursive and the folder contains no reserved roots,
+excluded branches or other accounts' workspaces. A folder that cannot be
+shown whole is reported separately from a missing permission or missing file.</p>
+
+<p>Closed filesystem operations use a local component running as the ordinary
+operating-system user fixed during installation. The component performs only
+operations authorized by the main service, including writes to granted folders.</p>
 
 <p>For a paired PC, <strong>Devices &rsaquo; Permissions</strong> manages grants
 for that device and its owner. A grant distinguishes files from folders,

@@ -28,10 +28,10 @@ def _values(raw) -> list[str]:
             if isinstance(value, str) and value.strip()]
 
 
-def _resolved(path: str) -> Path:
+def _resolved(path: str, working_directory: Path | None = None) -> Path:
     candidate = Path(os.path.expanduser(path))
     if not candidate.is_absolute():
-        candidate = Path.cwd() / candidate
+        candidate = (working_directory or Path.cwd()) / candidate
     # strict=False resolves every existing symlink component and normalizes
     # ``..`` without requiring a not-yet-created destination to exist.
     return candidate.resolve(strict=False)
@@ -100,7 +100,10 @@ def check_invocation_scope(executor, args, *, actor: str = "host") -> str | None
     return denial[0] if denial else None
 
 
-def scope_denial(executor, args, *, actor: str = "host") -> tuple[str, str] | None:
+def scope_denial(executor, args, *, actor: str = "host",
+                 read_roots: tuple[Path, ...] = (),
+                 read_directory: Path | None = None,
+                 check_read: bool = True) -> tuple[str, str] | None:
     """The denial reason and the path value as the caller gave it (the one
     the person can recognise), or ``None`` when the preflight passes.
 
@@ -130,27 +133,26 @@ def scope_denial(executor, args, *, actor: str = "host") -> tuple[str, str] | No
         name = capability.get("name") or ""
         if not name.startswith("fs:"):
             continue
+        if name == "fs:read" and not check_read:
+            continue
         annotated = any(capability.get(key) for key in _ANNOTATIONS)
         if not annotated:
             continue
         hints = capability.get("hint") or []
         scope, excludes = effective_hints(actor or "host", name, hints)
-        for field in capability.get("path_args") or []:
-            for raw in _values(args.get(field)):
-                candidate = _resolved(raw)
-                if not any(_within(candidate, hint) for hint in scope):
-                    return (f"outside allowed scope: {candidate} is not "
-                            f"authorized by {name}"), raw
-                if any(_within(candidate, hint) for hint in excludes):
-                    return (f"outside allowed scope: {candidate} is excluded "
-                            f"from {name}"), raw
-        for field in capability.get("parent_path_args") or []:
-            for raw in _values(args.get(field)):
-                candidate = _resolved(raw).parent
-                if not any(_within(candidate, hint) for hint in scope):
-                    return (f"outside allowed scope: {candidate} is not "
-                            f"authorized by {name}"), raw
-                if any(_within(candidate, hint) for hint in excludes):
-                    return (f"outside allowed scope: {candidate} is excluded "
-                            f"from {name}"), raw
+        directory = read_directory if name == "fs:read" else None
+        for annotation in _ANNOTATIONS:
+            for field in capability.get(annotation) or []:
+                for raw in _values(args.get(field)):
+                    candidate = _resolved(raw, directory)
+                    if annotation == "parent_path_args":
+                        candidate = candidate.parent
+                    granted_read = name == "fs:read" and any(
+                        candidate.is_relative_to(root) for root in read_roots)
+                    if not granted_read and not any(_within(candidate, hint) for hint in scope):
+                        return (f"outside allowed scope: {candidate} is not "
+                                f"authorized by {name}"), raw
+                    if any(_within(candidate, hint) for hint in excludes):
+                        return (f"outside allowed scope: {candidate} is excluded "
+                                f"from {name}"), raw
     return None

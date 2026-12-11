@@ -177,12 +177,17 @@ la concessione non viene salvata. All'apertura della pagina vengono verificati
 anche gli accessi attivi: una risorsa divenuta inaccessibile appare come
 <strong>Non disponibile</strong> e resta possibile revocarla.</p>
 
-<p>Il servizio principale applica le concessioni dell'account Metnos che ha
-richiesto l'operazione. Per i file esterni agli spazi privati del servizio,
-la configurazione installata usa un componente locale eseguito con l'identità
-ordinaria fissata durante l'installazione. L'account Metnos selezionato non cambia questa identità e non
-concede accesso agli altri account. Il componente esegue soltanto le operazioni
-sui file autorizzate dal servizio principale.</p>
+<p>A ogni invocazione il servizio principale controlla le concessioni correnti
+dell'account che ha fatto la richiesta. Un lettore locale può aprire i percorsi
+indicati dalla persona o restituiti da un passo precedente. Vede per intero, in
+sola lettura, una cartella con concessione ricorsiva che non comprende radici
+riservate, diramazioni escluse o spazi di altri account. Quando la cartella non
+si può mostrare intera, l'esito è distinto da un permesso o un file mancante.</p>
+
+<p>Le operazioni chiuse sui file usano un componente locale eseguito con
+l'identità ordinaria fissata durante l'installazione. Il componente esegue
+solo le operazioni autorizzate dal servizio principale, comprese le scritture
+sulle cartelle concesse.</p>
 
 <p>Per un PC associato, la pagina <strong>Dispositivi &rsaquo; Permessi</strong>
 gestisce invece le concessioni per quel dispositivo e il suo proprietario.

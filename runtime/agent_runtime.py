@@ -2594,9 +2594,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "_undo": {"outcome": "no_effect"},
         }
 
-    # Extra server grants are account scoped, independent of device placement.
-    # Only a signed closed operation can consume them; arbitrary executor code
-    # never receives a wider filesystem bind. Existing scopes keep their path.
+    # Closed server operations keep their broker. Local file consumers can
+    # also see whole folders from the owner's current read grants.
     import server_filesystem as _files
     _fs_manifest = _files.manifest_for(executor)
     from undo import _ROWS
@@ -2630,11 +2629,17 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         _undo_done(_undo_op, _obs, executor=executor)
         return _obs
 
-    # Signed opt-in path preflight: this remains effective when bubblewrap is
-    # unavailable/disabled and runs before journaling or any subprocess side
-    # effect.  Legacy executors without annotations keep historical semantics.
+    # Prepare the reader's view before checking signed scope or journaling.
     from invocation_scope import scope_denial
-    _scope_denial = scope_denial(executor, args, actor=actor or "host")
+    try:
+        _read_folder = _local_person_folder(actor or args.get("_actor"), owner_user_id, create=False)
+        _read_scope = _files.consumer_read_scope(executor, args, _fs_owner, _read_folder)
+    except (ValueError, OSError, TypeError, LookupError) as exc:
+        return _files.error_result(exc)
+    _scope_denial = scope_denial(
+        executor, args, actor=actor or "host", read_roots=_read_scope.roots,
+        read_directory=_read_folder, check_read=_read_scope.error is None,
+    )
     if _scope_denial:
         _reason, _path = _scope_denial
         # The person reads the path they gave, in their language; the
@@ -2647,6 +2652,12 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "error_class": "permission_denied",
             "error_code": "ERR_PERMISSION_DENIED",
         }
+    if _read_scope.error:
+        _code, _class, _path = _read_scope.error
+        return {"ok": False, "error": msg(_code, path=_path), "error_class": _class, "error_code": _code}
+    if _frozen_plan_environment and _read_scope.args is not args:
+        return {"ok": False, "error": msg("ERR_FS_ACCESS_UNAVAILABLE"),
+                "error_class": "read_scope_unavailable", "error_code": "ERR_FS_ACCESS_UNAVAILABLE"}
 
     try:
         (
@@ -2695,7 +2706,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "error_code": "frozen_plan_undo_pending_not_durable",
         }
 
-    payload = json.dumps(args)
+    payload = json.dumps(_read_scope.args)
     base_cmd = [sys.executable, str(executor.code_path)]
     # The working folder of the person this invocation is for: where the child
     # starts and what a path without a root means inside it.
@@ -2727,7 +2738,8 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # Dynamic filesystem inputs remain exact and capability-derived: only
     # signed ``fs:read`` hints such as ``arg:reference_images`` can add them.
     filesystem_args = {**args, "_actor": owner_user_id} if owner_user_id else args
-    _extra_ro.extend(_files.filesystem_read_extras(executor, filesystem_args))
+    read_args = ({**_read_scope.args, "_actor": owner_user_id} if owner_user_id else _read_scope.args)
+    _extra_ro.extend(_files.filesystem_read_extras(executor, read_args, read_roots=_read_scope.roots))
     _extra_rw.extend(_sandbox.filesystem_write_extras(executor, filesystem_args))
     # Reversible destructive executors write content-addressed backup blobs to
     # one runtime-managed directory.  Mount only this turn's leaf, derived
@@ -2740,22 +2752,6 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # che puo' contenere input sensibili altrui.
     _extra_rw.extend(_sandbox.dialog_extras(
         executor, actor=actor or "host", channel=channel or ""))
-    try:
-        cmd = _sandbox.wrap_command(
-            executor, base_cmd, autonomy=autonomy,
-            extra_ro=_extra_ro, extra_rw=_extra_rw,
-            sealed_ro_files=_dependency_signer_keys,
-            force_net=_force_net,
-            invocation_args=args,
-            working_directory=_person_folder,
-        )
-    except _sandbox.SandboxUnavailableError:
-        return {
-            "ok": False,
-            "error": msg("ERR_DURABLE_DEPENDENCIES_UNAVAILABLE"),
-            "error_class": "sandbox_unavailable",
-            "error_code": "executor_os_sandbox_unavailable",
-        }
     # PYTHONPATH augmentato: gli executor (specie quelli sintetizzati) importano
     # moduli runtime (mail_client, messages, platform_policy, ...) per nome.
     # Senza questo, il subprocess vede solo stdlib e fallisce con
@@ -2828,84 +2824,111 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         _scheduled_task = ""
     if _scheduled_task:
         env["METNOS_TASK_NAME"] = _scheduled_task
-    _t_start = time.perf_counter()
-    parsed_result = None
-    from llm_telemetry import prepare_child_model_calls
-    _child_calls = prepare_child_model_calls(env)
-    from monitor_capture import prepare_child
-    _monitor_child = prepare_child(env)
-    if execution_context is None:
-        from playwright_sidecar.collection_progress import watch
-        try:
-            with watch(executor, env, enabled=channel == "http"):
-                result = subprocess.run(
-                    cmd, input=payload, capture_output=True, text=True, timeout=timeout_s,
-                    env=env,
+    try:
+        with _sandbox.granted_read_mounts(_read_scope.roots) as _read_mounts:
+            _read_fd_options = {"pass_fds": tuple(fd for fd, _ in _read_mounts)} if _read_mounts else {}
+            cmd = _sandbox.wrap_command(
+                executor, base_cmd, autonomy=autonomy,
+                extra_ro=_extra_ro, extra_rw=_extra_rw, read_mounts=_read_mounts,
+                sealed_ro_files=_dependency_signer_keys,
+                force_net=_force_net,
+                invocation_args=args,
+                working_directory=_person_folder,
+            )
+            _t_start = time.perf_counter()
+            parsed_result = None
+            from llm_telemetry import prepare_child_model_calls
+            _child_calls = prepare_child_model_calls(env)
+            from monitor_capture import prepare_child
+            _monitor_child = prepare_child(env)
+            if execution_context is None:
+                from playwright_sidecar.collection_progress import watch
+                try:
+                    with watch(executor, env, enabled=channel == "http"):
+                        result = subprocess.run(
+                            cmd, input=payload, capture_output=True, text=True, timeout=timeout_s,
+                            env=env, **_read_fd_options,
+                        )
+                except subprocess.TimeoutExpired:
+                    # Normalize at the common invocation boundary, including callers
+                    # outside the engine. Never expose bwrap commands or host paths.
+                    parsed_result = {
+                        "ok": False, "error_class": "timeout",
+                        "error": msg("ERR_EXECUTOR_TIMEOUT", tool=executor.name,
+                                     seconds=int(timeout_s)),
+                    }
+            else:
+                from bounded_subprocess import (
+                    SubprocessOutputLimitExceeded,
+                    SubprocessTerminationError,
+                    run_bounded_subprocess,
                 )
-        except subprocess.TimeoutExpired:
-            # Normalize at the common invocation boundary, including callers
-            # outside the engine. Never expose bwrap commands or host paths.
-            parsed_result = {
-                "ok": False, "error_class": "timeout",
-                "error": msg("ERR_EXECUTOR_TIMEOUT", tool=executor.name,
-                             seconds=int(timeout_s)),
-            }
-    else:
-        from bounded_subprocess import (
-            SubprocessOutputLimitExceeded,
-            SubprocessTerminationError,
-            run_bounded_subprocess,
-        )
-        from durable_workloads.schema import (
-            MAX_ERROR_JSON_BYTES,
-            MAX_RESULT_JSON_BYTES,
-        )
-        from monitor_capture import MAX_TRANSPORT_JSON_BYTES
-        try:
-            result = run_bounded_subprocess(
-                cmd,
-                input_text=payload,
-                timeout_s=timeout_s,
-                env=env,
-                # The result cap covers canonical payload bytes; the small
-                # allowances carry the two independently bounded envelopes.
-                stdout_limit_bytes=(
-                    MAX_RESULT_JSON_BYTES + MAX_ERROR_JSON_BYTES
-                    + (MAX_TRANSPORT_JSON_BYTES + 128 if _monitor_child is not None else 0)
-                ),
-                stderr_limit_bytes=MAX_ERROR_JSON_BYTES,
-            )
-        except SubprocessOutputLimitExceeded as exc:
-            log.warning(
-                "durable_transport_failed attempt_id=%s cause=output_limit stream=%s limit_bytes=%d",
-                execution_context.attempt_id,
-                exc.stream if exc.stream in {"stdout", "stderr"} else "unknown",
-                exc.limit_bytes,
-            )
-            parsed_result = {
-                "ok": False,
-                "error_class": "contract_violation",
-                "error_code": "ERR_DURABLE_RESULT_CONTRACT_VIOLATION",
-                "error": msg("ERR_DURABLE_RESULT_CONTRACT_VIOLATION"),
-            }
-        except SubprocessTerminationError:
-            log.warning("durable_transport_failed attempt_id=%s cause=termination_unconfirmed",
-                        execution_context.attempt_id)
-            # Do not start another unattended process while the previous
-            # process group cannot be proven dead.
-            parsed_result = {
-                "ok": False,
-                "error_class": "capability_unavailable",
-                "error_code": "ERR_DURABLE_EXECUTION_FAILED",
-                "error": msg("ERR_DURABLE_EXECUTION_FAILED"),
-            }
-        except subprocess.TimeoutExpired as exc:
-            log.warning("durable_transport_failed attempt_id=%s cause=deadline_expired",
-                        execution_context.attempt_id)
-            # ``subprocess.TimeoutExpired`` is not a ``TimeoutError``.  The
-            # durable bridge intentionally classifies the latter as a
-            # retryable timed-out attempt.
-            raise TimeoutError("durable executor deadline expired") from exc
+                from durable_workloads.schema import (
+                    MAX_ERROR_JSON_BYTES,
+                    MAX_RESULT_JSON_BYTES,
+                )
+                from monitor_capture import MAX_TRANSPORT_JSON_BYTES
+                try:
+                    result = run_bounded_subprocess(
+                        cmd,
+                        input_text=payload,
+                        timeout_s=timeout_s,
+                        env=env, **_read_fd_options,
+                        # The result cap covers canonical payload bytes; the small
+                        # allowances carry the two independently bounded envelopes.
+                        stdout_limit_bytes=(
+                            MAX_RESULT_JSON_BYTES + MAX_ERROR_JSON_BYTES
+                            + (MAX_TRANSPORT_JSON_BYTES + 128 if _monitor_child is not None else 0)
+                        ),
+                        stderr_limit_bytes=MAX_ERROR_JSON_BYTES,
+                    )
+                except SubprocessOutputLimitExceeded as exc:
+                    log.warning(
+                        "durable_transport_failed attempt_id=%s cause=output_limit stream=%s limit_bytes=%d",
+                        execution_context.attempt_id,
+                        exc.stream if exc.stream in {"stdout", "stderr"} else "unknown",
+                        exc.limit_bytes,
+                    )
+                    parsed_result = {
+                        "ok": False,
+                        "error_class": "contract_violation",
+                        "error_code": "ERR_DURABLE_RESULT_CONTRACT_VIOLATION",
+                        "error": msg("ERR_DURABLE_RESULT_CONTRACT_VIOLATION"),
+                    }
+                except SubprocessTerminationError:
+                    log.warning("durable_transport_failed attempt_id=%s cause=termination_unconfirmed",
+                                execution_context.attempt_id)
+                    # Do not start another unattended process while the previous
+                    # process group cannot be proven dead.
+                    parsed_result = {
+                        "ok": False,
+                        "error_class": "capability_unavailable",
+                        "error_code": "ERR_DURABLE_EXECUTION_FAILED",
+                        "error": msg("ERR_DURABLE_EXECUTION_FAILED"),
+                    }
+                except subprocess.TimeoutExpired as exc:
+                    log.warning("durable_transport_failed attempt_id=%s cause=deadline_expired",
+                                execution_context.attempt_id)
+                    # ``subprocess.TimeoutExpired`` is not a ``TimeoutError``.  The
+                    # durable bridge intentionally classifies the latter as a
+                    # retryable timed-out attempt.
+                    raise TimeoutError("durable executor deadline expired") from exc
+    except _sandbox.ReadMountUnavailable as exc:
+        _obs = {
+            "ok": False,
+            "error": msg("ERR_FS_TOOL_SCOPE", path=str(exc)),
+            "error_class": "read_scope_unavailable",
+            "error_code": "ERR_FS_TOOL_SCOPE",
+        }
+        _undo_done(_undo_op, _obs, executor=executor)
+        return _obs
+    except _sandbox.SandboxUnavailableError:
+        return {
+            "ok": False,
+            "error": msg("ERR_DURABLE_DEPENDENCIES_UNAVAILABLE"),
+            "error_class": "sandbox_unavailable",
+            "error_code": "executor_os_sandbox_unavailable",
+        }
     _elapsed_ms = int((time.perf_counter() - _t_start) * 1000)
     if parsed_result is None:
         try:

@@ -146,6 +146,7 @@ def run_bounded_subprocess(
     deadline_at: float | None = None,
     stop_event: threading.Event | None = None,
     on_spawn: Callable[[], None] | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Run one process with constant-memory stdout/stderr capture.
 
@@ -194,6 +195,7 @@ def run_bounded_subprocess(
         env=dict(env) if env is not None else None,
         bufsize=0,
         start_new_session=os.name == "posix",
+        **({"pass_fds": pass_fds} if pass_fds else {}),
     )
     selector = None
     buffers = {"stdout": bytearray(), "stderr": bytearray()}

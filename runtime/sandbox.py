@@ -28,11 +28,16 @@ import shutil
 import stat
 import sys
 import sysconfig
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
 class SandboxUnavailableError(RuntimeError):
     """Executor code cannot run without the required OS sandbox."""
+
+
+class ReadMountUnavailable(OSError):
+    """An authorized directory could not be pinned without following links."""
 
 
 _TRUSTED_UNDO_BROKER_DIGEST_V1 = (
@@ -50,6 +55,31 @@ _FILESYSTEM_HOST_PRIVATE_PATHS = (
     # generated tool (ADR 0240): never reachable by the tools themselves.
     (Path("/run/metnos-synth-decision"), True),
 )
+
+
+def server_reserved_read_roots() -> tuple[Path, ...]:
+    return tuple(map(Path, ("/boot", "/dev", "/etc", "/proc", "/root", "/run", "/sys", "/usr"))) + (
+        _PROJECTED_TRUST_ROOT_V1, *(path for path, _ in _FILESYSTEM_HOST_PRIVATE_PATHS),
+    )
+
+
+@contextmanager
+def granted_read_mounts(roots):
+    """Give Bubblewrap stable directory descriptors for whole read grants."""
+    from filesystem_io import parent
+
+    with ExitStack() as stack:
+        mounts = []
+        for root in roots:
+            try:
+                with parent(str(root), internal=True) as (parent_fd, name):
+                    fd = os.open(name, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                 dir_fd=parent_fd)
+            except OSError as exc:
+                raise ReadMountUnavailable(str(root)) from exc
+            stack.callback(os.close, fd)
+            mounts.append((fd, root))
+        yield mounts
 
 
 def _filesystem_host_masks(bind_args: list[str]) -> list[str]:
@@ -916,6 +946,7 @@ def _build_bwrap_args(
     autonomy: str = "supervised",
     extra_ro: list[Path] | None = None,
     extra_rw: list[Path] | None = None,
+    read_mounts=(),
     sealed_ro_files: list[Path] | None = None,
     force_net: bool = False,
 ) -> list[str]:
@@ -1007,6 +1038,10 @@ def _build_bwrap_args(
                 args += ["--ro-bind", str(_db), str(_db)]
     except Exception:  # noqa: BLE001 — best-effort, mai bloccare la sandbox
         pass
+
+    # Keep independently signed, narrower mounts effective beneath a read grant.
+    for fd, root in read_mounts:
+        args += ["--ro-bind-fd", str(fd), str(root)]
 
     # Per ogni capability, deriva bind / network policy
     has_network = force_net
@@ -1189,6 +1224,7 @@ def wrap_command(
     autonomy: str = "supervised",
     extra_ro: list | None = None,
     extra_rw: list | None = None,
+    read_mounts=(),
     sealed_ro_files: list | None = None,
     force_net: bool = False,
     invocation_args: dict | None = None,
@@ -1246,11 +1282,11 @@ def wrap_command(
         == ("undo_last_turn.py",)
         and not tuple(getattr(executor, "code_dependencies", ()) or ())
     )
-    if trusted_undo_broker:
+    if trusted_undo_broker and not read_mounts:
         return list(command)
 
     if sandbox_disabled() or not bwrap_available():
-        if requires_os_sandbox(executor):
+        if read_mounts or requires_os_sandbox(executor):
             raise SandboxUnavailableError(
                 "executor OS sandbox is required but unavailable",
             )
@@ -1262,6 +1298,7 @@ def wrap_command(
         autonomy=autonomy,
         extra_ro=[Path(p) for p in (extra_ro or [])],
         extra_rw=[Path(p) for p in (extra_rw or [])],
+        read_mounts=read_mounts,
         sealed_ro_files=[Path(p) for p in (sealed_ro_files or [])],
         force_net=force_net,
     )

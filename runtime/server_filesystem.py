@@ -1,17 +1,21 @@
-"""Closed operations for explicit server grants and additional server scopes.
+"""Closed server filesystem operations and scope for local file consumers.
 
-Only signed declarative filesystem contracts enter this broker. It never runs
-executor code with a widened parent-directory bind. Paths stay pinned to directory
-descriptors, and each chunk/atomic mutation checks the account's current grants.
+Closed operations pin paths to directory descriptors and recheck current
+grants per chunk or atomic mutation. Ordinary consumers receive only whole
+read-only mounts supported by the request owner's current grants.
 """
 from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 import errno
 import fnmatch
 import json
 import os
+from pathlib import Path
+import re
 import stat
 import time
 
@@ -29,7 +33,7 @@ def manifest_for(executor):
             "args": getattr(executor, "args_schema", {})}
 
 
-def filesystem_read_extras(executor, args):
+def filesystem_read_extras(executor, args, *, read_roots=()):
     """Prepare exact read binds without changing the child's logical paths.
 
     A static read root can already expose the named symlink. Binding onto
@@ -53,6 +57,8 @@ def filesystem_read_extras(executor, args):
                 static.append(root)
     prepared = []
     for path in selected:
+        if any(path.is_relative_to(root) for root in read_roots):
+            continue
         # A lexical containment check cannot decide traversal across a link.
         # Keep these spellings on the existing preparation path.
         if ".." not in path.parts and any(path.is_relative_to(root) for root in static):
@@ -66,6 +72,167 @@ def filesystem_read_extras(executor, args):
                 pass
         prepared.append(path)
     return prepared
+
+
+def _intersects(left: Path, right: Path) -> bool:
+    return left.is_relative_to(right) or right.is_relative_to(left)
+
+
+def _exclusion_root(hint: str) -> Path | None:
+    # A glob can exclude files below its fixed prefix. If that prefix
+    # overlaps the grant, a whole bind cannot enforce the exclusion.
+    hint = os.path.expanduser(hint.strip())
+    if not hint.startswith("/"):
+        return None
+    prefix = re.split(r"[*?\[]", hint, maxsplit=1)[0]
+    if prefix != hint:
+        prefix = prefix.rpartition("/")[0] or "/"
+    return Path(prefix).resolve()
+
+
+def consumer_read_grant_type(grant, owner_folder, exclusions):
+    """Whether the existing read permission can be represented by one bind."""
+    if grant["kind"] != "folder":
+        return "file"
+    if not grant["recursive"]:
+        return "one_level"
+    import config as C
+    import sandbox
+
+    root = Path(grant["path"])
+    reserved = (C.PATH_ROOT, C.PATH_USER_CONFIG, C.PATH_USER_STATE, C.PATH_USER_DATA,
+                C.PATH_USER_CACHE, *sandbox.server_reserved_read_roots())
+    people = owner_folder.parent.resolve()
+    try:
+        canonical = root.resolve()
+    except (OSError, RuntimeError):
+        return "reserved"
+    if (root != canonical
+            or any(_intersects(root, Path(path).resolve()) for path in reserved)
+            or (_intersects(root, people) and not root.is_relative_to(owner_folder.resolve()))):
+        return "reserved"
+    if any(_intersects(root, path) for path in filter(None, map(_exclusion_root, exclusions))):
+        return "excluded"
+    return "recursive"
+
+
+@dataclass
+class ConsumerReadScope:
+    args: dict
+    roots: tuple[Path, ...] = ()
+    error: tuple[str, str, str] | None = None
+
+
+def consumer_read_scope(executor, args, owner, owner_folder):
+    """Prepare current whole-directory read grants for concrete local inputs."""
+    import devices
+    from capabilities import effective_capabilities
+    from device_paths import _WINDOWS_ROOT, path_values
+    from invocation_scope import _within
+    from request_grounding import _file_capabilities, local_output_paths
+    from sandbox import _expand_hints_to_paths
+    from workspace_policy import get_excludes
+
+    scope = ConsumerReadScope(args)
+    if "fs:read" not in _file_capabilities(executor, args):
+        return scope
+    schema = getattr(executor, "args_schema", {}) or {}
+    caps = effective_capabilities(getattr(executor, "capabilities", []) or [], schema, args)
+    reads = [cap for cap in caps if cap["name"] == "fs:read"]
+    writes = [cap for cap in caps if cap["name"] == "fs:write"]
+
+    read_fields = {key for cap in reads for prop in ("path_args", "parent_path_args")
+                   for key in (cap.get(prop) or ())}
+    dynamic_fields = {hint[4:] for cap in reads for hint in (cap.get("hint") or ())
+                      if hint.startswith("arg:")}
+    read_fields.update(dynamic_fields)
+    dynamic_only = bool(dynamic_fields) and all(
+        cap.get("hint") and all(hint.startswith("arg:") for hint in cap["hint"]) for cap in reads
+    )
+    write_fields = {key for cap in writes for key in (cap.get("path_args") or ())}
+    write_fields.update(hint[4:] for cap in writes for hint in (cap.get("hint") or ())
+                        if hint.startswith("arg:"))
+    outputs = set(local_output_paths(schema, args)) | (write_fields - read_fields)
+    hints = [hint for cap in (*reads, *writes) for hint in (cap.get("hint") or ())]
+    static_roots = [(root, root.resolve()) for root in _expand_hints_to_paths(hints)
+                    if root.exists()]
+    props = schema.get("properties") or {}
+    exclusions = [hint for actor in permissions._actors(owner) for hint in get_excludes(actor, "fs:read")]
+    owner_root = owner_folder.resolve()
+    grants = None
+    roots = set()
+    kinds = {}
+    missing = []
+    seen = 0
+    for key in props:
+        if key not in args or key in outputs or (dynamic_only and key not in read_fields):
+            continue
+        values = (path_values(args[key], path=True, location=(key,)) if key in read_fields
+                  else path_values({key: args[key]}))
+        for at, value, raw in values:
+            if (at[-1] in {"dest", "dst"} and key not in read_fields
+                    or value != raw or not raw.strip() or "://" in raw
+                    or _WINDOWS_ROOT.match(raw) or raw.startswith("\\")):
+                continue
+            logical = owner_folder / Path(os.path.expanduser(raw))
+            try:
+                physical = logical.resolve()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if any(_within(physical, hint) for hint in exclusions):
+                scope.error = ("ERR_PERMISSION_DENIED", "permission_denied", raw)
+                return scope
+            # Signed dynamic bindings already define their exact inputs and
+            # keep their existing resolver, including when a source is offline.
+            if key in dynamic_fields:
+                continue
+            seen += 1
+            static = any(logical.is_relative_to(root) and physical.is_relative_to(resolved)
+                         for root, resolved in static_roots)
+            own = physical.is_relative_to(owner_root) and logical.is_relative_to(owner_folder)
+            if not (static or own):
+                if grants is None:
+                    grants = (permissions.list_grants(owner, "server", active_only=True)
+                              if owner and owner != devices.NO_OWNER else [])
+                covering = sorted((grant for grant in grants if permissions.permits(
+                    [grant], str(physical), "read")), key=lambda grant: -len(Path(grant["path"]).parts))
+                if not covering:
+                    scope.error = ("ERR_PERMISSION_DENIED", "permission_denied", raw)
+                    return scope
+                for grant in covering:
+                    kind = kinds.get(grant["id"])
+                    if kind is None:
+                        kind = kinds[grant["id"]] = consumer_read_grant_type(grant, owner_folder, exclusions)
+                    if kind == "recursive" and key not in write_fields:
+                        roots.add(Path(grant["path"]))
+                        break
+                else:
+                    grant = covering[0]
+                    folder = Path(grant["path"])
+                    if grant["kind"] == "file":
+                        folder = folder.parent
+                    scope.error = ("ERR_FS_TOOL_SCOPE", "read_scope_unavailable", str(folder))
+                    return scope
+                if logical != physical:
+                    if scope.args is args:
+                        scope.args = deepcopy(args)
+                    target = scope.args
+                    for part in at[:-1]:
+                        target = target[part]
+                    target[at[-1]] = str(physical)
+            # Check existence after authority so an absent forbidden path is
+            # indistinguishable from an existing forbidden path.
+            try:
+                physical.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                missing.append(raw)
+            except (OSError, ValueError):
+                pass
+    if missing and len(missing) == seen:
+        scope.error = ("ERR_PATH_NOT_FOUND", "path_not_found", missing[0])
+        return scope
+    scope.roots = tuple(sorted(root for root in roots if roots.isdisjoint(root.parents)))
+    return scope
 
 
 # What a search asks the closed list operation, and nothing else: an argument
