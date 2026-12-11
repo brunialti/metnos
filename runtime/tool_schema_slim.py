@@ -271,11 +271,6 @@ def slim_args_schemas(schemas: list[dict], *, pool_slack: int | None = None
     return rendered
 
 
-def slim_args_schema(schema: dict) -> dict:
-    """Compat: budget elastico entro un singolo schema, senza slack di pool."""
-    return slim_args_schemas([schema], pool_slack=0)[0]
-
-
 def is_slim_enabled() -> bool:
     """Planner-facing schema reduction is always enabled."""
     return True

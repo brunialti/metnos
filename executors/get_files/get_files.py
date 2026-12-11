@@ -128,20 +128,6 @@ def _read_image_dimensions(path):
         return None
 
 
-def _slugify_place(name):
-    if not name:
-        return None
-    first = name.split(",")[0].strip().lower()
-    out = []
-    for c in first:
-        if c.isalnum():
-            out.append(c)
-        elif c in (" ", "-", "/"):
-            out.append("_")
-    s = "".join(out).strip("_")
-    return s or None
-
-
 def invoke(args):
     entries = args.get("entries")
     paths = args.get("paths")

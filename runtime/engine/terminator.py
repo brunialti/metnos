@@ -271,11 +271,6 @@ def _first_step_failure(failed_run: Optional[RunResult]) -> tuple[str, str]:
     return "", ""
 
 
-def _first_step_error(failed_run: Optional[RunResult]) -> str:
-    """Compatibilita' interna: solo il testo della prima failure concreta."""
-    return _first_step_failure(failed_run)[0]
-
-
 def _first_step_error_code(failed_run: Optional[RunResult]) -> str:
     """Primo ``error_code`` strutturato, top-level o per-item.
 

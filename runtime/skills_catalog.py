@@ -96,10 +96,6 @@ def skill_for_executor(name: str) -> str:
     return "core"
 
 
-def first_party_skill_names() -> list[str]:
-    return [s["name"] for s in FIRST_PARTY_SKILLS]
-
-
 def skill_meta(name: str) -> dict | None:
     if name == "core":
         return dict(_CORE)

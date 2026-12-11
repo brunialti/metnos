@@ -175,11 +175,6 @@ def session_user_control(*, action: dict, proof: str, **kw) -> dict:
     return _post("/session/user-control", {"action": action, "proof": proof}, **kw)
 
 
-def session_screenshot(*, session_id: str, owner: str | None = None, **kw) -> dict:
-    return _post("/session/screenshot", {"session_id": session_id,
-                                          "owner": owner}, **kw)
-
-
 def session_close(*, session_id: str | None = None, owner: str | None = None,
                   all: bool = False, **kw) -> dict:
     return _post("/session/close", {"session_id": session_id, "owner": owner,
@@ -256,36 +251,3 @@ def session_download_ack(*, session_id: str, owner: str, captured: dict, **kw) -
     kw.setdefault('timeout_s',5)
     return _post('/session/download/ack', {'session_id': session_id, 'owner': owner,
                  'handle': captured['handle'], 'sha256': captured['sha256']}, **kw)
-
-
-def _primitive(endpoint: str, *, session_id: str, owner: str,
-               approval_token: str | None = None, **payload) -> dict:
-    return _post(f"/session/{endpoint}", {
-        "session_id": session_id, "owner": owner,
-        "approval_token": approval_token, **payload,
-    })
-
-
-def session_goto(*, session_id: str, owner: str, url: str, **kw) -> dict:
-    return _primitive("goto", session_id=session_id, owner=owner, url=url, **kw)
-
-
-def session_click(*, session_id: str, owner: str, target: str, **kw) -> dict:
-    return _primitive("click", session_id=session_id, owner=owner,
-                      target=target, **kw)
-
-
-def session_fill(*, session_id: str, owner: str, target: str,
-                 value_ref: str | None = None, **kw) -> dict:
-    return _primitive("fill", session_id=session_id, owner=owner,
-                      target=target, value_ref=value_ref, **kw)
-
-
-def session_submit(*, session_id: str, owner: str, target: str, **kw) -> dict:
-    return _primitive("submit", session_id=session_id, owner=owner,
-                      target=target, **kw)
-
-
-def session_wait(*, session_id: str, owner: str, seconds: int = 2, **kw) -> dict:
-    return _primitive("wait", session_id=session_id, owner=owner,
-                      seconds=seconds, **kw)

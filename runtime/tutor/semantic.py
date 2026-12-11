@@ -19,13 +19,6 @@ from .catalog import (
 from .sources import KnowledgeUnit
 
 
-def _flag(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return raw.strip().lower() not in ("0", "false", "no", "off")
-
-
 def _authority_of(hit: "SourceHit") -> str:
     return hit.unit.authority if hit.unit is not None else "curated_guide"
 

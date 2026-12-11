@@ -740,12 +740,6 @@ def validate_argv(argv: list[str] | tuple[str, ...], *, home: str | None = None)
     )
 
 
-def _strip_sudo_wrapper(argv: list[str]) -> tuple[list[str], bool]:
-    """Compatibility helper backed by the closed privilege grammar."""
-    command, wrapper = _parse_privilege_wrapper(argv)
-    return command, wrapper is not None
-
-
 def compute_signature(argv: list[str], *, home: str | None = None) -> Signature:
     """Reduce an argv to a canonical signature.
 

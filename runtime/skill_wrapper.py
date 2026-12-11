@@ -12,7 +12,6 @@ Esporta:
 - _classify_error(rc, stderr): mapping rc+stderr -> error_class.
 - _needs_inputs_oauth_setup(skill_name, executor, args_base, ...) payload
   needs_inputs riusabile (ADR 0090 + ADR 0089).
-- _check_credentials(binding): probe metadata (load via runtime/credentials.py).
 
 Determinismo §7.9: nessun LLM. Nessuna mutazione di stato globale.
 """
@@ -582,45 +581,6 @@ def _needs_inputs_api_key_setup(
             "args_base": dict(args_base),
         },
     }
-
-
-def _check_credentials(binding: str) -> tuple[bool, Optional[dict]]:
-    """Probe metadata-only sullo storage credenziali.
-
-    Ritorna (present, metadata):
-    - present=True, metadata={'fields_present':...} se trovato.
-    - present=False, metadata=None se mancante o non leggibile.
-
-    NON tocca i VALORI cleartext: usa direttamente la presenza del file.
-    Per il valore vero, l'executor consumer invoca credentials.load(binding)
-    direttamente (in-process, fuori vista LLM).
-
-    Fail-soft (§2.8 onesto): se runtime/credentials.py non esiste (test
-    isolato), ritorna (False, None) senza eccezione.
-    """
-    try:
-        runtime_dir = Path(__file__).resolve().parent
-        if str(runtime_dir) not in sys.path:
-            sys.path.insert(0, str(runtime_dir))
-        import credentials as _cred  # type: ignore
-    except Exception:
-        return False, None
-
-    try:
-        path = _cred._file_for(binding)
-    except Exception:
-        return False, None
-    if not path.exists():
-        return False, None
-
-    try:
-        payload = _cred.load(binding)
-    except Exception:
-        return True, {"fields_present": [], "decrypt_failed": True}
-    if not isinstance(payload, dict):
-        return True, {"fields_present": []}
-    fields_present = sorted(str(k) for k in payload.keys())
-    return True, {"fields_present": fields_present}
 
 
 # Mapping canonico di field name della skill -> field name Metnos.

@@ -75,12 +75,6 @@ def config_document(kind: str) -> ConfigDocument:
     return ConfigDocument(kind, path, True, parsed)
 
 
-def _config_path(kind: str) -> Path:
-    """Compatibilità interna per i caller precedenti."""
-
-    return config_path(kind)
-
-
 def _load(kind: str) -> dict:
     return config_document(kind).sections
 

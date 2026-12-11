@@ -14,7 +14,6 @@ se l'utente vuole estensioni custom.
 
 API:
   - get_typing(name) -> dict | None
-  - has_typing(name) -> bool
 
 §7.9 deterministico: nessuna call LLM. Pure lettura JSON con cache.
 §2.1 helper comune in runtime/, non per-executor.
@@ -124,10 +123,6 @@ def get_typing(name: str) -> Optional[dict]:
         return None
     _TYPING_CACHE[name] = (mtime, data)
     return data
-
-
-def has_typing(name: str) -> bool:
-    return _resolve_path(name) is not None
 
 
 # ── Helpers per rules (extract typed views, no semantic logic) ────────────

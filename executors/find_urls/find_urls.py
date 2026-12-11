@@ -899,21 +899,6 @@ def _deep_search_phase(entries: list, topic_terms: list[str], *,
 # ─── SearXNG seed-discoverer (ADR 0115) ─────────────────────────────────
 
 
-def _searxng_search(query: str, top_n: int = SEARXNG_TOP_N,
-                     base_url: str | None = None,
-                     timeout_s: float = SEARXNG_TIMEOUT_S
-                     ) -> tuple[list[str], str | None]:
-    """Wrapper retro-compatibile: ritorna solo URL.
-
-    Riusa `_searxng_search_full` e proietta. Mantenuto perche' diversi
-    test/import si appoggiano alla firma originale.
-    """
-    items, err = _searxng_search_full(
-        query, top_n=top_n, base_url=base_url, timeout_s=timeout_s,
-    )
-    return ([it["url"] for it in items], err)
-
-
 def _time_window_to_searxng_range(window: str) -> str | None:
     """Mappa la canonical time_window a SearXNG `time_range` param.
 
@@ -1541,16 +1526,7 @@ def _invoke_default(args: dict) -> dict:
 
     # RSS: serve un fetch del seed HTML per scoprire i feed link
     seeds_to_bfs: list[tuple[str, int]] = []  # (url, depth)
-    rate_state: dict[str, float] = {}  # origin -> last_fetch_epoch
     robots_cache = _RobotsCache(opener, USER_AGENT, timeout_s) if respect_robots else None
-
-    def _rate_wait(origin: str):
-        last = rate_state.get(origin, 0)
-        elapsed_ms = (time.time() - last) * 1000
-        wait_ms = max(0.0, rate_limit_ms - elapsed_ms)
-        if wait_ms > 0:
-            time.sleep(wait_ms / 1000)
-        rate_state[origin] = time.time()
 
     def _allowed_by_robots(url: str) -> bool:
         if not respect_robots:

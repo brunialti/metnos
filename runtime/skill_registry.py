@@ -976,13 +976,6 @@ def is_skill_enabled(name: str) -> bool:
     return info.enabled
 
 
-def _is_skill_enabled_for_owner_v1(
-    name: str, trusted_owner: tuple[int, int],
-) -> bool:
-    """Read service-owned policy during the root-only ownership transition."""
-    return _skill_enabled_snapshot_for_owner_v1(trusted_owner)(name)
-
-
 def _skill_enabled_snapshot_for_owner_v1(
     trusted_owner: tuple[int, int],
 ) -> Callable[[str], bool]:
@@ -1003,12 +996,3 @@ def _skill_policy_snapshot_for_owner_v1(
         _list_skills_from_state_v1(state),
     )
     return _candidate_policy(state, definitions), signature
-
-
-def matches_locale(lang_field: str, runtime_lang: str | None = None) -> bool:
-    """Helper: True se il campo `lang` di una skill matcha il runtime lang."""
-    lf = (lang_field or "any").lower()
-    if lf == "any":
-        return True
-    rt = (runtime_lang or _C.DEFAULT_LANG).lower()
-    return lf == rt

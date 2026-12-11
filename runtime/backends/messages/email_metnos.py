@@ -437,17 +437,6 @@ def _rolling_window_delta(tw):
         return None
 
 
-def _rolling_window_cutoff(tw, *, now=None):
-    from time_window_parser import _normalize_llm_spec, resolve_time_bounds
-    if not isinstance(tw, str):
-        return None
-    try:
-        spec = _normalize_llm_spec(tw)
-        return resolve_time_bounds(spec, now=now or _window_now())[0] if spec.startswith("last-") else None
-    except (ValueError, TypeError):
-        return None
-
-
 def _entry_datetime(entry: dict):
     """Prefer IMAP receipt time; preserve the legacy Date-header fallback."""
     from email.utils import parsedate_to_datetime

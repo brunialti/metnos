@@ -145,18 +145,6 @@ class VisualAttempts:
         return False
 
 
-def local_solver_boundary() -> dict:
-    """Reuse the local solver's declared cap without granting its opaque Page API.
-
-    solve_once hands Page to a third-party solver with no per-effect callback.
-    Calling it here would bypass this broker. The existing parent-owned path
-    remains unchanged; a protected binding requires an interceptable solver.
-    """
-    from playwright_sidecar import captcha_solver
-    return {"status": "unsupported", "reason": "local_effects_not_interceptable",
-            "max_attempt_s": captcha_solver.MAX_ATTEMPT_S}
-
-
 @dataclass(frozen=True)
 class ChallengeResult:
     status: str  # accepted | manual | blocked; never "logged_in".
@@ -208,11 +196,6 @@ class WidgetBroker:
         if self._binding_valid is not None and self._binding_valid() is not True:
             self.callback.revoke()
         return Fence(self._session, self._owner, self._revision)
-
-    def revoke_for_human(self, owner: str = "human") -> None:
-        self.callback.revoke()
-        self._owner = owner
-        self._revision += 1
 
     async def close(self) -> None:
         self.callback.revoke()

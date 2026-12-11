@@ -145,16 +145,6 @@ def _user_data_root() -> Path:
     return Path(base) if base else Path.home() / ".local" / "share" / "metnos"
 
 
-def _canonical_corpus_path(base_path) -> str:
-    """Delega alla SoT condivisa `index_schema.canonical_corpus_path`: chiave
-    LOGICA stabile al mount per il corpus-workspace (symlink Immagini e suo
-    target → stessa chiave, ma indipendente dal punto di mount NAS), resolve
-    per dir reali. Fix 23/6: il vecchio `resolve()` legava la chiave al mount
-    → rimount /tmp->/mnt orfanizzava l'indice → re-index spurio."""
-    from index_schema import canonical_corpus_path as _ccp
-    return _ccp(base_path)
-
-
 def _index_dir(base_path: Path) -> Path:
     # Il digest del corpus e' calcolato sul path CANONICAL (symlink risolto),
     # coerente con create_images_indices._index_dir, cosi' symlink e path

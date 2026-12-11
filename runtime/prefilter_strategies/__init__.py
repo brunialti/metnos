@@ -61,11 +61,6 @@ def register(name: str, factory: Callable[[], PrefilterStrategy]) -> None:
     REGISTRY[name] = factory
 
 
-def list_strategies() -> list[str]:
-    """Nomi delle strategy registrate."""
-    return sorted(REGISTRY.keys())
-
-
 def select_strategy(name: str | None = None) -> PrefilterStrategy:
     """Ritorna l'istanza della strategy richiesta o di quella di default.
 

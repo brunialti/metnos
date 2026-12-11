@@ -74,15 +74,6 @@ def _missing_scopes_from_payload(payload: dict) -> list[str]:
     return sorted(scope for scope in SCOPES if scope not in granted)
 
 
-def _format_missing_scopes(missing_scopes: list[str]) -> str:
-    bullets = "\n".join(f"  - {scope}" for scope in missing_scopes)
-    return (
-        "Token is valid but missing required Google Workspace scopes:\n"
-        f"{bullets}\n"
-        "Run the Google Workspace setup again from this same Metnos profile to refresh consent."
-    )
-
-
 def install_deps():
     """Install Google API packages if missing. Returns True on success."""
     if (find_spec("googleapiclient") is not None

@@ -1017,21 +1017,3 @@ def update_observed_metrics(id_: str, *, metrics: dict) -> ChangeIntent:
     if out is None:
         raise TransitionError(f"intent {id_} disappeared")
     return out
-
-
-def delete_intent(id_: str) -> bool:
-    """Hard delete (per test / cleanup). Ritorna True se cancellato."""
-    init_db()
-    with _conn() as cn:
-        cur = cn.execute("DELETE FROM change_intents WHERE id=?", (id_,))
-        return cur.rowcount > 0
-
-
-def get_by_fingerprint(fingerprint: str) -> ChangeIntent | None:
-    init_db()
-    with _conn() as cn:
-        row = cn.execute(
-            "SELECT * FROM change_intents WHERE fingerprint=? LIMIT 1",
-            (fingerprint,),
-        ).fetchone()
-        return _row_to_intent(row) if row else None

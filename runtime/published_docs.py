@@ -163,14 +163,6 @@ def _reference_inventory() -> tuple[PublishedDocument, ...]:
         return documents
 
 
-def invalidate_reference_cache() -> None:
-    """Forget the process-local source identity inventory after publication."""
-
-    global _REFERENCE_CACHE
-    with _REFERENCE_CACHE_LOCK:
-        _REFERENCE_CACHE = None
-
-
 def resolve_reference(
         text: str, *, lang: str = "",
         documents: tuple[PublishedDocument, ...] | None = None,

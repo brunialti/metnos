@@ -60,18 +60,6 @@ def iter_skill_executor_dirs(*, include_builtin: bool = True,
                 yield ex_dir
 
 
-def skill_write_root() -> Path:
-    """Root canonico per WRITE (import nuovo). Sempre `PATH_SKILLS_USER`."""
-    return _C.PATH_SKILLS_USER
-
-
-def is_skill_path(path: Path) -> bool:
-    """True se `path` e' sotto uno dei root skill (qualsiasi)."""
-    p = str(path).replace("\\", "/")
-    markers = ("/executors/skills/", "/executors/_imports/")
-    return any(m in p for m in markers)
-
-
 def existing_skill_names() -> set[str]:
     """Set di nomi skill (dir name) attualmente presenti sotto qualunque root."""
     out: set[str] = set()

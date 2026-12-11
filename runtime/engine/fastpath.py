@@ -557,21 +557,6 @@ def record_promotion(executor_name: str, members: list[tuple[int, str]],
     return n
 
 
-def list_promotions() -> list[dict]:
-    """Provenienza registrata (telemetria/test)."""
-    try:
-        c = _conn()
-        rows = c.execute(
-            "SELECT executor_name, fp_id, canonical_hash, tier, created_at "
-            "FROM promotions ORDER BY executor_name, fp_id").fetchall()
-        c.close()
-        return [{"executor_name": r[0], "fp_id": r[1],
-                 "canonical_hash": r[2], "tier": r[3], "created_at": r[4]}
-                for r in rows]
-    except Exception:
-        return []
-
-
 # ── Aging + morte (state_reaper notturno) ──────────────────────────────────
 
 def framework_tools(framework_json: str) -> list[str]:

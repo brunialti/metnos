@@ -282,31 +282,6 @@ class SafetyStore:
         )
         return True
 
-    def upsert_auto_promoted(
-        self,
-        signature: str,
-        kind: str,
-        *,
-        reason: str = "auto-promoted by Synt",
-        severity: str | None = None,
-    ) -> SignatureRow:
-        """Synt-driven promotion (graylist → whitelist with uses≥5)."""
-        self.conn.execute(
-            """
-            INSERT INTO safety_signatures
-                (signature, kind, severity, source, reason, created_by)
-            VALUES (?, ?, ?, 'auto-promoted', ?, 'synt')
-            ON CONFLICT(signature) DO UPDATE SET
-                kind = excluded.kind,
-                source = 'auto-promoted',
-                reason = excluded.reason
-            """,
-            (signature, kind, severity, reason),
-        )
-        row = self.find_by_signature(signature)
-        assert row is not None
-        return row
-
     def delete(self, signature: str) -> bool:
         """Remove a signature row entirely. Returns True if a row was removed."""
         cur = self.conn.execute(
@@ -319,65 +294,6 @@ class SafetyStore:
         """Return the complete persistent row used by exact state receipts."""
         row = self.find_by_signature(signature)
         return asdict(row) if row is not None else None
-
-    def restore_snapshot_if_current(
-        self, signature: str, *, expected: dict | None,
-        restore: dict | None,
-    ) -> tuple[bool, str]:
-        """Compare-and-swap one complete row in a single transaction."""
-        self.conn.execute("BEGIN IMMEDIATE")
-        try:
-            current = self.snapshot(signature)
-            if current != expected:
-                self.conn.execute("ROLLBACK")
-                return False, "conflict"
-            if current is not None and current.get("severity") == "forbidden" \
-                    and restore != current:
-                self.conn.execute("ROLLBACK")
-                return False, "forbidden"
-            if restore is None:
-                self.conn.execute(
-                    "DELETE FROM safety_signatures WHERE signature = ?",
-                    (signature,),
-                )
-            else:
-                columns = (
-                    "id", "signature", "kind", "severity", "source", "uses",
-                    "last_used_at", "weight", "created_at", "created_by",
-                    "reason", "seed_version",
-                )
-                if restore.get("signature") != signature \
-                        or set(restore) != set(columns):
-                    self.conn.execute("ROLLBACK")
-                    return False, "invalid_receipt"
-                values = tuple(restore[column] for column in columns)
-                self.conn.execute(
-                    """
-                    INSERT INTO safety_signatures
-                        (id, signature, kind, severity, source, uses,
-                         last_used_at, weight, created_at, created_by,
-                         reason, seed_version)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(signature) DO UPDATE SET
-                        id = excluded.id,
-                        kind = excluded.kind,
-                        severity = excluded.severity,
-                        source = excluded.source,
-                        uses = excluded.uses,
-                        last_used_at = excluded.last_used_at,
-                        weight = excluded.weight,
-                        created_at = excluded.created_at,
-                        created_by = excluded.created_by,
-                        reason = excluded.reason,
-                        seed_version = excluded.seed_version
-                    """,
-                    values,
-                )
-            self.conn.execute("COMMIT")
-            return True, "restored"
-        except Exception:
-            self.conn.execute("ROLLBACK")
-            raise
 
     def record_use(self, signature: str) -> int:
         """Increment uses + bump last_used_at on a hit. Returns new uses count."""
@@ -413,28 +329,6 @@ class SafetyStore:
             "VALUES (?, ?, ?)",
             (seed_version, applied, skipped),
         )
-
-    # ── housekeeping ─────────────────────────────────────────────────
-
-    def decay_inactive_graylist(self, *, max_inactivity_days: int = 30) -> int:
-        """Demote graylist entries inactive for too long back to «unknown».
-
-        Implementation note: «unknown» is the absence of a row, so demotion
-        means deletion. We delete only entries that were graylist (never
-        forbidden, never user-blacklist) AND are not source='user' (user
-        curation wins always). Returns the number deleted.
-        """
-        cur = self.conn.execute(
-            """
-            DELETE FROM safety_signatures
-             WHERE kind = 'graylist'
-               AND source != 'user'
-               AND (last_used_at IS NULL OR
-                    julianday('now') - julianday(last_used_at) > ?)
-            """,
-            (max_inactivity_days,),
-        )
-        return cur.rowcount
 
     def close(self) -> None:
         self.conn.close()

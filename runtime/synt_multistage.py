@@ -263,12 +263,6 @@ class MultistageRun:
     # Stage 6 (ADR 0114): {aligned: bool, mismatch: str, model: str, raw: ...}
     semantic_verdict: Optional[dict] = None
 
-    def total_latency_ms(self) -> int:
-        return sum(s.latency_ms for s in self.stages)
-
-    def total_tokens(self) -> tuple[int, int]:
-        return (sum(s.in_tokens for s in self.stages), sum(s.out_tokens for s in self.stages))
-
 
 def _parse_json_strict(text: str) -> Optional[dict]:
     """Tenta di parsare JSON tollerando fence markdown e prosa attorno."""

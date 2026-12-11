@@ -949,10 +949,6 @@ def submit_scheduled(
         execution_context=execution_context)
 
 
-def scheduler_metrics_snapshot() -> dict[str, dict]:
-    return _DEFAULT_SCHEDULER.metrics.snapshot()
-
-
 def orchestration_capacity() -> int:
     """Return the deployment-clamped number of background controller lanes."""
 

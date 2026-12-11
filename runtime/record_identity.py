@@ -119,14 +119,6 @@ def _evidence(record: dict) -> dict:
             for field, value in _public(record).items()}
 
 
-def _conflicting_evidence(first: dict, second: dict) -> bool:
-    for field in first.keys() & second.keys():
-        left, right = first[field][1], second[field][1]
-        if left and right and not (left <= right or right <= left):
-            return True
-    return False
-
-
 def _agreement_evidence(first: dict, second: dict) -> tuple[int, int]:
     """Common nonempty fields where one value's terms contain the other's,
     and those where neither does."""

@@ -24,9 +24,6 @@ Uso tipico (da find_images_indices con base_path=None):
     dirs = discover_image_dirs(PATH_USER_DATA, min_files=5)
     # dirs = [Path("/home/r/.local/share/metnos/Immagini/2024"),
     #         Path("/home/r/.local/share/metnos/foto-vacanze"), ...]
-
-Per i domini non-image (document/video/audio), oggi stub a TODO. La
-firma e' identica: `discover_<dom>_dirs(scope_root, min_files=N)`.
 """
 from __future__ import annotations
 
@@ -39,18 +36,6 @@ from pathlib import Path
 IMAGE_EXTS: frozenset[str] = frozenset({
     ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tiff", ".tif",
     ".gif", ".bmp",
-})
-
-DOCUMENT_EXTS: frozenset[str] = frozenset({
-    ".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md", ".epub",
-})
-
-VIDEO_EXTS: frozenset[str] = frozenset({
-    ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".flv",
-})
-
-AUDIO_EXTS: frozenset[str] = frozenset({
-    ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma",
 })
 
 # Directory da skippare durante il walk (case-insensitive). Sono cache,
@@ -165,18 +150,3 @@ def discover_image_dirs(scope_root: Path, min_files: int = 5) -> list[Path]:
     Tie-break alfabetico. Lista vuota se scope_root inesistente o non-dir.
     """
     return _discover_dirs_by_ext(scope_root, IMAGE_EXTS, min_files=min_files)
-
-
-def discover_document_dirs(scope_root: Path, min_files: int = 5) -> list[Path]:
-    """TODO: stub. Stessa firma di `discover_image_dirs` per documenti."""
-    return _discover_dirs_by_ext(scope_root, DOCUMENT_EXTS, min_files=min_files)
-
-
-def discover_video_dirs(scope_root: Path, min_files: int = 5) -> list[Path]:
-    """TODO: stub. Stessa firma per video."""
-    return _discover_dirs_by_ext(scope_root, VIDEO_EXTS, min_files=min_files)
-
-
-def discover_audio_dirs(scope_root: Path, min_files: int = 5) -> list[Path]:
-    """TODO: stub. Stessa firma per audio."""
-    return _discover_dirs_by_ext(scope_root, AUDIO_EXTS, min_files=min_files)

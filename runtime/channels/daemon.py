@@ -240,12 +240,6 @@ def _media_group_save(sender_id: str, group_id: str, data: dict) -> None:
         pass
 
 
-def _media_group_clear(sender_id: str, group_id: str) -> None:
-    p = _media_group_path(sender_id, group_id)
-    try: p.unlink()
-    except FileNotFoundError: pass
-
-
 def _media_group_sweep_expired(now: float | None = None) -> list[tuple[str, str, dict]]:
     """Sweep buffer scaduti: ritorna [(sender_id, group_id, data)] dei gruppi
     pronti da processare (last_seen + TTL < now). Side-effect: rimuove i

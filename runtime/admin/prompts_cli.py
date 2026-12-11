@@ -123,10 +123,6 @@ def cmd_list(_args) -> int:
     return 0
 
 
-class _UndefinedTracker:
-    """Helper per evidenziare variabili non risolte come <unresolved:NAME>."""
-
-
 def cmd_show(args) -> int:
     """Render finale del prompt con vars stub.
 
