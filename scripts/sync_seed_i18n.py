@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scrive nel seme i testi delle superfici a partire da coppie IT/EN in JSON su stdin."""
+"""Scrive nel seme coppie di testi IT/EN da un oggetto JSON su stdin."""
 
 from __future__ import annotations
 
@@ -24,14 +24,10 @@ def main() -> None:
 
     sys.path.insert(0, str(ROOT / "runtime"))
     import i18n
-    from ui_surfaces import localization_keys
 
     catalog = json.load(sys.stdin)
     if not isinstance(catalog, dict) or not catalog:
         parser.error("atteso un oggetto JSON indicizzato per chiave")
-    unknown = catalog.keys() - set(localization_keys())
-    if unknown:
-        parser.error(f"chiavi assenti dal registro: {', '.join(sorted(unknown))}")
     for key, translations in catalog.items():
         if (
             not isinstance(translations, dict)
@@ -70,7 +66,7 @@ def main() -> None:
             ))
             if ready != {lang: text.encode("utf-8") for lang, text in translations.items()}:
                 raise RuntimeError(f"rilettura del seme diversa per {key}")
-    print(f"Superfici: verificate {len(catalog) * len(LANGUAGES)} righe in {path}")
+    print(f"Seme: verificate {len(catalog) * len(LANGUAGES)} righe in {path}")
 
 
 if __name__ == "__main__":

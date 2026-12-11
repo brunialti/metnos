@@ -387,8 +387,8 @@ llama_bin = "/srv/metnos-engines/llama/bin/llama-server"
 - The permissions page keeps existing personal and workspace access. Extra server grants are
   per account, independent of device grants, stored with audit events in the devices
   database. They do not change OS permissions.
-- Its texts reach the installation seed through `scripts/sync_filesystem_permissions_i18n.py`
-  and `scripts/sync_server_folders_i18n.py`. The seed ships with the matching runtime and
+- Update its texts with `scripts/sync_seed_i18n.py --db <seed-copy>` and IT/EN JSON on stdin.
+  The seed ships with the matching runtime and
   templates.
 - Grants outside the service workspace are served by one separate filesystem host, under the
   ordinary OS identity of whoever installed. The root-owned binding keeps that UID/GID across
