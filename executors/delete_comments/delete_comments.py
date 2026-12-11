@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
@@ -22,21 +23,12 @@ sys.path.insert(0, os.environ.get("METNOS_RUNTIME") or next(
     if (p / "runtime" / "config.py").is_file()))
 from messages import get as _msg  # noqa: E402
 from executor_helpers import run_stdio  # noqa: E402
-from backends import load as _load_backend  # noqa: E402
+from backends import load_for_executor  # noqa: E402
 
 _AREA = "comments"
 _DEFAULT_CLIENT = "github"
 _HANDLERS: dict = {}
-
-
-def _backend(client: str):
-    """Modulo del provider richiesto, o None se qui non e' disponibile."""
-    backend = _HANDLERS.get(client)
-    if backend is None:
-        backend = _load_backend(_AREA, client)
-        if backend is not None:
-            _HANDLERS[client] = backend
-    return backend
+_backend = partial(load_for_executor, _AREA, _HANDLERS)
 
 
 def invoke(args):

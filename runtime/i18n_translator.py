@@ -30,6 +30,7 @@ if _RUNTIME not in sys.path:
     sys.path.insert(0, _RUNTIME)
 import i18n  # noqa: E402
 from llm_workloads import tier_for  # noqa: E402
+from manifest_rules import escape_toml_basic  # noqa: E402
 from vocab import ACTIONS, OBJECTS, QUALIFIERS  # noqa: E402
 
 log = logging.getLogger("metnos.i18n_translator")
@@ -1093,7 +1094,7 @@ def _replace_lang_in_section(text: str, section_header: str, lang: str,
         _re.MULTILINE,
     )
     lm = lang_pattern.search(section_body)
-    escaped_value = _toml_escape_basic(new_value)
+    escaped_value = escape_toml_basic(new_value)
     new_line = f'{lang} = "{escaped_value}"'
 
     if lm is not None:
@@ -1110,15 +1111,6 @@ def _replace_lang_in_section(text: str, section_header: str, lang: str,
         if nxt is not None:
             new_body += "\n"
     return text[:section_start] + new_body + text[section_end:]
-
-
-def _toml_escape_basic(s: str) -> str:
-    """Escape per stringa basic TOML single-line."""
-    return (s.replace("\\", "\\\\")
-             .replace('"', '\\"')
-             .replace("\n", "\\n")
-             .replace("\r", "\\r")
-             .replace("\t", "\\t"))
 
 
 # ===========================================================================

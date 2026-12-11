@@ -828,15 +828,17 @@ def _all_seed_rows_ready() -> bool:
 
 
 def _ensure_registered() -> None:
-    """Register lazily and retry after tests/installations swap the DB."""
-
     global _registered_target
-    target = (str(_dl.DB_PATH), id(getattr(_dl, "_conn", None)))
-    if _registered_target == target:
-        return
-    register_all()
-    refreshed = (str(_dl.DB_PATH), id(getattr(_dl, "_conn", None)))
-    _registered_target = refreshed if _all_seed_rows_ready() else None
+    _registered_target = _dl.ensure_seed_registered(
+        _registered_target, register_all, _all_seed_rows_ready)
+
+
+def surface_to_canonical(mapping: dict) -> dict[str, str]:
+    return {
+        str(surface).casefold(): str(canonical)
+        for canonical, forms in mapping.items()
+        for surface in forms
+    }
 
 
 def load_family(name: str) -> dict[str, object] | None:

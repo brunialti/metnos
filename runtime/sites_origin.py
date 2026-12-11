@@ -24,7 +24,33 @@ Regole di normalizzazione (deterministiche):
 from __future__ import annotations
 
 import ipaddress
+import re
 import urllib.parse
+
+
+def canonical_site_host(value: str) -> str:
+    """Normalizza un hostname esatto senza accettare URL, porte o userinfo."""
+    if not isinstance(value, str):
+        return ""
+    host = value.strip().rstrip(".").lower()
+    if not host:
+        return ""
+    try:
+        return ipaddress.ip_address(host).compressed.lower()
+    except ValueError:
+        pass
+    try:
+        host = host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        return ""
+    if len(host) > 253:
+        return ""
+    labels = host.split(".")
+    if any(not label or len(label) > 63
+           or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
+           for label in labels):
+        return ""
+    return host
 
 
 def _strip_brackets(host: str) -> str:

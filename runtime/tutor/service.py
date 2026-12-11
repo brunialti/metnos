@@ -12,7 +12,7 @@ from messages import get as _msg
 from .detect import classify
 from .models import TutorAnswer, TutorEvidence, TutorRequest
 from .render import render_card
-from .semantic import SemanticContext, SourceHit, retrieve_sources
+from .semantic import SemanticContext, SourceHit, _manifest_family, retrieve_sources
 
 log = get_logger(__name__)
 
@@ -285,14 +285,6 @@ def _surface_key(hit: SourceHit) -> str | None:
         return None
     reference = unit.source_ref.split(":")
     return reference[2] if len(reference) >= 3 else None
-
-
-def _manifest_family(hit: SourceHit) -> str:
-    unit = hit.unit
-    if unit is None or unit.authority != "admitted_manifest":
-        return ""
-    parts = str(unit.source_ref or "").split(":")
-    return parts[1] if len(parts) >= 2 and parts[0] == "manifest" else ""
 
 
 def _coherent_manifest_scope(

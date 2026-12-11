@@ -27,6 +27,7 @@ from typing import Optional
 
 import detection_lexicon as _dl  # lessici NL traducibili (gemello i18n input)
 import detection_lexicon_seed_parsers as _parser_lex
+from observed_dates import _phrase_alt
 
 # Connettori sequenziali: i SIMBOLI (,;&&) e i terminatori interrogativi o
 # esclamativi sono lingua-invarianti e restano qui; le PAROLE connettore
@@ -198,14 +199,6 @@ def _clean_field_name(text: str,
 # clausola create/write: «crea un foglio con (tutti i)? <marker>[:] X, Y, Z».
 # Lessico curato IT+EN. `dati/data` (plurale IT / EN) = marker; NON confondere
 # con il campo «data» (=date IT), distinto lessicalmente da «dati».
-def _phrase_alt(forms) -> str:
-    return "|".join(
-        re.escape(str(form)).replace(r"\ ", r"\s+")
-        for form in sorted(set(forms or ()), key=lambda item: (-len(item), item))
-        if str(form).strip()
-    )
-
-
 def _fields_from_schema_marker(
         query: str, lexicon: dict[str, object] | None = None) -> list[str]:
     """Campi dallo SCHEMA D'USCITA dichiarato nella clausola create/write

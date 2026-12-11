@@ -40,6 +40,7 @@ import re
 from typing import Optional
 
 import detection_lexicon_seed_parsers as _parser_lex
+from observed_dates import _phrase_alt
 
 # ── 1. Detection deterministica (grammatica + lessico registrato) ──────
 
@@ -49,15 +50,6 @@ _KEY_CAPTURE = rf"(?P<key>{_KEY_TOKEN}(?:\s+{_KEY_TOKEN}){{0,2}})"
 # Gap lessicale ammesso fra verbo e preposizione: «ordina I FILE per
 # dimensione» (max 4 token, non-greedy: l'adiacenza vince).
 _GAP = rf"(?:\s+{_KEY_TOKEN}){{0,4}}?"
-
-def _phrase_alt(forms) -> str:
-    """Escaped longest-first alternation for registered literal forms."""
-    return "|".join(
-        re.escape(str(form)).replace(r"\ ", r"\s+")
-        for form in sorted(set(forms or ()), key=lambda item: (-len(item), item))
-        if str(form).strip()
-    )
-
 
 def _clean_key(raw: str, lexicon: dict[str, object]) -> str:
     """Pulisce la chiave catturata: scarta articoli in testa, taglia al

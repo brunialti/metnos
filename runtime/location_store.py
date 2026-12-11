@@ -8,12 +8,11 @@ Legacy actor-only records remain unreadable and can be retired explicitly with
 from __future__ import annotations
 
 from contextlib import contextmanager
-import fcntl
 import os
 import time
 
 import config as _C
-from audit_jsonl import jsonl_line, read_jsonl_records
+from audit_jsonl import advisory_file_lock, jsonl_line, read_jsonl_records
 
 DEFAULT_LOG = _C.PATH_USER_DATA / "locations.jsonl"
 LOCK_PATH = _C.PATH_USER_DATA / "locations.lock"
@@ -22,14 +21,8 @@ LOCK_PATH = _C.PATH_USER_DATA / "locations.lock"
 @contextmanager
 def _store_lock(*, exclusive: bool):
     _C.ensure_private_dir(LOCK_PATH.parent)
-    descriptor = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(
-            descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    with advisory_file_lock(LOCK_PATH, exclusive=exclusive):
         yield
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def _write_all(descriptor: int, body: bytes) -> None:

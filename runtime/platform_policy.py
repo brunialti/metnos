@@ -24,6 +24,19 @@ import os
 import platform
 
 
+def unlock_file(descriptor: int) -> None:
+    """Release a lock that starts at byte zero on Windows."""
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    if os.name == "nt":  # pragma: no cover - exercised on Windows
+        import msvcrt
+
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+        return
+    import fcntl
+
+    fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
 def current_os() -> str:
     """Identifica il SO host: 'linux' | 'macos' | 'windows' | 'unknown'."""
     s = platform.system().lower()

@@ -2,14 +2,13 @@
 """Canonical usage mandates stored as encrypted credential metadata."""
 from __future__ import annotations
 
-import ipaddress
-import re
 from pathlib import Path
 
 import credentials
 from messages import get as _msg
 import sites_audit
 from audit_jsonl import read_jsonl_records
+from sites_origin import canonical_site_host
 
 SITES_READ_SCOPE = "sites.read"
 INTERACTIVE_PROFILE = "interactive"
@@ -76,31 +75,6 @@ def site_mode_for_query(query: str) -> str:
         # an unparsed no-credentials clause: deny credential use fail-closed.
         disabled = True
     return SITE_MODE_NONE if disabled else SITE_MODE_DEFAULT
-
-
-def canonical_site_host(value: str) -> str:
-    if not isinstance(value, str):
-        return ""
-    host = value.strip().rstrip(".").lower()
-    if not host:
-        return ""
-    try:
-        return ipaddress.ip_address(host).compressed.lower()
-    except ValueError:
-        pass
-    try:
-        host = host.encode("idna").decode("ascii")
-    except (UnicodeError, ValueError):
-        return ""
-    if len(host) > 253:
-        return ""
-    labels = host.split(".")
-    if any(not label or len(label) > 63
-           or not re.fullmatch(
-               r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
-           for label in labels):
-        return ""
-    return host
 
 
 def _read_sites_audit(path: Path | None = None) -> list[dict]:

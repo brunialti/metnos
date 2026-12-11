@@ -11,10 +11,11 @@ NON committare la key, NON loggarla.
 from __future__ import annotations
 
 import json
-import math
 import os
 import urllib.error
 import urllib.request
+
+from geo_provider import haversine_km
 
 API_BASE = "https://places.googleapis.com/v1/places:searchNearby"
 TIMEOUT = 8.0
@@ -127,14 +128,6 @@ def _autotype_for_query(query: str) -> str | None:
     return None
 
 
-def _haversine_km(lat1, lon1, lat2, lon2):
-    rlat1, rlat2 = math.radians(lat1), math.radians(lat2)
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = math.sin(dlat/2)**2 + math.cos(rlat1)*math.cos(rlat2)*math.sin(dlon/2)**2
-    return round(2 * 6371.0 * math.asin(math.sqrt(a)), 3)
-
-
 def is_available() -> bool:
     return _load_api_key() is not None
 
@@ -219,7 +212,7 @@ def forward_search(query: str, max_results: int = 5, near: dict | None = None,
             "place_slug": (p.get("id") or "").replace("places/", "")[:80],
             "google_maps_uri": p.get("googleMapsUri"),
             "types": p.get("types", []),
-            "distance_km": _haversine_km(lat, lon, plat, plon),
+            "distance_km": haversine_km(lat, lon, plat, plon),
         }
         matches.append(entry)
     # Google rankPreference=DISTANCE già ordina; ri-sort per sicurezza

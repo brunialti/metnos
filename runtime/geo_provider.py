@@ -14,6 +14,7 @@ intenzionale: la build chiusa non ammette nomi di modulo scelti a runtime.
 """
 from __future__ import annotations
 
+import math
 import os
 from types import MappingProxyType
 
@@ -22,6 +23,14 @@ PROVIDERS = MappingProxyType({
     "photon":  "photon_client",
 })
 DEFAULT_CHAIN = "google,photon"
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    rlat1, rlat2 = math.radians(lat1), math.radians(lat2)
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2)**2 + math.cos(rlat1) * math.cos(rlat2) * math.sin(dlon / 2)**2
+    return round(2 * 6371.0 * math.asin(math.sqrt(a)), 3)
 
 
 def _canonical_failure(status: str) -> str | None:

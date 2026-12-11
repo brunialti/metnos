@@ -38,6 +38,7 @@ _THIS = Path(__file__).resolve()
 sys.path.insert(0, str(_THIS.parent))
 
 import config as _C  # noqa: E402
+from platform_policy import unlock_file  # noqa: E402
 from skills_paths import iter_skill_dirs as _isd  # noqa: E402
 
 
@@ -486,18 +487,6 @@ def _try_file_lock(descriptor: int) -> bool:
         raise
 
 
-def _unlock_file(descriptor: int) -> None:
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    if os.name == "nt":  # pragma: no cover - exercised by Windows CI
-        import msvcrt
-
-        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-        return
-    import fcntl
-
-    fcntl.flock(descriptor, fcntl.LOCK_UN)
-
-
 @contextlib.contextmanager
 def _state_writer_lock(*, timeout: float = _STATE_LOCK_TIMEOUT) -> Iterator[None]:
     """Serialize read-preflight-replace across threads and processes."""
@@ -558,7 +547,7 @@ def _state_writer_lock(*, timeout: float = _STATE_LOCK_TIMEOUT) -> Iterator[None
         if descriptor >= 0:
             try:
                 if locked:
-                    _unlock_file(descriptor)
+                    unlock_file(descriptor)
             finally:
                 os.close(descriptor)
         _STATE_THREAD_LOCK.release()

@@ -299,6 +299,20 @@ def ensure_seeded() -> None:
         _startup_coverage_check()
 
 
+def ensure_seed_registered(
+    registered_target: tuple[str, int] | None,
+    register: Callable[[], None],
+    ready: Callable[[], bool],
+) -> tuple[str, int] | None:
+    """Register a seed lazily and retry if its database or connection changes."""
+    target = str(DB_PATH), id(_conn)
+    if registered_target == target:
+        return registered_target
+    register()
+    refreshed = str(DB_PATH), id(_conn)
+    return refreshed if ready() else None
+
+
 def _startup_coverage_check() -> None:
     """Guard anti-silenzio (§2.8): se la lingua d'istanza non e' coperta da
     ogni concept, lo rende ESPLICITO nei log invece di lasciar fallire il

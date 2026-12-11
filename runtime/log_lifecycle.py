@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Iterable
 
+from audit_jsonl import fsync_directory
+
 _CHUNK = 1024 * 1024
 _DATED_NAME = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
 
@@ -34,18 +36,6 @@ def _stream_digest(stream: BinaryIO) -> tuple[str, int]:
 def _gzip_digest(path: Path) -> tuple[str, int]:
     with gzip.open(path, "rb") as stream:
         return _stream_digest(stream)
-
-
-def _fsync_dir(path: Path) -> None:
-    """Persist a rename/unlink where the filesystem supports directory fsync."""
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
 
 
 def _archive_destination(source: Path, archive_dir: Path) -> Path:
@@ -80,7 +70,7 @@ def _verified_gzip_move(source: Path, destination: Path) -> tuple[int, int]:
                 and (source_hash, source_size) ==
                 (archived_hash, archived_size)):
             source.unlink()
-            _fsync_dir(source.parent)
+            fsync_directory(source.parent)
             return source_size, destination.stat().st_size
 
     temp = destination.with_name(
@@ -110,7 +100,7 @@ def _verified_gzip_move(source: Path, destination: Path) -> tuple[int, int]:
 
         os.replace(temp, destination)
         os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
-        _fsync_dir(destination.parent)
+        fsync_directory(destination.parent)
 
         # Re-check the pathname as well as the already-open descriptor before
         # unlinking: a writer must not be able to replace it under the reaper.
@@ -119,7 +109,7 @@ def _verified_gzip_move(source: Path, destination: Path) -> tuple[int, int]:
                 (current.st_ino, current.st_size, current.st_mtime_ns)):
             raise RuntimeError("source changed before archive commit")
         source.unlink()
-        _fsync_dir(source.parent)
+        fsync_directory(source.parent)
         return source_size, destination.stat().st_size
     finally:
         try:
@@ -170,7 +160,7 @@ def _prune_archives(
             removed += 1
             removed_bytes += size
     if removed:
-        _fsync_dir(archive_dir)
+        fsync_directory(archive_dir)
     return removed, removed_bytes
 
 

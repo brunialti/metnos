@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sys
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -34,7 +35,7 @@ import detection_lexicon_seed_residual_am as _residual_lexicon  # noqa: E402
 from backends._google_auth_common import (  # noqa: E402
     auth_needs_inputs as _common_auth_needs_inputs,
 )
-from backends._google_api_runner import run_with_retry  # noqa: E402
+from backends._google_api_runner import run_with_oauth, run_with_retry  # noqa: E402
 from backends.events import local_ics as _li  # noqa: E402
 
 SKILL_NAME = "google-workspace"
@@ -106,14 +107,8 @@ def _auth_needs_inputs(args_base: dict, *, executor: str) -> dict:
         args_base, executor=executor, result_kind="entries")
 
 
-def _run_calendar(argv: list[str], *, executor: str,
-                  args_base: dict) -> tuple[dict | None, dict | None]:
-    """Thin wrapper su `run_with_retry` per CLI `google_api.py calendar ...`.
-    Retry deterministico §7.9 + OAuth needs_inputs via `_auth_needs_inputs`."""
-    return run_with_retry(
-        argv, executor=executor, args_base=args_base,
-        auth_handler=lambda ab: _auth_needs_inputs(ab, executor=executor),
-    )
+_run_calendar = partial(run_with_oauth, runner=run_with_retry,
+                        auth_handler=_auth_needs_inputs)
 
 
 # --------------------------------------------------------------------------

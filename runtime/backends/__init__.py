@@ -48,3 +48,13 @@ def load(area: str, provider: str):
     module = _load_declared(area, provider)
     _LOADED[key] = module
     return module
+
+
+def load_for_executor(area: str, cache: dict[str, object], provider: str):
+    """Use the executor's cache first, including its preloaded local provider."""
+    backend = cache.get(provider)
+    if backend is None:
+        backend = load(area, provider)
+        if backend is not None:
+            cache[provider] = backend
+    return backend

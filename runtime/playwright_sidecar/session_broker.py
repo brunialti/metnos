@@ -29,7 +29,6 @@ import copy
 from contextlib import asynccontextmanager
 from spin_supervisor import Budget, DrainIncomplete, LockScope, ResourceBusy
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -1308,37 +1307,12 @@ def _sweep_old_shots(owner: str) -> None:
 
 # ── Confine di rete per-sessione (§3.1 FIX D) ──────────────────────────────
 
-def _canonical_host(value: str) -> str:
-    """Normalizza un hostname esatto senza accettare URL, porte o userinfo."""
-    if not isinstance(value, str):
-        return ""
-    host = value.strip().rstrip(".").lower()
-    if not host:
-        return ""
-    try:
-        return ipaddress.ip_address(host).compressed.lower()
-    except ValueError:
-        pass
-    try:
-        host = host.encode("idna").decode("ascii")
-    except (UnicodeError, ValueError):
-        return ""
-    if len(host) > 253:
-        return ""
-    labels = host.split(".")
-    if any(not label or len(label) > 63
-           or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label)
-           for label in labels):
-        return ""
-    return host
-
-
 def _host_of_url(url: str) -> str:
     try:
         split = urllib.parse.urlsplit(url)
     except (TypeError, ValueError):
         return ""
-    return _canonical_host(split.hostname or "")
+    return sites_origin.canonical_site_host(split.hostname or "")
 
 
 def _request_resource_type(request) -> str:
@@ -1511,7 +1485,7 @@ def _default_allowlist(url: str, allowlist_arg) -> set[str]:
     hosts: set[str] = set()
     if allowlist_arg and isinstance(allowlist_arg, list):
         for h in allowlist_arg:
-            normalized = _canonical_host(h)
+            normalized = sites_origin.canonical_site_host(h)
             if normalized:
                 hosts.add(normalized)
     url_host = _host_of_url(url)
@@ -2210,12 +2184,12 @@ async def _open_session(claim: dict, *, owner: str, url: str, allowlist_arg=None
         return {"ok": False, "error": "allowlist must be a list of hosts",
                 "error_class": "invalid_args"}
     invalid_hosts = [h for h in (allowlist_arg or [])
-                     if not isinstance(h, str) or not _canonical_host(h)]
+                     if not isinstance(h, str) or not sites_origin.canonical_site_host(h)]
     if invalid_hosts:
         return {"ok": False, "error": "allowlist contains an invalid host",
                 "error_class": "invalid_args"}
     allowlist = _default_allowlist(url, allowlist_arg)
-    default_host = _canonical_host(split.hostname or "")
+    default_host = sites_origin.canonical_site_host(split.hostname or "")
     task_binding = None
     credential_binding = None
     if task_name:
@@ -2238,7 +2212,7 @@ async def _open_session(claim: dict, *, owner: str, url: str, allowlist_arg=None
     permitted_hosts = set()
     if authority_binding is not None:
         permitted_hosts = {
-            _canonical_host(str(host))
+            sites_origin.canonical_site_host(str(host))
             for host in (authority_binding.get("allowed_hosts") or [])
         }
         permitted_hosts.discard("")
@@ -2383,7 +2357,7 @@ async def _open_session(claim: dict, *, owner: str, url: str, allowlist_arg=None
                 allowlist, blocked_requests,
                 auto_allow=bool(auto_allow_resources),
                 auto_allowed=auto_allowed_hosts,
-                audit_ctx={"owner": owner, "domain": _canonical_host(
+                audit_ctx={"owner": owner, "domain": sites_origin.canonical_site_host(
                     _host_of_url(url)), "session_label": session_label}))
         await browser_engine.apply_websocket_policy(context)
     except Exception as e:
@@ -2479,7 +2453,7 @@ async def _open_session(claim: dict, *, owner: str, url: str, allowlist_arg=None
     # L'host osservato puo' essere un alias gia' verificato (tipicamente
     # ``www``). Il root del mandato resta invece l'handle stabile del vault e
     # dell'audit, evitando di frammentare credenziali e topologia per alias.
-    binding_root = _canonical_host(str(
+    binding_root = sites_origin.canonical_site_host(str(
         (authority_binding or {}).get("root_host") or ""))
     # ADR 0191 P2: candidate discovery del record vault. Con un mandato, il
     # root_host e' l'handle canonico. Senza mandato, `legacy_storage_candidate`
@@ -3253,7 +3227,7 @@ async def _op_login_attempt(*, session_id: str, owner: str | None = None,
             # perform_login. Il gate/allowlist ragiona per HOST (autorizzazione di
             # rete); l'autorita' del FILL resta l'ORIGINE ESATTA, memorizzata in
             # `credential_origin`→`flow["approved_origin"]`.
-            host = _canonical_host(_host_of_url(origin) or origin)
+            host = sites_origin.canonical_site_host(_host_of_url(origin) or origin)
             if flow.get("approved_origin") == origin:
                 return {"ok": True, "approved": True}
             prepared = _prepare_credential_origin(
@@ -3542,7 +3516,7 @@ def _action_destination(primitive: str, target: str,
     if (split.scheme.lower() not in ("http", "https") or not split.hostname
             or split.username or split.password):
         return "", ""
-    return scrub_url(raw), _canonical_host(split.hostname or "")
+    return scrub_url(raw), sites_origin.canonical_site_host(split.hostname or "")
 
 
 def _safe_record_diagnostics(value) -> dict:
@@ -8379,7 +8353,7 @@ def _prepare_credential_origin(entry: dict, session_id: str,
     vuoto → gate infinito). L'origine approvata DEVE tornare esatta.
     """
     exact_origin = str(origin or "")
-    host = _canonical_host(_host_of_url(exact_origin) or exact_origin)
+    host = sites_origin.canonical_site_host(_host_of_url(exact_origin) or exact_origin)
     if not host or not exact_origin or form_stage not in {"username", "password"}:
         return {"ok": False, "error_class": "origin_mismatch"}
     allowlist = set(entry.get("allowlist") or ())
@@ -9466,12 +9440,12 @@ def _mandate_allows_plan(entry: dict, plan: dict) -> bool:
         return False
     operations = set(binding.get("operations") or ())
     allowed_hosts = {
-        _canonical_host(str(host))
+        sites_origin.canonical_site_host(str(host))
         for host in (binding.get("allowed_hosts") or ())
     }
     allowed_hosts.discard("")
     candidate = plan.get("candidate") or {}
-    destination_host = _canonical_host(str(
+    destination_host = sites_origin.canonical_site_host(str(
         plan.get("destination_host") or ""))
     if destination_host and destination_host not in allowed_hosts:
         return False
@@ -9498,7 +9472,7 @@ def _mandate_allows_plan(entry: dict, plan: dict) -> bool:
         for candidate in credential_bindings)
 
     if kind == "resource_reload":
-        hosts = {_canonical_host(str(host))
+        hosts = {sites_origin.canonical_site_host(str(host))
                  for host in (plan.get("resource_hosts") or ())}
         if not hosts or "" in hosts or not hosts.issubset(allowed_hosts):
             return False
@@ -9576,7 +9550,7 @@ def _blocked_hosts_for_action(entry: dict) -> dict[str, set[str]]:
         return {}
     out: dict[str, set[str]] = {}
     for host, observation in observed.items():
-        if (_canonical_host(host) != host or host in allowlist
+        if (sites_origin.canonical_site_host(host) != host or host in allowlist
                 or not isinstance(observation, dict)):
             continue
         types = (set(observation.get("types") or ())
@@ -9597,7 +9571,7 @@ def _implicitly_relevant_host(entry: dict, host: str) -> bool:
     l'evidenza esatta (target DOM risolto, popup unico, redirect top-level),
     che passa da `required_hosts` e dal gate one-shot dedicato.
     """
-    root = _canonical_host(str(entry.get("domain") or ""))
+    root = sites_origin.canonical_site_host(str(entry.get("domain") or ""))
     if root and (host == root or host.endswith("." + root)):
         return True
     page = entry.get("page")
@@ -9607,7 +9581,7 @@ def _implicitly_relevant_host(entry: dict, host: str) -> bool:
     binding = entry.get("credential_mandate")
     if isinstance(binding, dict):
         # Entry = origini piene o host nudi (§2.4): rilevanza di rete per host.
-        origins = {_host_of_url(str(origin)) or _canonical_host(str(origin))
+        origins = {_host_of_url(str(origin)) or sites_origin.canonical_site_host(str(origin))
                    for origin in (binding.get("credential_origins") or ())}
         origins.discard("")
         if host in origins:
@@ -10029,7 +10003,7 @@ async def _execute_resource_expansion(entry: dict, token: str,
                                       plan: dict) -> dict:
     hosts = plan.get("resource_hosts") or []
     if (not isinstance(hosts, list) or not hosts
-            or any(_canonical_host(host) != host for host in hosts)):
+            or any(sites_origin.canonical_site_host(host) != host for host in hosts)):
         return {"ok": False, "error_class": "approval_invalid"}
     observed = _blocked_hosts_for_action(entry)
     if any(host not in observed for host in hosts):

@@ -48,6 +48,7 @@ import tomllib
 from pathlib import Path
 
 import config as _C  # §7.11
+from manifest_rules import escape_toml_basic
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -82,15 +83,6 @@ _ARGS_SECTION_RE = re.compile(
 def _sha256_str(text: str) -> str:
     from hashutil import sha256_prefixed
     return sha256_prefixed(text)
-
-
-def _toml_escape(s: str) -> str:
-    """Escape per stringa basic TOML: \\", \\\\, \\n, \\r, \\t."""
-    return (s.replace("\\", "\\\\")
-             .replace('"', '\\"')
-             .replace("\n", "\\n")
-             .replace("\r", "\\r")
-             .replace("\t", "\\t"))
 
 
 def _find_first_section_offset(text: str) -> int:
@@ -162,7 +154,7 @@ def _migrate_top_level_description(text: str, lang: str,
     head_no_desc = head[:rm_start] + head[rm_end:]
 
     # Step 2: blocco da inserire.
-    block = f'[description]\n{lang} = "{_toml_escape(decoded)}"\n\n'
+    block = f'[description]\n{lang} = "{escape_toml_basic(decoded)}"\n\n'
 
     # Step 3: inserisci il blocco PRIMA del tail (= primo `[...]` originale)
     # oppure alla fine del file se non c'e' tail.
@@ -256,7 +248,7 @@ def _migrate_args_descriptions(text: str, lang: str,
         # Costruisci la sotto-tabella da inserire al fondo del body.
         sub_block_lines = [
             f'[args.properties.{arg_name}.description]',
-            f'{lang} = "{_toml_escape(decoded)}"',
+            f'{lang} = "{escape_toml_basic(decoded)}"',
         ]
         # Rimuovi la riga description originale.
         new_lines = list(lines)

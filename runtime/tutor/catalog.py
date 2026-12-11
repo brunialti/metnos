@@ -22,6 +22,7 @@ import threading
 import numpy as np
 
 import config
+from audit_jsonl import advisory_file_lock
 from logging_setup import get_logger
 
 from .cards import Card, PUBLISHED_CARDS, REPO_ROOT, load_published
@@ -256,13 +257,8 @@ def source_hash(units: tuple[KnowledgeUnit, ...] | None = None) -> str:
 @contextmanager
 def _catalog_lock(*, exclusive: bool):
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    with advisory_file_lock(LOCK_PATH, exclusive=exclusive):
         yield
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 @contextmanager

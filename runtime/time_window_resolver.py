@@ -42,26 +42,12 @@ from __future__ import annotations
 import re
 
 import detection_lexicon_seed_parsers as _parser_lex
+from observed_dates import _phrase_alt
 
 # Verbi-testa per cui l'iniezione della finestra e' sicura: produttori
 # read-only. MAI mutating (delete/move/write/...): la finestra cambierebbe
 # il perimetro di un'azione irreversibile.
 _SAFE_VERB_HEADS = frozenset({"read", "find", "get", "list"})
-
-def _phrase_alt(forms) -> str:
-    return "|".join(
-        re.escape(str(form)).replace(r"\ ", r"\s+")
-        for form in sorted(set(forms or ()), key=lambda item: (-len(item), item))
-        if str(form).strip()
-    )
-
-
-def _surface_to_canonical(mapping: dict) -> dict[str, str]:
-    return {
-        str(surface).casefold(): str(canonical)
-        for canonical, forms in mapping.items()
-        for surface in forms
-    }
 
 # Anno di CALENDARIO assoluto («del 2026», «dell'anno 2026», «in 2026», «of
 # 2026») — fix bug live 3/7: la query nomina un anno assoluto (un BOUND, non
@@ -148,7 +134,7 @@ def calendar_periods(text: str, today=None, *, observed: bool = False) -> tuple[
     if lexicon is None or parsers is None:
         return ()
     today = today or _dt.date.today()
-    month_forms = _surface_to_canonical(lexicon["parser.time.month"])
+    month_forms = _parser_lex.surface_to_canonical(lexicon["parser.time.month"])
     # An abbreviation is a strict prefix of another form of the same month.
     full_months = {
         str(form) for forms in lexicon["parser.time.month"].values()
@@ -291,7 +277,7 @@ def parse_query_time_window(query: str, *, exact: bool = False,
             candidates.append((priority, match.start(), canonical))
             if _spans is not None:
                 _spans.append((match.start(), match.end(), priority, canonical))
-    months = _surface_to_canonical(lexicon["parser.time.month"])
+    months = _parser_lex.surface_to_canonical(lexicon["parser.time.month"])
     month_alt = _phrase_alt(months)
     for pattern in (
         rf"(?<!\w)(?P<day>\d{{1,2}})\s+(?P<month>{month_alt})(?:\s+(?P<year>\d{{4}}))?(?!\w)",
@@ -302,13 +288,13 @@ def parse_query_time_window(query: str, *, exact: bool = False,
             day = int(match.group("day"))
             year = match.group("year") or "date"
             add(-2, match, f"{year}-{month:02d}-{day:02d}")
-    numbers = _surface_to_canonical(lexicon["parser.time.number"])
+    numbers = _parser_lex.surface_to_canonical(lexicon["parser.time.number"])
     number_alt = r"\d{1,4}|" + _phrase_alt(numbers)
     def number(value):
         return int(value) if value.isdigit() else int(numbers.get(value.casefold(), "0"))
     determiners = _phrase_alt(lexicon["parser.time.past_determiner"])
     units = lexicon["parser.time.unit"]
-    reverse_units = _surface_to_canonical(units)
+    reverse_units = _parser_lex.surface_to_canonical(units)
     unit_alt = _phrase_alt(reverse_units)
     if determiners and unit_alt:
         explicit = re.compile(
@@ -323,7 +309,7 @@ def parse_query_time_window(query: str, *, exact: bool = False,
                 add(0, match, f"last-{n}{unit}")
         # The established bare singular contract excludes weeks; the numeric
         # form above remains available for all registered units.
-        singular_surfaces = _surface_to_canonical(
+        singular_surfaces = _parser_lex.surface_to_canonical(
             lexicon["parser.time.singular_unit"])
         singular_alt = _phrase_alt(singular_surfaces)
         if singular_alt:
@@ -393,11 +379,11 @@ def parse_query_time_window(query: str, *, exact: bool = False,
             unit = reverse_units[bare.group("unit").casefold()]
             add(0, bare, f"last-{number(bare.group('count'))}{unit}")
 
-    directions = _surface_to_canonical(lexicon["parser.time.direction"])
+    directions = _parser_lex.surface_to_canonical(lexicon["parser.time.direction"])
     direction_alt = _phrase_alt(directions)
     for concept, kind in (("parser.time.weekday", "weekday"),
                           ("parser.time.calendar_period", "period")):
-        names = _surface_to_canonical(lexicon[concept])
+        names = _parser_lex.surface_to_canonical(lexicon[concept])
         names_alt = _phrase_alt(names)
         pattern = (rf"(?<!\w)(?:(?P<before>{direction_alt})\s+)?"
                    rf"(?P<name>{names_alt})(?!\w)"
@@ -415,7 +401,7 @@ def parse_query_time_window(query: str, *, exact: bool = False,
                 add(-1, match, f"{direction}-{name}")
 
     relative = lexicon["parser.time.relative_day"]
-    reverse_relative = _surface_to_canonical(relative)
+    reverse_relative = _parser_lex.surface_to_canonical(relative)
     relative_alt = _phrase_alt(reverse_relative)
     if relative_alt:
         rx = re.compile(

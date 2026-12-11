@@ -39,27 +39,20 @@ def _native(cell: Cell):
     return cell.value
 
 
-def _format(cell: Cell, currency: str = "") -> str:
-    if cell.type == "date":
-        return "yyyy-mm-dd"
-    if cell.type == "datetime":
-        return "yyyy-mm-dd hh:mm:ss"
-    if cell.type == "currency":
-        return (f'"{currency}" ' if currency else "") + "#,##0.00"
-    return "General"
-
-
 def _append_xlsx_row(worksheet, cells, columns) -> None:
     # Explicitly construct strings: assigning '=...' alone makes openpyxl
     # infer a formula. Do not touch any pre-existing user cells.
     from openpyxl.cell import Cell as XlsxCell
+
+    from backends.files.tabular_xlsx import number_format
+
     row = []
     for position, cell in enumerate(cells):
         native = _native(cell)
         item = XlsxCell(worksheet, value=native)
         if isinstance(native, str):
             item.data_type = "s"
-        item.number_format = _format(cell, columns[position].currency)
+        item.number_format = number_format(cell, columns[position].currency)
         row.append(item)
     worksheet.append(row)
 

@@ -17,6 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from geo_provider import haversine_km
+
 from services_registry import endpoint
 
 PHOTON_BASE = endpoint("photon")
@@ -52,14 +54,6 @@ def _autotag_for_query(query: str) -> str | None:
         if tag:
             return tag
     return None
-
-
-def _haversine_km(lat1, lon1, lat2, lon2):
-    rlat1, rlat2 = math.radians(lat1), math.radians(lat2)
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = math.sin(dlat/2)**2 + math.cos(rlat1)*math.cos(rlat2)*math.sin(dlon/2)**2
-    return round(2 * 6371.0 * math.asin(math.sqrt(a)), 3)
 
 
 def _slugify(s: str) -> str:
@@ -136,7 +130,7 @@ def _photon_call(params, center_lat=None, center_lon=None):
             "osm_type": props.get("osm_type"), "osm_id": props.get("osm_id"),
         }
         if center_lat is not None and center_lon is not None:
-            entry["distance_km"] = _haversine_km(center_lat, center_lon, lat, lon)
+            entry["distance_km"] = haversine_km(center_lat, center_lon, lat, lon)
         matches.append(entry)
     return matches, "photon"
 
@@ -292,7 +286,7 @@ def forward_search(query: str, max_results: int = 5, near: dict | None = None,
             "osm_id": props.get("osm_id"),
         }
         if center_lat is not None and center_lon is not None:
-            entry["distance_km"] = _haversine_km(center_lat, center_lon, lat, lon)
+            entry["distance_km"] = haversine_km(center_lat, center_lon, lat, lon)
         matches.append(entry)
 
     # Sort haversine + tronco al max_results (fetch interno e' 50)

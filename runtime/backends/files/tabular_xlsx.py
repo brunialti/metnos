@@ -56,7 +56,7 @@ def _rows(sheet: Sheet):
     yield from sheet.rows
 
 
-def _number_format(cell: Cell, currency: str) -> str:
+def number_format(cell: Cell, currency: str) -> str:
     if cell.type == "date":
         return "yyyy-mm-dd"
     if cell.type == "datetime":
@@ -115,7 +115,7 @@ def _formats(workbook: Workbook) -> tuple[str, ...]:
     for sheet in workbook.sheets:
         for row in sheet.rows:
             for column, cell in zip(sheet.columns, row):
-                value = _number_format(cell, column.currency)
+                value = number_format(cell, column.currency)
                 if value not in formats:
                     formats.append(value)
     return tuple(formats)
@@ -165,7 +165,7 @@ def _worksheet(sheet: Sheet, formats: tuple[str, ...]) -> ET.Element:
         row = ET.SubElement(data, _q("row"), r=str(row_index))
         for position, cell in enumerate(values, 1):
             kind, value = _encoded(cell)
-            style = formats.index(_number_format(cell, sheet.columns[position - 1].currency))
+            style = formats.index(number_format(cell, sheet.columns[position - 1].currency))
             element = ET.SubElement(row, _q("c"), r=f"{_column_name(position)}{row_index}", t=kind, s=str(style))
             if kind == "inlineStr":
                 text = ET.SubElement(ET.SubElement(element, _q("is")), _q("t"), {_q("space", _XML): "preserve"})

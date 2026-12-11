@@ -428,12 +428,8 @@ def _all_seed_rows_ready() -> bool:
 
 def _ensure_registered() -> None:
     global _registered_target
-    target = (str(_dl.DB_PATH), id(getattr(_dl, "_conn", None)))
-    if _registered_target == target:
-        return
-    register_all()
-    refreshed = (str(_dl.DB_PATH), id(getattr(_dl, "_conn", None)))
-    _registered_target = refreshed if _all_seed_rows_ready() else None
+    _registered_target = _dl.ensure_seed_registered(
+        _registered_target, register_all, _all_seed_rows_ready)
 
 
 def _mapping_from_resources(resources, expected: frozenset[str]):

@@ -23,8 +23,11 @@ import os
 import stat
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Mapping
+
+from platform_policy import unlock_file
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _REPLACE_TIMEOUT = 2.0
@@ -303,19 +306,22 @@ def _lock_exclusive(descriptor: int) -> None:
     fcntl.flock(descriptor, fcntl.LOCK_EX)
 
 
-def _unlock(descriptor: int) -> None:
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    if os.name == "nt":  # pragma: no cover - exercised on Windows
-        import msvcrt
-
-        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-        return
+@contextmanager
+def advisory_file_lock(path: Path, *, exclusive: bool):
+    """Lock a POSIX store with a caller-prepared parent directory."""
     import fcntl
 
-    fcntl.flock(descriptor, fcntl.LOCK_UN)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
 
 
-def _fsync_directory(path: Path) -> None:
+def fsync_directory(path: Path) -> None:
+    """Persist directory changes where the filesystem supports it."""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
@@ -436,7 +442,7 @@ def append_jsonl(path, records, *, fsync: bool = True, exclusive: bool = False) 
         _write_all(opened.descriptor, payload, operation="appending audit JSONL")
         if fsync:
             os.fsync(opened.descriptor)
-            _fsync_directory(opened.parent)
+            fsync_directory(opened.parent)
         _assert_open_identity(opened)
     finally:
         os.close(opened.descriptor)
@@ -546,7 +552,7 @@ def append_unique_jsonl(
             )
             if fsync:
                 os.fsync(audit.descriptor)
-                _fsync_directory(audit.parent)
+                fsync_directory(audit.parent)
             _assert_open_identity(audit)
             _assert_open_identity(lock)
         finally:
@@ -554,7 +560,7 @@ def append_unique_jsonl(
     finally:
         try:
             if locked:
-                _unlock(lock.descriptor)
+                unlock_file(lock.descriptor)
         finally:
             os.close(lock.descriptor)
     return p
@@ -647,7 +653,7 @@ def append_bounded_jsonl(
             _write_all(out.descriptor, payload, operation="appending audit JSONL")
             if fsync:
                 os.fsync(out.descriptor)
-                _fsync_directory(out.parent)
+                fsync_directory(out.parent)
             _assert_open_identity(out)
             _assert_open_identity(lock)
         finally:
@@ -655,7 +661,7 @@ def append_bounded_jsonl(
     finally:
         try:
             if locked:
-                _unlock(lock.descriptor)
+                unlock_file(lock.descriptor)
         finally:
             os.close(lock.descriptor)
     return p

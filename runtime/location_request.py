@@ -35,14 +35,14 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
-import fcntl
-import os
 import time
 import uuid
 from pathlib import Path
 from typing import Optional
 
 import config as _C  # §7.11
+from audit_jsonl import advisory_file_lock
+
 PENDING_DIR = _C.PATH_USER_STATE / "location_pending"
 LOCK_PATH = _C.PATH_USER_STATE / "location_pending.lock"
 DEFAULT_TIMEOUT_S = 300
@@ -59,14 +59,8 @@ def _path(pending_id: str) -> Path:
 @contextmanager
 def _pending_lock(*, exclusive: bool):
     _C.ensure_private_dir(LOCK_PATH.parent)
-    descriptor = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(
-            descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    with advisory_file_lock(LOCK_PATH, exclusive=exclusive):
         yield
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def request(*, turn_id: str, actor: str, owner_user_id: str,

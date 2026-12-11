@@ -29,13 +29,9 @@ equivalence_gate  = "verified"
 it = "SCOPO: elenca directory e file; in modalità ricorsiva visita le sottocartelle in parallelo. PATTERN: list_dirs(path=\"/tmp\", recursive=false). NON: creare (create_dirs), cancellare (delete_dirs), cercare pattern (find_dirs). OUT: elementi ordinati e conteggio completo."
 en = "SCOPO: lists directories and files; recursive mode walks subdirectories in parallel. PATTERN: list_dirs(path=\"/tmp\", recursive=false). NON: create (create_dirs), delete (delete_dirs), search patterns (find_dirs). OUT: sorted entries and complete count."
 
-# path_alias.py e' co-locato (symlink -> runtime/path_alias.py, zero-drift): e'
-# una dipendenza runtime SPECIFICA di list_dirs (non universale come lo shim
-# executor_helpers/messages), quindi viaggia COL bundle → l'esecuzione remota
-# sul device non dipende da uno shim aggiornato. §7.2 modulare, §7.3 generale.
 [code]
-files  = ["list_dirs.py", "path_alias.py"]
-digest = "sha256:050904d1457a6806790100f6201fa16bb147a57650d0281e129c69eb8cf664a1"
+files  = ["list_dirs.py"]
+digest = "sha256:3850ea20fa1328a5f91a6a1fbc2cf39776eb72ae584d2715133caf70c2ed6665"
 
 [args]
 type     = "object"

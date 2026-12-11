@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import config as _C  # §7.11 — rispetta METNOS_USER_STATE
 import detection_lexicon as _dl
 import detection_lexicon_seed_parsers as _parser_lex
+from observed_dates import _phrase_alt
 DB_PATH = _C.DB_RECURRING_TASKS
 
 _TASK_TABLE_SQL = """
@@ -389,22 +390,6 @@ def _parse_when(when: str) -> str:
 # «Every 30 min: read the new open issues…» finiva nel decomposer/engine
 # che eseguivano il CORPO subito → «Pipeline malformata».
 
-def _phrase_alt(forms) -> str:
-    return "|".join(
-        re.escape(str(form)).replace(r"\ ", r"\s+")
-        for form in sorted(set(forms or ()), key=lambda item: (-len(item), item))
-        if str(form).strip()
-    )
-
-
-def _surface_to_canonical(mapping: dict) -> dict[str, str]:
-    return {
-        str(surface).casefold(): str(canonical)
-        for canonical, forms in mapping.items()
-        for surface in forms
-    }
-
-
 def _strip_create_framing(body: str, lexicon: dict[str, object]) -> str:
     """Toglie l'inquadramento di creazione-task lasciando SOLO l'azione.
     Universale e deterministico: nessuna lista di verbi, ancora sul sostantivo
@@ -466,7 +451,7 @@ def is_scheduling_query(query: str) -> bool:
         return False
     prefixes = _phrase_alt(lexicon["parser.recurrence.quantifier"] +
                            lexicon["parser.recurrence.offset_prefix"])
-    units = _phrase_alt(_surface_to_canonical(lexicon["parser.recurrence.unit"]))
+    units = _phrase_alt(_parser_lex.surface_to_canonical(lexicon["parser.recurrence.unit"]))
     standalone = _phrase_alt(lexicon["parser.recurrence.daily"] +
                             lexicon["parser.recurrence.hourly"])
     query = _strip_create_framing(_strip_clause(query, (0, 0), lexicon), lexicon)
@@ -486,7 +471,7 @@ def parse_recurrence_query(query: str) -> dict | None:
     times: int | None = None
     quantifiers = _phrase_alt(lexicon["parser.recurrence.quantifier"])
     offsets = _phrase_alt(lexicon["parser.recurrence.offset_prefix"])
-    reverse_units = _surface_to_canonical(
+    reverse_units = _parser_lex.surface_to_canonical(
         lexicon["parser.recurrence.unit"])
     units = _phrase_alt(reverse_units)
     at_forms = _phrase_alt(lexicon["parser.recurrence.at"])

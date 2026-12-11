@@ -13,14 +13,13 @@ Stati: pending → done | failed | expired. TTL default 24h
 """
 from __future__ import annotations
 
-import fcntl
 import os
 import time
 import uuid
 from contextlib import contextmanager
 
 import config as _C  # §7.11
-from audit_jsonl import jsonl_line, read_jsonl_records
+from audit_jsonl import advisory_file_lock, jsonl_line, read_jsonl_records
 
 DB_PATH = _C.PATH_USER_DATA / "deferred_turns.jsonl"
 LOCK_PATH = _C.PATH_USER_DATA / "deferred_turns.lock"
@@ -29,14 +28,8 @@ LOCK_PATH = _C.PATH_USER_DATA / "deferred_turns.lock"
 @contextmanager
 def _store_lock(*, exclusive: bool):
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(
-            descriptor, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+    with advisory_file_lock(LOCK_PATH, exclusive=exclusive):
         yield
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
 
 
 def _write_all(descriptor: int, body: bytes) -> None:

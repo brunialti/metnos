@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -103,6 +104,26 @@ def _is_ssl_error(stderr: str) -> bool:
     if not stderr:
         return False
     return any(p in stderr for p in _SSL_PATTERNS)
+
+
+def run_with_oauth(
+    argv: list[str],
+    *,
+    executor: str,
+    args_base: dict,
+    runner: Callable,
+    auth_handler: Callable,
+    result_kind: str | None = None,
+    refresh_token: Callable[[], bool] | None = None,
+) -> tuple[dict | list | None, dict | None]:
+    """Keep the provider's consent shape on both the preflight and retry paths."""
+    on_auth_failure = partial(auth_handler, executor=executor)
+    if result_kind is not None:
+        on_auth_failure = partial(on_auth_failure, result_kind=result_kind)
+    if refresh_token is not None and not refresh_token():
+        return None, on_auth_failure(args_base)
+    return runner(argv, executor=executor, args_base=args_base,
+                  auth_handler=on_auth_failure)
 
 
 def run_with_retry(

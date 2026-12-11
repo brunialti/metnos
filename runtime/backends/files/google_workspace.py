@@ -26,13 +26,14 @@ from __future__ import annotations
 import json
 import re
 import sys
+from functools import partial
 from pathlib import Path
 
 _RUNTIME = Path(__file__).resolve().parent.parent.parent
 if str(_RUNTIME) not in sys.path:
     sys.path.insert(0, str(_RUNTIME))
 
-from backends._google_api_runner import run_with_retry  # noqa: E402
+from backends._google_api_runner import run_with_oauth, run_with_retry  # noqa: E402
 from backends._google_auth_common import (  # noqa: E402
     ensure_fresh_token as _ensure_fresh_token,
     auth_needs_inputs as _auth_needs_inputs,
@@ -302,25 +303,10 @@ def _single_id_from_args_or_locator(args: dict, *, id_arg: str,
     return ids[0], None
 
 
-def _run_drive(argv: list[str], *, executor: str, args_base: dict,
-               result_kind: str = "entries"
-               ) -> tuple[dict | list | None, dict | None]:
-    """Thin wrapper su `run_with_retry` per CLI `google_api.py drive ...`.
-    `result_kind` propagato all'`_auth_needs_inputs` per shape return
-    (entries vs results) coerente con il verb canonical."""
-    # Guard PROATTIVO (§7.3, universale per ogni op google): assicura un token
-    # OAuth fresco PRIMA di lanciare il subprocess skill. _ensure_fresh_token
-    # rinnova automaticamente un token scaduto (fallback resilienza, scade ~1h);
-    # se assente / non rinnovabile / refresh fallito → needs_inputs (ok:True),
-    # mai un traceback mal-classificato (es. ERR_PATH_NOT_FOUND con la traccia).
-    if not _ensure_fresh_token():
-        return None, _auth_needs_inputs(
-            args_base, executor=executor, result_kind=result_kind)
-    return run_with_retry(
-        argv, executor=executor, args_base=args_base,
-        auth_handler=lambda ab: _auth_needs_inputs(
-            ab, executor=executor, result_kind=result_kind),
-    )
+_run_drive = partial(
+    run_with_oauth, runner=run_with_retry, auth_handler=_auth_needs_inputs,
+    result_kind="entries", refresh_token=_ensure_fresh_token,
+)
 
 
 # --------------------------------------------------------------------------

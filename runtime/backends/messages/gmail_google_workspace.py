@@ -20,6 +20,7 @@ Funzioni esposte (coerenti con `email_metnos`):
 from __future__ import annotations
 
 import sys
+from functools import partial
 from pathlib import Path
 
 _RUNTIME = Path(__file__).resolve().parent.parent.parent
@@ -29,7 +30,7 @@ if str(_RUNTIME) not in sys.path:
 from backends._google_auth_common import (  # noqa: E402
     auth_needs_inputs as _common_auth_needs_inputs,
 )
-from backends._google_api_runner import run_with_retry  # noqa: E402
+from backends._google_api_runner import run_with_oauth, run_with_retry  # noqa: E402
 import detection_lexicon_seed_residual_am as _residual_lexicon  # noqa: E402
 from messages import get as _msg  # noqa: E402
 from record_dates import observed_field  # noqa: E402
@@ -45,13 +46,8 @@ def _auth_needs_inputs(args_base: dict, *, executor: str) -> dict:
         args_base, executor=executor, result_kind="results")
 
 
-def _run_gmail(argv: list[str], *, executor: str,
-               args_base: dict) -> tuple[dict | list | None, dict | None]:
-    """Thin wrapper su `run_with_retry` per CLI `google_api.py gmail ...`."""
-    return run_with_retry(
-        argv, executor=executor, args_base=args_base,
-        auth_handler=lambda ab: _auth_needs_inputs(ab, executor=executor),
-    )
+_run_gmail = partial(run_with_oauth, runner=run_with_retry,
+                     auth_handler=_auth_needs_inputs)
 
 
 # --------------------------------------------------------------------------

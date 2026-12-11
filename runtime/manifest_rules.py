@@ -62,6 +62,15 @@ CHAPTERS = ("SCOPO:", "PATTERN:", "NON:", "OUT:")
 UNIVERSAL_ARGS = frozenset({"from_step", "entries"})
 
 
+def escape_toml_basic(s: str) -> str:
+    """Escape per stringa basic TOML single-line."""
+    return (s.replace("\\", "\\\\")
+             .replace('"', '\\"')
+             .replace("\n", "\\n")
+             .replace("\r", "\\r")
+             .replace("\t", "\\t"))
+
+
 def _first_sentence(desc: str) -> str:
     """Prima frase robusta: spezza solo a '. ' (punto + spazio) o a fine stringa.
     NON spezza ad acronimi/estensioni con punto interno (es. '.html', '.py')."""
