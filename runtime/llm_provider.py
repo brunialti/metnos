@@ -85,6 +85,11 @@ class ChatResult:
 
 
 @dataclass
+class SchemaChatResult(ChatResult):
+    value: object = field(kw_only=True)
+
+
+@dataclass
 class ToolCall:
     name: str
     arguments: dict
@@ -267,6 +272,22 @@ def _strip_thought(s):
     return _LOCAL_THOUGHT_RE.sub('', s).strip()
 
 
+def _read_schema_response(content, finish_reason, validator):
+    if finish_reason == "length":
+        raise _monitor.SchemaResponseError("json_truncated")
+
+    def reject_constant(_constant):
+        raise _monitor.SchemaResponseError("json_invalid")
+
+    try:
+        value = json.loads(content, parse_constant=reject_constant)
+    except (TypeError, ValueError):
+        raise _monitor.SchemaResponseError("json_invalid") from None
+    if not validator.is_valid(value):
+        raise _monitor.SchemaResponseError("json_schema_mismatch")
+    return value
+
+
 # The signed planning probe installs its transport observer for one run.
 _llama_measure = ContextVar("llama_measure", default=None)
 
@@ -309,7 +330,7 @@ class LlamaCppProvider:
             return json.loads(resp.read().decode("utf-8"))
 
     def chat(self, system, user, *, max_tokens=512, temperature=0, think=None,
-             reasoning_budget=1024, grammar: str | None = None,
+             reasoning_budget=1024, grammar: str | None = None, schema: dict | bool | None = None,
              seed: int | None = None, request_timeout_s=None):
         """think semantics (allineato a suprastructure/openai_compat):
             False  → enable_thinking=False, niente reasoning budget. Risposta
@@ -325,6 +346,9 @@ class LlamaCppProvider:
         `grammar` (GBNF, opzionale): se non None, vincola l'output del
         modello alla grammatica fornita (ADR 0133). Usato dal telos engine
         Naming Authority per forzare vocab §2.2 in proposed names.
+
+        `schema` richiede un carico registrato e restituisce il JSON verificato
+        in `SchemaChatResult.value`. È alternativo a `grammar`.
         """
         payload = {
             "model": self.model,
@@ -349,10 +373,27 @@ class LlamaCppProvider:
         elif think is True:
             payload["chat_template_kwargs"] = {"enable_thinking": True}
             payload["reasoning_budget_tokens"] = reasoning_budget
-        if grammar is not None:
+        validator = None
+        if schema is not None:
+            if grammar is not None:
+                raise ValueError("grammar and schema are mutually exclusive")
+            from jsonschema import Draft202012Validator
+            from llm_workloads import workload_for_request
+
+            workload = workload_for_request(_telemetry.current_tier())
+            if workload is None:
+                raise ValueError("schema requires a registered workload")
+            Draft202012Validator.check_schema(schema)
+            validator = Draft202012Validator(schema)
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": workload, "strict": False, "schema": schema},
+            }
+        elif grammar is not None:
             payload["grammar"] = grammar
         return self._call(payload, expect_tools=False,
                           grammar_mode=grammar is not None,
+                          schema_validator=validator,
                           request_timeout_s=request_timeout_s)
 
     def chat_with_tools(self, system, user, tools, history=None, *,
@@ -452,7 +493,7 @@ class LlamaCppProvider:
 
     @_monitor.provider_call("llamacpp")
     def _call(self, payload, expect_tools, *, grammar_mode: bool = False,
-              request_timeout_s=None):
+              schema_validator=None, request_timeout_s=None):
         # ADR 0120: inject id_slot per slot affinity. llama-server passa
         # la richiesta direttamente allo slot N bypassando LCP-similarity.
         if self.id_slot is not None and "id_slot" not in payload:
@@ -478,17 +519,22 @@ class LlamaCppProvider:
 
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
-        raw_content = msg.get("content") or ""
         reasoning_content = msg.get("reasoning_content") or ""
-        thinking = ""
-        m = _LOCAL_THOUGHT_RE.search(raw_content)
-        if m:
-            thinking = m.group(0)
-        elif reasoning_content:
+        if schema_validator is not None:
+            text = msg.get("content")
+            value = _read_schema_response(text, choice.get("finish_reason"), schema_validator)
             thinking = reasoning_content
-        text = _strip_thought(raw_content)
-        if not text and not msg.get("tool_calls") and reasoning_content:
-            text = reasoning_content
+        else:
+            raw_content = msg.get("content") or ""
+            thinking = ""
+            m = _LOCAL_THOUGHT_RE.search(raw_content)
+            if m:
+                thinking = m.group(0)
+            elif reasoning_content:
+                thinking = reasoning_content
+            text = _strip_thought(raw_content)
+            if not text and not msg.get("tool_calls") and reasoning_content:
+                text = reasoning_content
 
         usage = data.get("usage") or {}
         in_toks = usage.get("prompt_tokens", 0)
@@ -534,11 +580,15 @@ class LlamaCppProvider:
                 latency_ms=latency, thinking=thinking,
             )
         else:
-            res = ChatResult(
+            result = dict(
                 text=text, in_tokens=in_toks, out_tokens=out_toks,
                 model=self.model, provider="llamacpp",
                 latency_ms=latency, thinking=thinking,
             )
+            if schema_validator is None:
+                res = ChatResult(**result)
+            else:
+                res = SchemaChatResult(**result, value=value)
         # Universal observability hook (pass-through: never mutates res).
         _msgs = payload.get("messages") or []
         _sys = next((m.get("content", "") for m in _msgs
@@ -1210,7 +1260,9 @@ class StubProvider:
         else:
             self._calls_iter = None
 
-    def chat(self, system, user, **kwargs):
+    def chat(self, system, user, *, schema=None, **kwargs):
+        if schema is not None:
+            raise TypeError("StubProvider does not support schema")
         return ChatResult(
             text=self.scripted_response, in_tokens=10, out_tokens=2,
             model="stub", provider="stub", latency_ms=1,

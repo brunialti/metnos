@@ -31,6 +31,12 @@ class LocalModelUnavailable(ProviderError):
     """A local invocation failed. The cause is for internal classification."""
 
 
+class SchemaResponseError(ProviderError):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
 def external_models_denied() -> bool:
     return _local_models_only.get() or os.environ.get(_DENY_EXTERNAL_ENV) == "1"
 
@@ -72,6 +78,10 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
         mark_call_started()
         try:
             yield observation
+        except SchemaResponseError as exc:
+            if observation is not None:
+                observation["error_code"] = exc.code
+            raise
         except LocalModelUnavailable:
             raise
         except (ProviderError, OSError, http.client.HTTPException, subprocess.SubprocessError,

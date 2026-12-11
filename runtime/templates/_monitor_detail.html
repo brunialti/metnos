@@ -29,6 +29,11 @@
   <h2 id="monitor-turns-title">{{ msg('UI_MONITOR_LINKED_TURNS') }}</h2>
   {% for segment in monitor.segments %}<p>{% if segment.turn_url|default('') %}<a href="{{ segment.turn_url }}">{{ msg('UI_MONITOR_TURN') }} {{ segment.turn_id }}</a>{% else %}{{ msg('UI_MONITOR_TURN') }} {{ segment.turn_id or msg('UI_MONITOR_UNAVAILABLE') }}{% endif %} · {{ m.timestamp(segment.started_at) }} · {{ m.status(segment.status) }}</p>{% else %}<p class="muted">{{ msg('UI_MONITOR_NO_TURNS') }}</p>{% endfor %}
 </section>
+{% set schema_errors = {
+  'json_truncated': 'UI_MONITOR_JSON_TRUNCATED',
+  'json_invalid': 'UI_MONITOR_JSON_INVALID',
+  'json_schema_mismatch': 'UI_MONITOR_JSON_SCHEMA_MISMATCH'
+} %}
 <div class="table-wrap monitor-table" tabindex="0" role="region" aria-label="{{ msg('UI_MONITOR_CALL_TABLE') }}">
 <table>
   <caption>{{ msg('UI_MONITOR_CALL_TABLE') }}</caption>
@@ -48,7 +53,7 @@
     <td class="monitor-numeric">{{ m.number(call.prefill_tps, 1) }}<small class="monitor-time">{{ m.duration(call.prefill_ms) }} {{ msg('UI_MONITOR_SECONDS') }} · {{ m.number(call.prefill_tokens) }} {{ msg('UI_MONITOR_TOKEN_UNIT') }}</small></td>
     <td class="monitor-numeric">{{ m.number(call.generation_tps, 1) }}<small class="monitor-time">{{ m.duration(call.generation_ms) }} {{ msg('UI_MONITOR_SECONDS') }} · {{ m.number(call.generation_tokens) }} {{ msg('UI_MONITOR_TOKEN_UNIT') }}</small></td>
     <td>{{ call.workload or msg('UI_MONITOR_UNKNOWN') }}<small class="monitor-time">{{ msg('UI_MONITOR_ATTEMPT') }} {{ call.attempt_no }}</small></td>
-    <td>{{ m.status(call.status) }}{% if call.error_code %}<small class="monitor-time">{{ call.error_code }}</small>{% endif %}</td>
+    <td>{{ m.status(call.status) }}{% if call.error_code %}<small class="monitor-time">{{ msg(schema_errors[call.error_code]) if call.error_code in schema_errors else call.error_code }}</small>{% endif %}</td>
     <td class="monitor-numeric">{{ m.number(call.input_tokens) }} / {{ m.number(call.output_tokens) }}{% if call.reasoning_tokens|default(none) is not none %}<small class="monitor-time">{{ msg('UI_MONITOR_REASONING_TOKENS') }}: {{ m.number(call.reasoning_tokens) }}</small>{% endif %}</td>
     <td class="monitor-numeric">{{ m.number(call.cached_input_tokens) }}</td>
     <td>{% if call.metric_sources or call.missing_reasons %}<details><summary>{{ msg('UI_MONITOR_SOURCES_AND_GAPS') }}</summary>{% for metric,source in (call.metric_sources or {}).items() %}<small class="monitor-time">{{ m.metric_label(metric) }}: {{ m.provenance(source) }}</small>{% endfor %}{% for metric,reason in (call.missing_reasons or {}).items() %}<small class="monitor-time">{{ m.metric_label(metric) }}: {{ m.provenance(reason) }}</small>{% endfor %}</details>{% else %}<span class="muted">{{ msg('UI_MONITOR_UNAVAILABLE') }}</span>{% endif %}</td>

@@ -409,7 +409,7 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
         yield record
     except BaseException as exc:
         record["status"] = _failure_status(exc)
-        record["error_code"] = record["status"]
+        record.setdefault("error_code", record["status"])
         raise
     finally:
         record["_wall_ms"] = (time.perf_counter_ns() - start) / 1_000_000
