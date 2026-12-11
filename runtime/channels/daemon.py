@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Annotated
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -342,8 +343,9 @@ def _classify_yes_no(text: str, *, allow_technical: bool = False) -> str:
     return "other"
 
 
-PAIR_COMMAND = "/pair "
-START_COMMAND = "/start "  # Multi-user pairing token (ADR 0083, 4/5/2026)
+PAIR_COMMAND: Annotated[str, "metnos.input_protocol"] = "/pair "
+# Multi-user pairing token (ADR 0083, 4/5/2026).
+START_COMMAND: Annotated[str, "metnos.input_protocol"] = "/start "
 LEVEL_BLOCKS_RUN = {"ReadOnly"}  # questi non ottengono run_turn (per ora)
 
 

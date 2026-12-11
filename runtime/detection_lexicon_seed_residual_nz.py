@@ -18,29 +18,29 @@ import detection_lexicon as _dl
 log = logging.getLogger("metnos.detection_lexicon.seed_residual_nz")
 
 PATH_ALIAS_PREFIX = "residual.path_alias.route."
-PATH_ALIAS_ROUTES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("00", ("immagini", "Pictures", "Immagini", "Foto", "Images", "images")),
-    ("01", ("foto", "Pictures", "Foto", "Immagini", "images")),
-    ("02", ("documenti", "Documents", "Documenti", "Docs")),
-    ("03", ("musica", "Music", "Musica")),
-    ("04", ("video", "Videos", "Video", "Movies")),
-    ("05", ("scaricati", "Downloads", "Scaricati", "Download")),
-    ("06", ("scrivania", "Desktop", "Scrivania")),
-    ("07", ("modelli", "Templates", "Modelli")),
-    ("08", ("pubblici", "Public", "Pubblici")),
-    ("09", ("pictures", "Pictures", "Immagini", "Foto")),
-    ("10", ("documents", "Documents", "Documenti")),
-    ("11", ("music", "Music", "Musica")),
-    ("12", ("videos", "Videos", "Video", "Movies")),
-    ("13", ("movies", "Movies", "Videos", "Video")),
-    ("14", ("downloads", "Downloads", "Scaricati")),
-    ("15", ("desktop", "Desktop", "Scrivania")),
-    ("16", ("templates", "Templates", "Modelli")),
-    ("17", ("public", "Public", "Pubblici")),
-    ("18", ("images", "Pictures", "Immagini", "images")),
+PATH_ALIAS_ROUTES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("00", "immagini", ("Pictures", "Immagini", "Foto", "Images", "images")),
+    ("01", "foto", ("Pictures", "Foto", "Immagini", "images")),
+    ("02", "documenti", ("Documents", "Documenti", "Docs")),
+    ("03", "musica", ("Music", "Musica")),
+    ("04", "video", ("Videos", "Video", "Movies")),
+    ("05", "scaricati", ("Downloads", "Scaricati", "Download")),
+    ("06", "scrivania", ("Desktop", "Scrivania")),
+    ("07", "modelli", ("Templates", "Modelli")),
+    ("08", "pubblici", ("Public", "Pubblici")),
+    ("09", "pictures", ("Pictures", "Immagini", "Foto")),
+    ("10", "documents", ("Documents", "Documenti")),
+    ("11", "music", ("Music", "Musica")),
+    ("12", "videos", ("Videos", "Video", "Movies")),
+    ("13", "movies", ("Movies", "Videos", "Video")),
+    ("14", "downloads", ("Downloads", "Scaricati")),
+    ("15", "desktop", ("Desktop", "Scrivania")),
+    ("16", "templates", ("Templates", "Modelli")),
+    ("17", "public", ("Public", "Pubblici")),
+    ("18", "images", ("Pictures", "Immagini", "images")),
 )
 PATH_ALIAS_CONCEPTS = tuple(
-    PATH_ALIAS_PREFIX + route_id for route_id, _payload in PATH_ALIAS_ROUTES
+    PATH_ALIAS_PREFIX + route_id for route_id, _trigger, _destinations in PATH_ALIAS_ROUTES
 )
 
 TABULAR_CONCEPT_ALIASES = "residual.tabular_projection.concept_aliases"
@@ -172,15 +172,23 @@ CONCEPTS = MANUAL_CONCEPTS | AUTOMATIC_CONCEPTS
 _registered_target: tuple[str, int] | None = None
 
 
+def _reencode_alias(payload):
+    if isinstance(payload, list) and len(payload) >= 2:
+        return {"alias": payload[:1], "directories": payload[1:]}
+    return payload
+
+
 def register_all() -> None:
     """Registra il corpus storico senza dipendere dal seed centrale."""
-    for route_id, route in PATH_ALIAS_ROUTES:
+    for route_id, trigger, destinations in PATH_ALIAS_ROUTES:
+        route = {"alias": [trigger], "directories": list(destinations)}
         _dl.register(
             PATH_ALIAS_PREFIX + route_id,
-            "phrases",
-            it=list(route),
-            en=list(route),
+            "mapping",
+            it=route,
+            en=route,
             review_policy="manual",
+            reencode=_reencode_alias,
         )
     _dl.register(
         TABULAR_CONCEPT_ALIASES,
@@ -232,7 +240,7 @@ def register_all() -> None:
 def _all_seed_rows_ready() -> bool:
     for concept in CONCEPTS:
         expected_kind = "mapping" if concept in {
-            TABULAR_CONCEPT_ALIASES, TABULAR_ORDINALS,
+            *PATH_ALIAS_CONCEPTS, TABULAR_CONCEPT_ALIASES, TABULAR_ORDINALS,
         } else "phrases"
         expected_policy = "manual" if concept in MANUAL_CONCEPTS else "automatic"
         for language in ("it", "en"):
@@ -281,7 +289,7 @@ def path_user_dir_aliases() -> dict[str, list[str]] | None:
     """Route localizzate pronte, oppure ``None`` per il gate mutating."""
     _ensure_registered()
     snapshot = _dl.native_ready_family_resources(
-        {concept: "phrases" for concept in PATH_ALIAS_CONCEPTS},
+        dict.fromkeys(PATH_ALIAS_CONCEPTS, "mapping"),
         require_manual=True,
         include_reviewed_baselines=True,
     )
@@ -291,11 +299,15 @@ def path_user_dir_aliases() -> dict[str, list[str]] | None:
     for concept in PATH_ALIAS_CONCEPTS:
         for resource in snapshot[concept]:
             payload = resource.get("payload") if resource else None
-            if (not isinstance(payload, list) or len(payload) < 2
-                    or not all(isinstance(item, str) and item.strip() for item in payload)):
+            if not isinstance(payload, dict):
                 return None
-            trigger = payload[0].strip().casefold()
-            candidates = [item.strip() for item in payload[1:]]
+            names, destinations = payload.get("alias"), payload.get("directories")
+            if (not isinstance(names, list) or len(names) != 1
+                    or not isinstance(destinations, list) or not destinations
+                    or not all(isinstance(item, str) and item.strip() for item in (*names, *destinations))):
+                return None
+            trigger = names[0].strip().casefold()
+            candidates = [item.strip() for item in destinations]
             previous = aliases.get(trigger)
             if previous is not None and previous != candidates:
                 return None

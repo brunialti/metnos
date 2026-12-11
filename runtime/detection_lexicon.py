@@ -43,7 +43,7 @@ import re
 import sqlite3
 import unicodedata
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import wraps
 
 import config as _C  # §7.11
@@ -326,15 +326,18 @@ def _startup_coverage_check() -> None:
 def register(concept: str, kind: str, *, it=None, en=None,
              translations: dict | None = None,
              match_mode: str = "substring",
-             review_policy: str = "automatic") -> bool:
+             review_policy: str = "automatic",
+             reencode: Callable[[object], object] | None = None) -> bool:
     """Seed a concept from an open language table. Idempotent.
 
     Scrive una riga assente e RIALLINEA una riga che diverge dal seed (kind,
-    match_mode o payload). Le lingue non seedate non vengono mai toccate: le
+    match_mode o payload). Di norma le lingue non seedate restano intatte: le
     scrive il daemon di traduzione.
 
     ``it``/``en`` remain compatibility arguments for the distributed corpus;
     new callers can provide any BCP-47 keys through ``translations``.
+    ``reencode`` preserves reviewed translations when a source changes only
+    its representation. The old payload must convert exactly to the seed.
     Ritorna True se ha scritto almeno una riga, False se gia' presente.
     Comportamento gemello di `i18n.register_key_if_missing`.
     """
@@ -365,6 +368,7 @@ def register(concept: str, kind: str, *, it=None, en=None,
     has_review_policy = _has_column(conn, "review_policy")
     wrote = False
     semantic_realignment = False
+    reencoded_sources = {}
     try:
         for lang, payload in sorted(payloads.items()):
             js = json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -378,28 +382,32 @@ def register(concept: str, kind: str, *, it=None, en=None,
                 (concept, lang),
             ).fetchone()
             if row is not None:
-                # The seed is the authority for the languages it declares, and
-                # only for those: a translated row of another language is never
-                # touched here.  Without this, changing a concept's KIND — say
-                # from a hand-written regex to a translatable phrase list —
-                # would reach a new installation and never an existing one, and
-                # the two would diverge silently.  Compared canonically, so an
-                # unchanged seed still writes nothing and the caches stay warm.
+                # The seed is authoritative for the languages it declares.
+                # Align existing installations with a new seed, then migrate
+                # any translations proven compatible with that change.
                 stored = (row[0], row[1], row[2])
                 desired = (kind, match_mode, js)
                 policy_matches = (
                     not has_review_policy or row[3] == review_policy
                 )
-                provenance_matches = (
-                    row[4] == lang
-                    and row[5] == _sha256(js)
+                source_current = (
+                    row[2] is not None
+                    and row[4] == lang
+                    and row[5] == _sha256(row[2])
                     and not int(row[6] or 0)
                     and row[7] is None
                 )
-                if stored == desired and policy_matches and provenance_matches:
+                if stored == desired and policy_matches and source_current:
                     continue
                 if stored != desired or not policy_matches:
-                    semantic_realignment = True
+                    compatible = (
+                        reencode is not None and policy_matches and source_current
+                        and row[1] == match_mode and _reencode_payload(row[2], reencode) == payload
+                    )
+                    if compatible:
+                        reencoded_sources[lang] = row[5], _sha256(js), payload
+                    else:
+                        semantic_realignment = True
                 if has_review_policy:
                     conn.execute(
                         "UPDATE detection_lexicon SET kind=?, match_mode=?, "
@@ -499,6 +507,8 @@ def register(concept: str, kind: str, *, it=None, en=None,
                     f"WHERE concept=? AND lang NOT IN ({placeholders})",
                     (kind, match_mode, concept, *sorted(payloads)),
                 )
+        elif reencoded_sources and reencode is not None:
+            _reencode_translations(conn, concept, kind, reencoded_sources, reencode)
         if wrote:
             # Dentro il try: un commit fallito e' un fallimento di questo
             # concetto come gli altri, e deve passare dal rollback invece di
@@ -528,6 +538,37 @@ def register(concept: str, kind: str, *, it=None, en=None,
             pass
         _invalidate(concept)
     return wrote
+
+
+def _reencode_payload(raw, reencode):
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return None
+    return reencode(payload)
+
+
+def _reencode_translations(conn, concept, kind, sources, reencode) -> None:
+    for language, raw, source, source_hash, version in conn.execute(
+        "SELECT lang,payload,source_lang,source_text_hash,version_hash "
+        "FROM detection_lexicon WHERE concept=? AND lang<>source_lang "
+        "AND needs_translation=0 AND payload IS NOT NULL",
+        (concept,),
+    ).fetchall():
+        baseline = sources.get(source)
+        if baseline is None:
+            continue
+        old_hash, new_hash, source_payload = baseline
+        if source_hash != old_hash or version != _sha256(raw):
+            continue
+        validation = validate_payload_shape(kind, source_payload, _reencode_payload(raw, reencode))
+        if validation["ok"]:
+            payload = json.dumps(validation["payload"], ensure_ascii=False, sort_keys=True)
+            conn.execute(
+                "UPDATE detection_lexicon SET kind=?,payload=?,version_hash=?,source_text_hash=? "
+                "WHERE concept=? AND lang=?",
+                (kind, payload, _sha256(payload), new_hash, concept, language),
+            )
 
 
 @_synchronized

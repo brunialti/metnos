@@ -21,6 +21,7 @@ API:
     rank_adaptive(query, catalog, k_min=5, k_max=40) -> (list, info) (preferita)
 """
 import re
+from collections import Counter
 
 from logging_setup import get_logger
 log = get_logger(__name__)
@@ -104,62 +105,52 @@ def verb_to_canonical_mapping() -> dict[str, str]:
     }
 
 
-def object_hint_mapping() -> dict[str, list[str]]:
-    """Localized object hints with one exact compatibility baseline.
-
-    The historical list contains one intentional duplicate that contributes
-    to hit cardinality.  ``detection_lexicon.mapping`` correctly de-duplicates
-    ordinary forms, so this scoring consumer reads the versioned resources and
-    merges a partially materialized active language over exactly one baseline.
-    """
+def _object_hint_weights() -> dict[str, dict[str, int]]:
+    """Merge the active language with one editorial baseline in score order."""
     import detection_lexicon as _detlex
+    from detection_lexicon_seed import PREFILTER_OBJECT_WEIGHTS
 
     current = _detlex.current_lang()
     native = _detlex.resource_for_language(
         _PREFILTER_OBJECT_CONCEPT, current, fallback=False, ready_only=True,
     )
     baselines = _detlex.baseline_languages(_PREFILTER_OBJECT_CONCEPT)
-    candidates = [
-        _detlex.resource_for_language(
-            _PREFILTER_OBJECT_CONCEPT, lang, fallback=False, ready_only=True,
-        )
-        for lang in baselines
-        if lang != current
-    ]
 
-    def _resource_size(resource) -> int:
-        payload = resource.get("payload") if resource else None
-        return sum(
-            len(forms) for forms in payload.values()
-            if isinstance(forms, list)
-        ) if isinstance(payload, dict) else -1
-
-    baseline = max(candidates, key=_resource_size, default=None)
-    if native is None:
-        native = baseline
-        baseline = None
-
-    def _payload(resource) -> dict[str, list[str]]:
+    def weights(resource) -> dict[str, dict[str, int]]:
         if (not resource or resource.get("kind") != "mapping"
                 or not isinstance(resource.get("payload"), dict)):
             return {}
-        return {
-            str(canonical): [str(form) for form in forms if str(form)]
-            for canonical, forms in resource["payload"].items()
-            if isinstance(forms, list)
-        }
+        result = {}
+        for canonical, forms in resource["payload"].items():
+            if not isinstance(forms, list):
+                continue
+            counts = dict(Counter(str(form) for form in forms if str(form)))
+            if resource["lang"] in baselines:
+                for form, weight in PREFILTER_OBJECT_WEIGHTS.get(canonical, {}).items():
+                    if form in counts:
+                        counts[form] = max(counts[form], weight)
+            result[str(canonical)] = counts
+        return result
 
-    primary = _payload(native)
-    fallback = _payload(baseline)
-    merged = {canonical: list(forms) for canonical, forms in primary.items()}
-    if fallback:
-        for canonical, forms in fallback.items():
+    candidates = [
+        weights(_detlex.resource_for_language(
+            _PREFILTER_OBJECT_CONCEPT, lang, fallback=False, ready_only=True,
+        ))
+        for lang in baselines if lang != current
+    ]
+    baseline = max(
+        candidates,
+        key=lambda mapping: sum(sum(forms.values()) for forms in mapping.values()),
+        default={},
+    )
+    merged = weights(native) if native else baseline
+    if native:
+        for canonical, forms in baseline.items():
             if canonical not in merged:
-                merged[canonical] = list(forms)
+                merged[canonical] = forms
                 continue
             for form in forms:
-                if form not in merged[canonical]:
-                    merged[canonical].append(form)
+                merged[canonical].setdefault(form, 1)
     ordered = {
         canonical: merged[canonical]
         for canonical in _PREFILTER_OBJECT_ORDER if canonical in merged
@@ -169,6 +160,19 @@ def object_hint_mapping() -> dict[str, list[str]]:
         for canonical in sorted(set(merged) - set(ordered))
     })
     return ordered
+
+
+def object_hint_mapping() -> dict[str, list[str]]:
+    return {canonical: list(forms) for canonical, forms in _object_hint_weights().items()}
+
+
+def object_hint_scores(qtokens) -> dict[str, int]:
+    scores = {}
+    for canonical, forms in _object_hint_weights().items():
+        hits = sum(weight for form, weight in forms.items() if form in qtokens)
+        if hits:
+            scores[canonical] = hits
+    return scores
 
 
 def stopwords() -> frozenset[str]:
@@ -449,11 +453,7 @@ def detect_canonical_object(qtokens, query: str | None = None):
     `metnos.com`), object='urls' viene OVERRIDE. Generale per qualsiasi TLD,
     sostituisce la vecchia lista hardcoded di TLD negli object hint.
     """
-    scores = {}
-    for obj, hints in object_hint_mapping().items():
-        hit = sum(1 for h in hints if h in qtokens)
-        if hit:
-            scores[obj] = hit
+    scores = object_hint_scores(qtokens)
     # Override strutturale: presenza di dominio web → urls.
     if query and _detect_domain_in_query(query):
         # Add+force: se urls non era detected via token, lo introduciamo;

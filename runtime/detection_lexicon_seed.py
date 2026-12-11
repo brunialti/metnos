@@ -218,10 +218,7 @@ _PREFILTER_OBJECT_HINTS = {
                 "minimo", "massimo", "statistica"],
     "texts": ["testo", "testi", "text", "texts", "riga", "righe",
               "line", "lines", "log"],
-    # The duplicate historical "package" affected hit counts and therefore
-    # remains in the seed payload even though the registry merge de-duplicates
-    # forms from distinct languages.
-    "packages": ["package", "pacchetto", "pip", "apt", "package"],
+    "packages": ["package", "pacchetto", "pip", "apt"],
     "events": ["evento", "eventi", "event", "calendar", "calendario",
                "appuntamento", "appuntamenti", "appointment", "appointments",
                "riunione", "riunioni", "meeting", "meetings", "agenda",
@@ -247,6 +244,28 @@ _PREFILTER_OBJECT_HINTS = {
     "comments": ["commento", "commenti", "comment", "comments"],
     "workflows": ["workflow", "workflows", "pipeline"],
 }
+
+# Explicit weights for editorial forms in the prefilter score.
+PREFILTER_OBJECT_WEIGHTS = {"packages": {"package": 2}}
+
+
+def _reencode_object_hints(payload):
+    if not isinstance(payload, dict):
+        return payload
+    for canonical, weights in PREFILTER_OBJECT_WEIGHTS.items():
+        forms = payload.get(canonical)
+        if isinstance(forms, list):
+            seen = set()
+            unique = []
+            for form in forms:
+                if isinstance(form, str) and form in weights:
+                    if form in seen:
+                        continue
+                    seen.add(form)
+                unique.append(form)
+            payload[canonical] = unique
+    return payload
+
 
 _PREFILTER_OBJECT_EN = frozenset({
     "issue", "issues", "ticket", "pull", "pulls", "pull request", "pr",
@@ -440,7 +459,8 @@ def register_all() -> None:
         _PREFILTER_OBJECT_EN,
     )[1]
     R("prefilter.object_hint", "mapping", match_mode="word",
-      it=_PREFILTER_OBJECT_HINTS, en=object_hints_en)
+      it=_PREFILTER_OBJECT_HINTS, en=object_hints_en,
+      reencode=_reencode_object_hints)
     R("prefilter.stopword", "phrases", match_mode="word",
       it=[
           "il", "lo", "la", "i", "gli", "le", "un", "uno", "una",
@@ -996,6 +1016,10 @@ def register_all() -> None:
           "submit": ["submit", "confirm", "save", "publish"],
           "wait": ["wait", "pause"]},
       review_policy="manual")
+    # Both baselines provide the same instructions for the canonical parser.
+    builtin_login_actions = {"login": ["click login"], "continue": ["click login continue"]}
+    R("sites.login_builtin_action", "mapping", match_mode="word",
+      it=builtin_login_actions, en=builtin_login_actions, review_policy="manual")
     # Target che porta dalla landing page al form di autenticazione. Serve al
     # guard sites per distinguere un click PRE-login dalle azioni richieste
     # dopo l'accesso, senza imporre una sintassi alla frase dell'utente.

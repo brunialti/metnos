@@ -3184,14 +3184,15 @@ async def _op_login_attempt(*, session_id: str, owner: str | None = None,
                             "reason_code": "selector_missing",
                             "error_class": "target_unstable",
                             "session_id": session_id}
-                prepared = await _prepare_action_with_resource_fallback(
-                    entry, session_id,
-                    str(plan.get("original_action") or "click login"),
-                    plan.get("value_ref"))
-                executed = await _handle_prepared_action(
-                    entry, session_id,
-                    str(plan.get("original_action") or "click login"),
-                    prepared)
+                action = str(plan.get("original_action")
+                             or action_resolver.builtin_login_action("login"))
+                if action:
+                    prepared = await _prepare_action_with_resource_fallback(
+                        entry, session_id, action, plan.get("value_ref"))
+                    executed = await _handle_prepared_action(
+                        entry, session_id, action, prepared)
+                else:
+                    executed = {"ok": False, "error_class": "lexicon_unavailable"}
             if executed.get("approval_required"):
                 executed.update({"ok": True, "logged_in": False,
                                  "session_id": session_id})
@@ -3232,7 +3233,9 @@ async def _op_login_attempt(*, session_id: str, owner: str | None = None,
             if purpose != "continue":
                 return {"ok": False, "error_class": "unsupported_action"}
             # After filling identity, continuation remains deterministic.
-            action = "click login continue"
+            action = action_resolver.builtin_login_action(purpose)
+            if not action:
+                return {"ok": False, "error_class": "lexicon_unavailable"}
             prepared = await _prepare_action(
                 entry, session_id, action, None, allow_model=False)
             if prepared.get("ok"):
@@ -5374,16 +5377,18 @@ async def _discover_login_entry(entry: dict, session_id: str, flow: dict) -> dic
         return decision
 
     async def execute(choice: dict) -> dict:
+        action = action_resolver.builtin_login_action("login")
+        if not action:
+            return {"ok": False, "error_class": "lexicon_unavailable"}
         prepared = await _prepare_action(
-            entry, session_id, "click login", None, allow_model=False,
+            entry, session_id, action, None, allow_model=False,
             login_choice=choice)
         if prepared.get("ok"):
             prepared["plan"].update({"login_flow": True,
                                      "login_procedure": "login",
                                      "login_choice": choice})
             _apply_login_intent_grant(entry, prepared)
-        handled = await _handle_prepared_action(
-            entry, session_id, "click login", prepared)
+        handled = await _handle_prepared_action(entry, session_id, action, prepared)
         if handled.get("ok") and handled.get("executed"):
             return await _resume_blocked_login_destination(
                 entry, session_id, state, handled)
@@ -5427,15 +5432,17 @@ async def _discover_login_entry(entry: dict, session_id: str, flow: dict) -> dic
         if (result.get("error_class") == "selector_missing"
                 and not state.get("resource_attempted")
                 and int(state.get("actions", 0)) < login_navigation.MAX_ACTIONS):
-            expansion = _prepare_resource_expansion(
-                entry, session_id, "click login", None)
+            action = action_resolver.builtin_login_action("login")
+            if not action:
+                return {"ok": False, "error_class": "lexicon_unavailable"}
+            expansion = _prepare_resource_expansion(entry, session_id, action, None)
             if expansion is not None:
                 state["resource_attempted"] = True
                 state["actions"] = int(state.get("actions", 0)) + 1
                 expansion["plan"].update({"login_flow": True,
                     "login_procedure": "login", "login_entry_refresh": True})
                 return await _handle_prepared_action(
-                    entry, session_id, "click login", expansion)
+                    entry, session_id, action, expansion)
         return result
     except _CandidateObservationError as exc:
         # The page did not answer a read (live turn 0d08fc8d): the same closed
@@ -5482,8 +5489,11 @@ async def _resume_blocked_login_destination(entry: dict, session_id: str,
         return {"ok": False, "error_class": "mandate_scope_exceeded"}
     if int(state.get("actions", 0)) >= login_navigation.MAX_ACTIONS:
         return {"ok": False, "error_class": "login_step_limit"}
+    action = action_resolver.builtin_login_action("login")
+    if not action:
+        return {"ok": False, "error_class": "lexicon_unavailable"}
     expansion = _prepare_resource_expansion(
-        entry, session_id, "click login", None, required_hosts={host})
+        entry, session_id, action, None, required_hosts={host})
     if expansion is None:
         return {"ok": False, "error_class": "mandate_scope_exceeded"}
     if not expansion.get("ok"):
@@ -5491,8 +5501,7 @@ async def _resume_blocked_login_destination(entry: dict, session_id: str,
     expansion["plan"].update({"login_flow": True,
                               "login_procedure": "login",
                               "login_entry_cross_host": True})
-    return await _handle_prepared_action(
-        entry, session_id, "click login", expansion)
+    return await _handle_prepared_action(entry, session_id, action, expansion)
 
 
 def _blocked_login_navigation_hosts(entry: dict, *, popup: bool = False
@@ -10040,6 +10049,12 @@ async def _execute_resource_expansion(entry: dict, token: str,
                     not in {"http", "https"}
                     or _host_of_url(navigation_url) != hosts[0]):
                 return _target_changed(entry, "expansion_navigation_mismatch")
+    login_action = ""
+    if (plan.get("login_choice") and not plan.get("login_entry_cross_host")
+            and not plan.get("login_entry_refresh")):
+        login_action = action_resolver.builtin_login_action("login")
+        if not login_action:
+            return {"ok": False, "error_class": "lexicon_unavailable"}
     if plan.get("login_choice") or plan.get("login_entry_cross_host"):
         state = (entry.get("login_flow") or {}).get("entry_search", {})
         if int(state.get("actions", 0)) >= login_navigation.MAX_ACTIONS:
@@ -10119,7 +10134,7 @@ async def _execute_resource_expansion(entry: dict, token: str,
             return _target_changed(entry, "expansion_candidate_ambiguous")
         choice["candidate"] = matches[0]
         prepared = await _prepare_action(
-            entry, entry.get("_sid", ""), "click login", None,
+            entry, entry.get("_sid", ""), login_action, None,
             allow_model=False, login_choice=choice)
     else:
         prepared = await _prepare_action_with_resource_fallback(

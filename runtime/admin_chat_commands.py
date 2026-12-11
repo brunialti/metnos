@@ -21,12 +21,15 @@ Determinismo §7.9: niente LLM. Solo dispatch tabellare.
 from __future__ import annotations
 
 import re as _re
-from typing import Optional
+from typing import Annotated, Optional
 
 from messages import get as _msg  # §11 i18n
 
 
-PREFIX = "/admin"
+PREFIX: Annotated[str, "metnos.input_protocol"] = "/admin"
+_HELP_COMMANDS: Annotated[tuple[str, ...], "metnos.input_protocol"] = ("/help", "/?")
+_HELP_SUBCOMMAND: Annotated[str, "metnos.input_protocol"] = "help"
+_USER_SUBCOMMAND: Annotated[str, "metnos.input_protocol"] = "user"
 
 
 # Un comando ha una FORMA: prima parola `/parola`, senza altre barre e senza
@@ -34,13 +37,17 @@ PREFIX = "/admin"
 # pesa?» e' una domanda, «/clear» no — senza dover elencare i comandi che
 # vivono nel client web (7/8/2026: il Tutor, che gira PRIMA del runtime, si
 # prendeva tutti i comandi non elencati qui e rispondeva «non ho una guida»).
-_FORMA_COMANDO = _re.compile(r"^/(?:\?|[a-z][a-z0-9_-]*)$")
+_FORMA_COMANDO: Annotated[_re.Pattern[str], "metnos.input_protocol"] = _re.compile(
+    r"^/(?:\?|[a-z][a-z0-9_-]*)$"
+)
 
 
 # The commands the chat page runs by itself. Typed alone WITHOUT the slash
 # they are still that command, misspelt: on 12/11/2026 a bare «clear» was
 # planned as «undo the last action». The answer is the list of commands.
-CHAT_PAGE_COMMANDS = ("clear", "clearbuf", "reload", "health")
+CHAT_PAGE_COMMANDS: Annotated[tuple[str, ...], "metnos.input_protocol"] = (
+    "clear", "clearbuf", "reload", "health",
+)
 
 
 def is_command_shape(query: str) -> bool:
@@ -63,7 +70,7 @@ def matches(query: str) -> bool:
     if not isinstance(query, str):
         return False
     q = query.strip().lower()
-    if q == "/help" or q == "/?":
+    if q in _HELP_COMMANDS:
         return True
     return q.startswith(PREFIX + " ") or q == PREFIX
 
@@ -92,7 +99,7 @@ def dispatch(query: str, *,
     qlow = q.lower()
 
     # /help — visibile a tutti (mostra anche i comandi /admin se host).
-    if qlow == "/help" or qlow == "/?":
+    if qlow in _HELP_COMMANDS:
         return _global_help(actor=actor)
 
     # /admin* — restricted host.
@@ -100,9 +107,9 @@ def dispatch(query: str, *,
         return _msg("ERR_ADMIN_FORBIDDEN")
 
     tokens = q.split()
-    if len(tokens) == 1 or tokens[1].lower() == "help":
+    if len(tokens) == 1 or tokens[1].lower() == _HELP_SUBCOMMAND:
         return _admin_help()
-    if len(tokens) >= 2 and tokens[1].lower() == "user":
+    if len(tokens) >= 2 and tokens[1].lower() == _USER_SUBCOMMAND:
         return _dispatch_user(tokens[2:], origin=origin)
     return _msg("ERR_ADMIN_UNKNOWN")
 
@@ -131,7 +138,7 @@ def _dispatch_user(args: list, *, origin: str) -> str:
         return _msg("ERR_ADMIN_USER_MISSING_SUB")
     sub = args[0].lower()
     rest = args[1:]
-    handlers: dict = {
+    handlers: Annotated[dict, "metnos.input_protocol"] = {
         "create":   _user_create,
         "list":     _user_list,
         "pair":     _user_pair,

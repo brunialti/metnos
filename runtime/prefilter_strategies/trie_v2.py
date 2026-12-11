@@ -13,7 +13,7 @@ Migliorie rispetto a `trie` v1:
    anche un solo livello e' matchato.
 4. **Stem expansion comune**: "appuntamenti"/"eventi"→events,
    "foto"/"immagini"→images, "mail"/"email"→messages (gia' coperto da
-   object_hint_mapping, riusato).
+   object_hint_scores, riusato).
 5. **Score weighted dal rank legacy**: il legacy sui survivors riceve
    score boost per i tool del trie depth maggiore.
 
@@ -85,13 +85,9 @@ def _detect_qualifiers(query: str) -> list[str]:
 
 def _detect_objects_all(qtokens, query: str | None = None) -> list[str]:
     """Ritorna TUTTI gli oggetti canonici matchati, ordinati per hit count."""
-    from prefilter import object_hint_mapping
-    scores = {}
-    for obj, hints in object_hint_mapping().items():
-        hit = sum(1 for h in hints if h in qtokens)
-        if hit:
-            scores[obj] = hit
-    return [obj for obj, _ in sorted(scores.items(), key=lambda x: x[1], reverse=True)]
+    from prefilter import object_hint_scores
+    scores = object_hint_scores(qtokens)
+    return sorted(scores, key=scores.__getitem__, reverse=True)
 
 
 def _navigate_path(root: TrieNode, path: list[str]) -> tuple[TrieNode, int]:
