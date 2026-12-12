@@ -273,6 +273,9 @@ def register_detection() -> None:
         "server_nominal": ["of the server", "this server", "the server"],
         "server_name": ["server"],
     }, review_policy="manual")
+    R("resolver.target_device.local_generic", "phrases", match_mode="word",
+      it=["sul pc", "sul computer"], en=["on the pc", "on the computer"],
+      review_policy="manual")
 
 
 

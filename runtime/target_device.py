@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 import socket
+import unicodedata
 from dataclasses import dataclass, field, fields
 
 import detection_lexicon as _detlex
@@ -53,6 +54,7 @@ class _TargetLexicon:
 
 
 _TARGET_LEXICON_KEYS = frozenset(item.name for item in fields(_TargetLexicon))
+_DEVICE_NAME_CONTINUATION = re.compile(r"[\w‐‑-]")
 
 
 def _target_lexicon() -> _TargetLexicon | None:
@@ -267,21 +269,47 @@ def _find_named_device(qn: str, devices):
                 best[0][3])
     d, s, _n, nom = best[0]
     return (d, s, None, nom)
-def _surface_mentions(
-        qn: str, specs, *, identity: str,
-        device=None, source: str = "marker",
-        strong: bool = True) -> list[_TargetMention]:
-    """Non-overlapping literal marker mentions, longest surface first."""
-    candidates = []
+
+
+def _surface_matches(qn: str, specs):
     for surface, strip in specs:
         pattern = re.compile(
             r"(?<![a-z0-9])" + re.escape(surface) + r"(?![a-z0-9])"
         )
         for match in pattern.finditer(qn):
-            candidates.append((match, surface, bool(strip)))
+            yield match, bool(strip)
+
+
+def _generic_local_matches(qn: str, lexicon: _TargetLexicon):
+    markers = _detlex.native_ready_forms(
+        "resolver.target_device.local_generic", require_manual=True,
+    )
+    for match, strip in _surface_matches(qn, ((marker, True) for marker in markers)):
+        tail = qn[match.end():]
+        if _DEVICE_NAME_CONTINUATION.match(tail):
+            continue
+        tail = tail.lstrip()
+        if not tail or unicodedata.category(tail[0]).startswith("P"):
+            yield match, strip
+            continue
+        anchors = (*lexicon.locative_anchor, *lexicon.nominal_anchor,
+                   *_detlex.native_ready_forms("compound.connector_word"))
+        if any(tail.startswith(anchor) and (
+            not anchor[-1].isalnum()
+            or not _DEVICE_NAME_CONTINUATION.match(tail, len(anchor))
+        ) for anchor in anchors):
+            yield match, strip
+
+
+def _surface_mentions(
+        qn: str, specs, *, identity: str,
+        device=None, source: str = "marker",
+        strong: bool = True, extra_matches=()) -> list[_TargetMention]:
+    """Non-overlapping literal marker mentions, longest surface first."""
+    candidates = [*_surface_matches(qn, specs), *extra_matches]
     mentions: list[_TargetMention] = []
     occupied_until = -1
-    for match, _surface, strip in sorted(
+    for match, strip in sorted(
             candidates,
             key=lambda item: (
                 item[0].start(), -(item[0].end() - item[0].start()),
@@ -463,6 +491,7 @@ def resolve_target(query: str,
     local_mentions = _surface_mentions(
         qn, ((marker, True) for marker in target_lexicon.local_marker),
         identity="__local__", source="local", strong=True,
+        extra_matches=_generic_local_matches(qn, target_lexicon),
     )
     if machine_focus:
         local_mentions.extend(_surface_mentions(
@@ -621,7 +650,8 @@ def references_device(query: str, devices: list, *, server_aliases=None) -> bool
     ]
     if _find_marker(qn, server_markers):
         return True
-    if _find_marker(qn, target_lexicon.local_marker):
+    if (_find_marker(qn, target_lexicon.local_marker)
+            or next(_generic_local_matches(qn, target_lexicon), None) is not None):
         return True
     if devices and _find_named_device(qn, devices):
         return True
