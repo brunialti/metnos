@@ -67,8 +67,8 @@ _PARENT_PROJECTION_SEAL_V1 = object()
 _REVIEWED_MODULE_REVERSE_DIGESTS_V1 = {
     # Reviewed on 14/11/2026 with Roberto's consent: each restores only what
     # the tool itself changed, from its own recorded results.
-    "delete_events": "sha256:5e08d8726d53c6e3e280b00afb20d767f08ff0cbbd1c2ecfffda5a768eac8d6b",
-    "delete_persons": "sha256:f2ff10499335406fa3c5eb1fe9f2597cbd06b158675f064b0703eca1f8a5d432",
+    "delete_events": "sha256:bc780a7f5478122f8f4d206fc0155b2d379f0852c8d64c5a8b4a365a88347f4d",
+    "delete_persons": "sha256:b4fa1b0cdd559f4772cd5d9a5fb3cc3d5eb1ae63daf86a072d6342123a45bba6",
     "delete_dirs": "sha256:493a624115ce63f4c031e7cbf5b7375c005fe742dfd3278a1f49ca63c3fe4fc5",
     "open_sites": "sha256:8d1aeac48b4dfa067364f2aa5bee922cb9b8201966bfe3c9d1cf5519d08bdd31",
     "organize_files": "sha256:4d5ac38d9fab260ee7f7b9af26e568c142841e9fafbe1b5890d112b038539ea0",

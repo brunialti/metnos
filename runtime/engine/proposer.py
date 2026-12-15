@@ -743,11 +743,16 @@ class SimpleProposer:
                     llm_kwargs["grammar"] = build_framework_grammar(effective_pool)
             except Exception as ex:
                 log.warning("GBNF grammar load fallita: %r — fallback no-grammar", ex)
+        recovery = getattr(intent, "_recovery_signal", None)
+        single = isinstance(recovery, dict) and recovery.get("single") is True
+
         def _call_model(call_kwargs):
             call_kwargs = dict(call_kwargs)
             try:
                 return llm_call(system, user, **call_kwargs)
             except TypeError:
+                if single:
+                    raise
                 # A test/legacy injected callable may not support the runtime
                 # tier selector or grammar.  Production adapters support both.
                 if "grammar" in call_kwargs:
@@ -766,7 +771,7 @@ class SimpleProposer:
             log.warning("SimpleProposer LLM call failed: %r", ex)
             return None
         parsed = _parse_framework_json(raw or "")
-        if not parsed and _looks_like_truncated_framework(raw or ""):
+        if not parsed and not single and _looks_like_truncated_framework(raw or ""):
             try:
                 retry_limit = max(output_budget, min(
                     8192, int(os.environ.get(

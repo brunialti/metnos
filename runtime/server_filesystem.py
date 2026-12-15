@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import time
 
@@ -595,8 +596,27 @@ def sandbox_shows(manifest, args, path, action):
     return False
 
 
+def local_record_operation(manifest, args):
+    contract = manifest.get(permissions.SERVER_TABLE)
+    if not isinstance(contract, dict):
+        return None
+    operation = contract.get("operation")
+    if not isinstance(operation, str) or operation not in permissions.LOCAL_RECORD_OPERATIONS:
+        return None
+    if operation == "remove_calendar_events":
+        from backends.events import default_event_client
+
+        if (args.get("client") or default_event_client()) != "local":
+            return None
+    return permissions.server_contract(manifest)
+
+
 def needs_extension(owner, manifest, args):
+    if local_record_operation(manifest, args) is not None:
+        return True
     operation = permissions.served_operation(manifest, args)
+    if operation in permissions.LOCAL_RECORD_OPERATIONS:
+        return False
     if operation == "rmdir":
         return True
     if operation is None:
@@ -1865,10 +1885,22 @@ def _failure(operation, index, item, error, *, timed_out=False):
 
 
 def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, authority=None, source_fd=None,
-            whole=True):
+            whole=True, undo_op=None):
     try:
+        local_record = local_record_operation(manifest, args)
+        if local_record is not None:
+            from server_local_records import execute as execute_records
+
+            if authority is not None or source_fd is not None or not whole:
+                raise permissions.PermissionError("ERR_FS_AUTHORITY_INVALID")
+            declared = manifest.get("args", {}).get("properties", {})
+            for name in args:
+                if (name not in declared and name not in {"location", "_actor", "_channel", "_turn_id"}
+                        and not (local_record == "remove_person_records" and name.startswith("chosen_slug__"))):
+                    raise permissions.PermissionError("ERR_FS_PATH_INVALID")
+            return execute_records(local_record, owner, args, turn_id, undo_op)
         operation = permissions.served_operation(manifest, args)
-        if operation is None:
+        if operation is None or operation in permissions.LOCAL_RECORD_OPERATIONS:
             raise permissions.PermissionError("ERR_FS_CONTRACT_INVALID")
         if not owner:
             raise permissions.PermissionError("ERR_FS_PERMISSION_REQUIRED")
@@ -1956,7 +1988,7 @@ def execute(owner, manifest, args, turn_id, *, timeout_s=30, db_path=None, autho
                     break
                 continue
         return batch_result(owner, manifest, args, turn_id, operation, results, failed, db_path=db_path)
-    except (OSError, ValueError, TypeError, LookupError) as exc:
+    except (OSError, ValueError, TypeError, LookupError, sqlite3.Error) as exc:
         return error_result(exc)
 
 
@@ -2020,7 +2052,8 @@ def _undo_key(index, folder):
     return "folder:" + folder if folder is not None else "row:" + str(index)
 
 
-def undo_stage(pattern, results, *, db_path=None, actor=None, authority=None, trusted_owner=None, timeout_s=30):
+def undo_stage(pattern, results, *, plan=None, db_path=None, actor=None, authority=None, trusted_owner=None,
+               timeout_s=30):
     """Reverse recorded effects within the caller's remaining budget.
 
     Completed keys are journalled once per operation, not once per row. A
@@ -2029,6 +2062,16 @@ def undo_stage(pattern, results, *, db_path=None, actor=None, authority=None, tr
     Each helper exchange retains its existing 30-second ceiling.
     """
     context = results["_filesystem"]
+    record_operation = context.get("operation")
+    if isinstance(record_operation, str) and record_operation in permissions.LOCAL_RECORD_OPERATIONS:
+        from server_local_records import restore
+
+        try:
+            if authority is not None or trusted_owner is not None:
+                raise permissions.PermissionError("ERR_FS_AUTHORITY_INVALID")
+            return restore(pattern, context, plan, actor=actor)
+        except (OSError, ValueError, TypeError, LookupError, sqlite3.Error) as exc:
+            return error_result(exc)
     operation = permissions.served_operation(context["manifest"], context["args"])
     try:
         plan = undo_plan(operation, pattern, results)

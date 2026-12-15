@@ -179,26 +179,82 @@ def describe_admission_start(admitted, *, owner_user_id: str, channel: str) -> b
 class _ResumePlan:
     """Keep the grounding query with the owner's continuation plan."""
 
-    def __init__(self, framework):
+    def __init__(self, framework, *, row_consent=None, request_authority=""):
         self.framework = framework
+        self.row_consent = row_consent
+        self.request_authority = request_authority
 
     def to_dict(self) -> dict:
         plan = self.framework.to_dict()
         if (query := getattr(self.framework, "file_path_query", None)) is not None:
             plan["_file_path_query"] = query
+        if self.row_consent is not None:
+            plan["_row_consent"] = self.row_consent
+        if self.request_authority:
+            from request_action_authority import REQUEST_TEXT
+
+            plan[REQUEST_TEXT] = self.request_authority
         return plan
 
 
 def submit_rows_for_resume(executor, args, context, framework, replay, query):
-    from lre_submission import submit_rows
+    from lre_submission import row_submission_policy, submit_rows
+    from request_action_authority import consent_fingerprint, request_text
 
-    return submit_rows(executor, args, context, _ResumePlan(framework), replay, query)
+    policy = row_submission_policy(executor, args)
+    if not policy:
+        return None
+    consent = None
+    if executor.execution_policy["effect"] != "read_only":
+        from messages import get as message
+
+        consent = context.get("_row_consent") if context.get("_gate_approved") else None
+        if not consent or consent.get("operation") != consent_fingerprint(
+                executor, args, owner=context["owner_user_id"], device=context.get("target_device")):
+            return {"ok": False, "error_class": "approval_required",
+                    "error": message("ERR_ROWS_APPROVAL_REQUIRED")}
+
+    plan = _ResumePlan(framework, row_consent=consent, request_authority=request_text(query, context))
+    return submit_rows(executor, args, context, plan, replay, query)
+
+
+def _row_consent(executor, args, policy, context, query):
+    from durable_workloads.direct_invocation import row_blocks
+    from request_action_authority import consent_fingerprint, request_text
+
+    owner, device, key = context["owner_user_id"], context.get("target_device"), policy["list_arg"]
+    return {
+        "operation": consent_fingerprint(executor, args, owner=owner, device=device),
+        "request": request_text(query, context),
+        "blocks": {
+            block["partition"]: consent_fingerprint(executor, {**args, key: block["rows"]},
+                owner=owner, device=device, partition=block["partition"])
+            for block in row_blocks(args[key])
+        },
+    }
+
+
+def approved_row_request(context, executor, args, *, partition):
+    """Use only the exact, owner-bound authority for this sealed block."""
+    from request_action_authority import consent_fingerprint
+
+    entry = origin(context.workload_id, owner_user_id=context.owner_user_id)
+    try:
+        consent = json.loads((entry or {}).get("plan_json") or "{}")["_row_consent"]
+        request = consent["request"]
+        if isinstance(request, str) and consent["blocks"].get(partition) == consent_fingerprint(
+                executor, args, owner=context.owner_user_id, partition=partition):
+            return request
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 def remember_request(
         admitted, framework, *, catalog_by_name, owner_user_id: str, channel: str,
         actor: str, conversation_id: str, turn_id: str, query: str,
-        target_device: str, intent_verb: str = "", request_instant: float | None = None) -> None:
+        target_device: str, intent_verb: str = "", request_instant: float | None = None,
+        request_authority: str = "") -> None:
     """Tie a long job to the conversation that asked for it.
 
     Its notice can then name it with the person's own words, and a plain
@@ -228,7 +284,7 @@ def remember_request(
     plain_tool = executor is not None and not getattr(executor, "lre_plan", "")
     rest = len(steps) > 1 or bool(getattr(framework, "fillers", None))
     workload_id = str(admitted["workload_id"])
-    plan = _ResumePlan(framework).to_dict() if rest and plain_tool else None
+    plan = _ResumePlan(framework, request_authority=request_authority).to_dict() if rest and plain_tool else None
     if plan is not None and request_instant is not None:
         plan["_request_instant"] = request_instant
     recorded = remember(
@@ -526,6 +582,7 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
     """Keep the approved plan and observations in the existing owner-bound dialog."""
     from durable_workloads.direct_invocation import build_direct_candidate, row_policy
     from frozen_plan_consent import executor_binding
+    from request_action_authority import REQUEST_TEXT, request_text
     catalog = {item.name: item for item in catalog}
     bindings = {step.tool: executor_binding(catalog[step.tool])
                 for step in (framework.steps if framework is not None else ())
@@ -533,6 +590,7 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
     if not bindings:
         return None
     saved = {**_ResumePlan(framework).to_dict(), "_row_bindings": bindings,
+             REQUEST_TEXT: request_text(query, context),
              "_rows_replay": [[step.tool, step.result] for step in run.steps[:-1]]}
     from engine.executor import _resolve_from_step, _resolve_stepref, _resolve_runtime_placeholders
     count = max((len(step.result.get("entries", [])) for step in run.steps[:-1]), default=0)
@@ -540,17 +598,21 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
         with _job_store() as store:
             references = store.committed_tool_results(context["owner_user_id"], context.get("workload_id", ""),
                 tool=context.get("tool", ""), references=True) if context.get("workload_id") and context.get("tool") else []
-        for step in saved["steps"][len(run.steps):]:
+        after_question = int(getattr(run.steps[-1], "step_idx", 0) or len(run.steps))
+        for position, step in enumerate(saved["steps"][after_question:], start=after_question):
             if step["tool"] not in bindings:
                 continue
             tool = catalog[step["tool"]]
             args = _resolve_from_step(step["args"], run.steps[:-1], consumer_schema=tool.args_schema)
             args = _resolve_runtime_placeholders(_resolve_stepref(args, run.steps[:-1], tool.args_schema), context)
             args = {key: value for key, value in args.items() if not key.startswith("_")}
-            count = len(args.get(row_policy(tool)["list_arg"], []))
-            build_direct_candidate(tool, args, context.get("target_device") or None, policy=row_policy(tool),
+            policy = row_policy(tool)
+            count = len(args.get(policy["list_arg"], []))
+            build_direct_candidate(tool, args, context.get("target_device") or None, policy=policy,
                                    row_references=references, owner_user_id=context["owner_user_id"])
             step["args"] = args
+            if position == after_question and tool.execution_policy["effect"] != "read_only":
+                saved["_row_consent"] = _row_consent(tool, args, policy, context, query)
         saved = row_snapshot(saved, context["owner_user_id"], references)
         saved["_row_references"] = references
         encoded = json.dumps(saved, ensure_ascii=False)
@@ -568,7 +630,7 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
 
 
 def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = False,
-                     turn_id: str):
+                     turn_id: str, action_grant: str = ""):
     """Run the plan the request was admitted with, the long step answered by
     the job's own result. The same engine and the same checks as a chat turn.
 
@@ -576,7 +638,7 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     observed: after the consent they are not run a second time."""
     import agent_runtime
     from engine.executor import Executor
-    from engine.types import Framework
+    from engine.types import Framework, StepRun
     from loader import load_catalog
     from messages import get as message
     from vaglio import guard_check
@@ -597,6 +659,13 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     # The question is part of the plan on both runs, so the steps keep their
     # numbers: after the consent it lets the plan through instead of asking.
     saved = json.loads(entry["plan_json"])
+    from request_action_authority import REFUSED, REQUEST_TEXT, RESUMED_GRANT, STALE_CONSENT
+    context[REQUEST_TEXT] = saved.pop(REQUEST_TEXT, "")
+    row_consent = saved.pop("_row_consent", None)
+    if approved and row_consent:
+        context["_row_consent"] = row_consent
+    elif approved:
+        context[RESUMED_GRANT] = action_grant
     path_query = saved.pop("_file_path_query", None)
     if (request_instant := saved.pop("_request_instant", None)) is not None:
         context["request_instant"] = request_instant
@@ -609,7 +678,7 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
     context["_row_references"] = saved.pop("_row_references", [])
     saved = row_snapshot(saved, owner, context["_row_references"], restore=True)
     replay = saved.pop("_rows_replay", replay)
-    context["_gate_approved"] = saved.pop("_rows_approved", False) or approved
+    saved.pop("_rows_approved", None)
     from empty_folder_removal import prepare
     framework = prepare(Framework.from_dict(saved), entry["query"], catalog)
     framework = _ask_before_removing(framework, entry, {**context, "_gate_approved": False}, catalog)
@@ -667,14 +736,25 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
             tool, args, catalog=catalog, actor=context["actor"], channel=channel,
             owner_user_id=owner, target_device=entry["target_device"] or None,
             conversation_id=entry["conversation_id"],
-            turn_id=turn_id, source_request_id=context["source_request_id"],
-            request_text=entry["query"])
+            turn_id=turn_id, source_request_id=context["source_request_id"])
         observed.append((tool, value))
         return value
 
-    return Executor(invoke_executor=_invoke, llm_call_fast=_fill,
-                    vaglio_guard=guard_check, catalog=catalog).run(
-        framework, query=entry["query"], runtime_ctx=context), catalog
+    run = Executor(invoke_executor=_invoke, llm_call_fast=_fill,
+                   vaglio_guard=guard_check, catalog=catalog).run(
+        framework, query=entry["query"], runtime_ctx=context)
+    if run.aborted_reason in {REFUSED, STALE_CONSENT} and not run.steps:
+        # A plan stopped before its first step still owes the results already
+        # recorded before the stop. They are displayed without replaying a call.
+        from list_outcomes import normalize
+
+        completed = [(name, value) for name, value in replay if name != entry["tool"]]
+        if result:
+            completed.append((entry["tool"], normalize(result)))
+        run.steps = [StepRun(step_idx=index, tool=name, args={}, result=value,
+                             ok=value.get("ok") is True, latency_ms=0, kind="done")
+                     for index, (name, value) in enumerate(completed, 1)]
+    return run, catalog
 
 
 def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
@@ -694,10 +774,13 @@ def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
     if not state:
         return False
     saved = json.loads(entry["plan_json"])
+    from request_action_authority import REQUEST_TEXT, RESUMED_GRANT
+
     framework = Framework.from_dict(saved)
     if isinstance(path_query := saved.get("_file_path_query"), str):
         framework.file_path_query = path_query
-    frozen = freeze_row_consent(framework, run, entry, entry["query"], catalog=catalog)
+    frozen = freeze_row_consent(framework, run, {**entry, REQUEST_TEXT: saved.get(REQUEST_TEXT, "")},
+                                entry["query"], catalog=catalog)
     if run.final_kind == "error":
         return False
     before = state.get("on_complete") or {}
@@ -709,6 +792,7 @@ def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
         "turn_id": turn_id,
         "gate_approve_value": before.get("approve_value", "approve"),
         "frozen_rows": frozen,
+        RESUMED_GRANT: getattr(run, "gate_request_action_grant", ""),
         "replay": [] if frozen else [[step.tool, step.result] for step in run.steps[:-1]
                                     if step.tool != entry["tool"]],
     }
@@ -717,9 +801,10 @@ def _consent_waits(entry: dict, run, *, turn_id: str, catalog) -> bool:
 
 
 def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(),
-                          approved: bool = False, parent: str = ""):
+                          approved: bool = False, parent: str = "", action_grant: str = ""):
     """The answer of the whole request, as a turn linked to what asked."""
     from messages import get as message
+    from request_action_authority import REFUSED, STALE_CONSENT
 
     import undo
 
@@ -729,7 +814,7 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
     # request: one «undo» reverses them together with the request's own.
     undo.continue_request(turn_id, undo.request_of_workload(entry.get("workload_id")) or entry["turn_id"])
     run, catalog = _rest_of_request(entry, result, replay=replay, approved=approved,
-                           turn_id=turn_id)
+                                   turn_id=turn_id, action_grant=action_grant)
     kind, text = run.final_kind or "answer", str(run.final_text or "")
     if kind == "ask":
         # Only the runtime's consent can resume the frozen plan from here.
@@ -744,13 +829,11 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
             else:
                 kind, text = "error", run.final_text if run.final_kind == "error" else message("MSG_LRE_REST_NEEDS_YOU")
     unreplayed = None
-    if kind == "error":
-        # What the job found is never lost because a later step failed: it
-        # is given as that step alone would be, shown as its tool declares,
-        # then what happened to the rest. The turn stays an error: as an
-        # answer its writer would say only that nothing was done.
+    stopped = run.aborted_reason in {REFUSED, STALE_CONSENT}
+    if kind == "error" or stopped:
+        # Keep what the job found and explain what happened to the rest.
         found = next((step.result for step in run.steps
-                      if step.tool == entry["tool"] and step.ok), None)
+                      if step.tool == entry["tool"] and (step.ok or stopped)), None)
         if found is None and isinstance(result, dict) and result.get("ok") is True:
             # A step written before the long one failed, so the plan never
             # reached it: the job still ran, and what it found is here.
@@ -759,8 +842,8 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
             # the failed continuation has no step holding them yet.
             unreplayed = result
         failed = next((step for step in reversed(run.steps) if not step.ok), None)
-        unasked = failed is not None and failed.result.get("error_code") == "unasked_removal"
-        folder_removal = unasked and failed.args.get("empty_only") is True
+        unasked = stopped or (failed is not None and failed.result.get("error_code") == "unasked_removal")
+        folder_removal = not stopped and unasked and failed.args.get("empty_only") is True
         if folder_removal:
             from engine.dispatch import _MASS_ACTION_KEY
             action = message(_MASS_ACTION_KEY.get(failed.tool.partition("_")[0], "MSG_ACTION_DELETE"))
@@ -770,12 +853,15 @@ def _answer_with_the_rest(entry: dict, result: dict, *, lost: str = "", replay=(
         if found is not None:
             from partitioned_runs import notice, is_partitioned
             from record_dates import date_exclusion_notice
-            if is_partitioned(found):
+            status = "" if folder_removal else message(
+                "MSG_LRE_REST_NOT_DONE" if unasked else "MSG_LRE_REST_FAILED")
+            if stopped and found.get("_list_partial_notice"):
+                found_text = found["_list_partial_notice"]
+                status = message("MSG_LIST_STOPS_PLAN")
+            elif is_partitioned(found):
                 found_text = "\n\n".join(part for part in (date_exclusion_notice([found]), notice(found)) if part)
             else:
                 found_text = _answer_text({**entry, "final_template": "${step1.@table}"}, found)
-            status = "" if folder_removal else message(
-                "MSG_LRE_REST_NOT_DONE" if unasked else "MSG_LRE_REST_FAILED")
             text = "\n\n".join(part for part in (found_text, status, text) if part)
     from durable_workloads.direct_invocation import row_policy
     tool = next((tool for tool in catalog if tool.name == entry["tool"] and row_policy(tool)), None)
@@ -937,6 +1023,8 @@ def resume_after_consent(on_complete: dict, values: dict):
 
     Return the written turn and any alternate delivery route after a yes.
     A no leaves the rest of the request untouched."""
+    from request_action_authority import RESUMED_GRANT
+
     approve = on_complete.get("gate_approve_value", "approve")
     if next(iter((values or {}).values()), None) != approve:
         return None, ""
@@ -958,7 +1046,7 @@ def resume_after_consent(on_complete: dict, values: dict):
         replay = [(str(tool), dict(observation)) for tool, observation
                   in (on_complete.get("replay") or ())]
         turn = _answer_with_the_rest(entry, results[0], replay=replay, approved=True,
-                                    parent=parent)
+                                    parent=parent, action_grant=on_complete.get(RESUMED_GRANT, ""))
     if turn.final_kind == "ask" and not _page_can_answer(entry):
         return _deliver_alternate_question(entry, turn)
     return turn, ""

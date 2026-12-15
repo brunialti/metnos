@@ -18,6 +18,12 @@ revertible  = true
 reverse_pattern = ["module.reverse", "restore_trashed_files"]
 lifecycle   = "active"
 
+[[execution.request_actions]]
+action = "delete"
+object = "dirs"
+targets = ["paths"]
+scope = ["client", "force", "empty_only"]
+
 [description]
 it = "SCOPO: cancella directory (vuote o forzate). PATTERN: delete_dirs(paths=[\"/tmp\"], force=false). NON: creare (-> create_dirs); elencare (-> list_dirs); cercare (-> find_dirs). OUT: results=[...], best-effort."
 en = "SCOPO: delete directories (empty or forced). PATTERN: delete_dirs(paths=[\"/tmp\"], force=false). NON: create (-> create_dirs); list (-> list_dirs); find (-> find_dirs). OUT: results=[...], best-effort."

@@ -19,13 +19,22 @@ affinity    = ["dimentica", "rimuovi persona", "cancella persona",
 revertible  = true
 reverse_pattern = "restore_person"
 
+[[execution.request_actions]]
+action = "none"
+when = [{ arg = "dry_run", equals = true }]
+
+[[execution.request_actions]]
+action = "delete"
+object = "persons"
+targets = ["names", "name", "entries.name", "entries.slug", "all", "chosen_slug", "chosen_slugs"]
+
 [description]
 it = "SCOPO: cancella persone/enrollment dal registro biometrico (purge o per nome/slug). PATTERN: delete_persons(names=[\"A\"]). NON: credenziali/token (-> delete_credentials); foto dal filesystem (-> delete_files). OUT: {ok, results:[{slug, name, removed_examples}], n_removed, removed_examples_total, unknown_names?, ambiguous?, decision?, needs_inputs?, final_message_hint?}."
 en = "SCOPO: deletes persons/enrollment from the biometric registry (purge or by name/slug). PATTERN: delete_persons(names=[\"A\"]). NON: credentials/tokens (-> delete_credentials); photos on filesystem (-> delete_files). OUT: {ok, results:[{slug, name, removed_examples}], n_removed, removed_examples_total, unknown_names?, ambiguous?, decision?, needs_inputs?, final_message_hint?}."
 
 [code]
 files  = ["delete_persons.py"]
-digest = "sha256:f2ff10499335406fa3c5eb1fe9f2597cbd06b158675f064b0703eca1f8a5d432"
+digest = "sha256:d64824d15fb5c2c89f3f61165f3533dd2b9bbaa2e4a01e9e0274ad839693ee70"
 
 [args]
 type     = "object"
@@ -102,6 +111,10 @@ schema_inline = """
   final_message_hint?: str
 }
 """
+
+[filesystem_server]
+protocol = "filesystem_broker_v1"
+operation = "remove_person_records"
 
 [[capabilities]]
 name = "fs:write"

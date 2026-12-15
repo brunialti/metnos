@@ -371,6 +371,10 @@ def _format_turn_result(result) -> str:
         if _dev and not msg.startswith("📍"):
             msg = f"📍 {_dev}\n\n{msg}"
         return msg
+    from request_action_authority import REFUSED
+
+    if getattr(result, "error_class", "") == REFUSED:
+        return ""
     if hasattr(result, "final_kind"):
         return _msg("MSG_TURN_NO_TEXT", kind=result.final_kind)
     return str(result)
@@ -2079,6 +2083,8 @@ class ChannelDaemon:
                     buf["paths"].append(path)
             if msg.text and not buf.get("caption"):
                 buf["caption"] = msg.text
+                if isinstance(extra.get("request_action_text"), str):
+                    buf["request_action_text"] = scrub_sensitive_text(extra["request_action_text"])[0]
             if buf.get("first_msg_id") is None:
                 buf["first_msg_id"] = msg.message_id
             buf["last_seen"] = time.time()
@@ -2271,6 +2277,7 @@ class ChannelDaemon:
         # Multilingue: keyword cancel da messages.py (IT+EN). Forward geocode
         # via nominatim_client (gia' usato da find_places).
         text_for_run = msg.text
+        authority_text = (msg.extra or {}).get("request_action_text")
         # L'actor è una sola etichetta; l'UUID del principal autenticato è la
         # chiave di isolamento per ogni pending o posizione persistente.
         actor_for_pending = str(
@@ -2310,6 +2317,7 @@ class ChannelDaemon:
                         except Exception as ex:
                             log.warning("clear_keyboard failed: %s", ex)
                     text_for_run = _loc_pending["original_query"]
+                    authority_text = ""
                     log.info("location_pending: share resolved -> rilancio %r", text_for_run[:80])
             else:
                 # (b)/(c)/(d) testo: classifica annulla vs free-text-geocode
@@ -2347,6 +2355,7 @@ class ChannelDaemon:
                             except Exception as ex:
                                 log.warning("clear_keyboard failed: %s", ex)
                         text_for_run = _loc_pending["original_query"]
+                        authority_text = ""
                         log.info("location_pending: geocode '%s' resolved -> rilancio %r",
                                   txt[:40], text_for_run[:80])
                 else:
@@ -2543,6 +2552,8 @@ class ChannelDaemon:
                              credential_meta=credential_meta,
                              credentials_prepared=True,
                              redacted_fields=prepared_fields,
+                             **({"_request_action_text": scrub_sensitive_text(authority_text)[0]}
+                                if isinstance(authority_text, str) else {}),
                              reference_images=ref_imgs or None)
             answer = _format_turn_result(turn)
             # Salva pending se il turno ha proposto cap expand.
@@ -2577,6 +2588,10 @@ class ChannelDaemon:
             log.info("dry-run: avrei risposto %r", answer[:120])
             return {"ok": True, "dry_run": True, "answer_preview": answer[:200],
                     "level": existing.autonomy_level}
+        if not answer:
+            if isinstance(progress, TelegramProgress):
+                progress.discard()
+            return {"ok": True, "level": existing.autonomy_level}
         # Telegram media group (Opzione 1, 5/5/2026): se il turno ha
         # prodotto attachments (es. find_images_indices), manda album(s)
         # sendMediaGroup coi thumb (Telegram max 10 per album → split in
@@ -2788,6 +2803,7 @@ class ChannelDaemon:
                         "attached_images": paths,
                         "media_group_id": None,  # gia' aggregato
                         "kind": "media_group_aggregated",
+                        "request_action_text": data.get("request_action_text"),
                     },
                 )
                 try:

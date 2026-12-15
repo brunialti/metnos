@@ -220,12 +220,16 @@ def _analyze_one(store, record, *, context, identity, force):
     checkpoint = store.analysis_checkpoint(original, source, identity=identity, folder_context=context)
     if checkpoint is not None:
         return checkpoint
-    reused = None if force else store.reusable(original, source, identity=identity,
-                                               folder_context=context)
+    reused = None if force else store.reusable(original, source, identity=identity)
     if reused is not None:
         entry, vectors, models = reused
+        context_updated = entry.get("path_context", "") != context
+        if context_updated:
+            vectors["text"] = get_embedder("text").embed_texts([(context + " " + entry["description"]).strip()])
+            entry["path_context"] = context
         entry["path_tokens"] = _path_tokens(original)
-        return store.analysis(entry, vectors, models, source, identity=identity, reused=True)
+        return store.analysis(entry, vectors, models, source, identity=identity,
+                              reused=True, context_updated=context_updated)
 
     # Only the decoder's two explicit file outcomes are recoverable here.
     # Authority, source changes, model/usage failures and resource limits still

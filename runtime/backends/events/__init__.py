@@ -60,3 +60,99 @@ def default_event_client() -> str:
         return "google_workspace" if has_creds() else "local"
     except OSError:
         return "local"
+
+
+def _fail(error: str, error_class: str = "invalid_args") -> dict:
+    """Esito di errore con shape trasformativa §2.6 (results vuoti)."""
+    return {"ok": False, "error": error, "error_class": error_class,
+            "results": [], "used": 0, "n_deleted": 0}
+
+
+def _delete_by_window(read, delete, client: str, args: dict) -> dict:
+    """Selezione interna §2.1: finestra -> eventi -> cancellazione.
+
+    Riuso §7.2 (niente parsing/filtri reinventati):
+    - la spec e' validata col canonico `time_window_parser.parse_time_window`
+      (lo stesso di read_events/find_events_empty);
+    - la risoluzione finestra -> eventi delega a `backend.read`, cioe' lo
+      stesso filtro per-finestra che usa read_events (local: overlap su
+      ICS; google: --start/--end API).
+    """
+    from messages import get as _msg
+    from time_window_parser import parse_time_window
+
+    spec = str(args.get("time_window") or "").strip()
+    try:
+        parse_time_window(spec)  # fail-fast: spec invalida = zero side-effect
+    except ValueError:
+        return _fail(_msg("ERR_TIME_WINDOW_INVALID", label=spec))
+
+    # Cap superiore esplicito §2.1 (0 = nessun limite).
+    raw_cap = args.get("max_total")
+    try:
+        max_total = int(raw_cap) if raw_cap is not None else 0
+    except (TypeError, ValueError):
+        return _fail(_msg("ERR_ARG_NOT_INT", arg="max_total"))
+    if max_total < 0:
+        return _fail(_msg("ERR_ARG_INVALID", arg="max_total",
+                          reason="must be >= 0 (0 = no limit)"))
+
+    # calendar_id CONCRETO (default primary) per coerenza read<->delete:
+    # mai risolvere la finestra su "all" e poi cancellare su primary.
+    read_args = {
+        "time_window": spec,
+        "calendar_id": args.get("calendar_id") or "primary",
+        "client": client,
+        "top_k": 0,           # backend local: nessun cap
+        "max_results": 250,   # backend google: pagina massima API
+    }
+    rr = read(read_args)
+    if not isinstance(rr, dict):
+        rr = {}
+    if rr.get("decision") == "needs_inputs":
+        return rr  # setup OAuth: propaga as-is (il runtime sa gestirlo)
+    if not rr.get("ok"):
+        return _fail(rr.get("error") or _msg("ERR_GENERIC"),
+                     rr.get("error_class") or "op_failed")
+
+    found = [e for e in (rr.get("entries") or []) if isinstance(e, dict)]
+    selected = found[:max_total] if max_total > 0 else found
+
+    if not selected:
+        # §2.8: finestra senza eventi = no-op ONESTO (ok, results vuoti),
+        # non un errore finto.
+        return {"ok": True, "results": [], "n_deleted": 0, "used": 0,
+                "n_matched": 0, "time_window": spec,
+                "calendar_source": rr.get("calendar_source")}
+
+    sub = {k: v for k, v in args.items()
+           if k not in ("time_window", "max_total")}
+    sub["entries"] = selected  # backend.delete estrae uid|id da ogni entry
+    out = delete(sub)
+    if isinstance(out, dict):
+        out.setdefault("time_window", spec)
+        out.setdefault("n_matched", len(found))
+        out.setdefault("used", len(selected))
+        if len(found) > len(selected):
+            # §2.7/§2.11 truncation visibility; intentional = cap richiesto
+            # esplicitamente via max_total (niente proposta di allargamento).
+            out["truncated"] = True
+            out["truncated_what"] = _msg("MSG_OBJECT_EVENTS")
+            out["available_total"] = len(found)
+            out["cap_field"] = "max_total"
+            out["cap_value"] = max_total
+            out["truncated_intentional"] = True
+    return out
+
+
+
+def delete_selected(args, client, read, delete):
+    from messages import get as _msg
+
+    if args.get("time_window"):
+        if args.get("event_ids") or args.get("event_id") or args.get("entries"):
+            return _fail(_msg(
+                "ERR_ARG_INVALID", arg="time_window",
+                reason="mutually exclusive with event_ids/event_id/entries"))
+        return _delete_by_window(read, delete, client, args)
+    return delete(args)

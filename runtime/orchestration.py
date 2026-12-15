@@ -1617,6 +1617,8 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                  contesto: str = "gate",
                  expected_executor_binding: str = "",
                  frozen_record: dict | None = None,
+                 request_text: str | None = None,
+                 request_action_grant: str | None = None,
                  wait: bool = True) -> dict:
     """Esegue UN executor per conto di un dialogo. Ritorna sempre un result.
 
@@ -1658,6 +1660,12 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                         "error": _msg("MSG_TUTOR_HANDOFF_STALE"),
                         "error_class": "stale_contract"}
         import agent_runtime
+        from request_action_authority import REQUEST_TEXT, RESUMED_GRANT, bind_request
+
+        context = {"owner_user_id": owner_user_id, "turn_id": turn_id,
+                   "channel": channel, "actor": actor, REQUEST_TEXT: request_text or ""}
+        if request_action_grant is not None:
+            context[RESUMED_GRANT] = request_action_grant
 
         def _invoca():
             # Use the canonical by-name dispatcher: catalog entries for
@@ -1665,14 +1673,15 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
             # not subprocess programs.  Calling invoke_executor directly on
             # one of them yields an empty/non-JSON process instead of invoking
             # its in-process handler.
-            return agent_runtime.invoke_tool_by_name(
-                executor, args, catalog=list(cat.executors.values()),
-                actor=actor, channel=channel,
-                target_device=target_device,
-                owner_user_id=owner_user_id,
-                conversation_id=conversation_id,
-                turn_id=turn_id,
-                source_request_id=source_request_id)
+            with bind_request(context[REQUEST_TEXT], context):
+                return agent_runtime.invoke_tool_by_name(
+                    executor, args, catalog=list(cat.executors.values()),
+                    actor=actor, channel=channel,
+                    target_device=target_device,
+                    owner_user_id=owner_user_id,
+                    conversation_id=conversation_id,
+                    turn_id=turn_id,
+                    source_request_id=source_request_id)
 
         # ContextVar authority must remain in this exact callback context.
         # Running frozen-plan apply in a fresh pool would silently discard the
@@ -1772,6 +1781,8 @@ def _process_gate_dispatch(on_complete: dict, values: dict,
         # Rifiuto (o scelta non mappata) senza azione dichiarata: onesto, no-op.
         return _msg("MSG_GATE_NO_ACTION")
 
+    from request_action_authority import REQUEST_TEXT, RESUMED_GRANT
+
     res = _esegui_ramo(
         branch.get("tool") or branch.get("executor") or "",
         dict(branch.get("args") or {}),
@@ -1781,7 +1792,8 @@ def _process_gate_dispatch(on_complete: dict, values: dict,
         conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
-        contesto="gate_dispatch")
+        contesto="gate_dispatch", request_text=on_complete.get(REQUEST_TEXT),
+        request_action_grant=on_complete.get(RESUMED_GRANT, "") if decision == approve_value else None)
     # Un guasto dell'orchestrazione si racconta com'e', senza la crocetta che
     # segnala «l'operazione richiesta e' fallita»: non e' nemmeno partita.
     if res.get("orchestration_error"):
@@ -1846,7 +1858,9 @@ def _invoke_gate_branch_result(branch: dict | None, *, actor: str,
                                turn_id: str = "",
                                source_request_id: str = "",
                                target_device: str | None = None,
-                               wait: bool = True, expected_executor_binding: str = ""):
+                               wait: bool = True, expected_executor_binding: str = "",
+                               request_text: str | None = None,
+                               request_action_grant: str | None = None):
     """Esegue un branch dichiarativo e conserva il result strutturato."""
     if not isinstance(branch, dict):
         return {"ok": False, "orchestration_error": True,
@@ -1858,7 +1872,8 @@ def _invoke_gate_branch_result(branch: dict | None, *, actor: str,
         actor=actor, channel=channel, owner_user_id=owner_user_id,
         conversation_id=conversation_id,
         turn_id=turn_id, source_request_id=source_request_id,
-        target_device=target_device, contesto="executor gate branch", wait=wait, **binding)
+        target_device=target_device, contesto="executor gate branch", wait=wait,
+        request_text=request_text, request_action_grant=request_action_grant, **binding)
 
 
 def _gate_tail_callback(gate: dict, parent_callback: dict,
@@ -1867,6 +1882,8 @@ def _gate_tail_callback(gate: dict, parent_callback: dict,
 
     Only a gate whose approved branch names an executor can resume a tail.
     """
+    from request_action_authority import REQUEST_TEXT
+
     approve_branch = gate.get("on_approve")
     if not isinstance(approve_branch, dict) or not (
             approve_branch.get("tool") or approve_branch.get("executor")):
@@ -1880,7 +1897,7 @@ def _gate_tail_callback(gate: dict, parent_callback: dict,
     }
     for key in ("tail_steps", "tail_final_message", "original_query",
                 "conversation_id", "turn_id", "request_turn_id",
-                "source_request_id", "target_device"):
+                "source_request_id", "target_device", REQUEST_TEXT):
         callback[key] = parent_callback.get(key) or (
             [] if key == "tail_steps" else "")
     callback.update(overrides)
@@ -1958,7 +1975,10 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
     pre-gate viene ripetuta. Se il branch incontra un altro gate, trasferisce la
     coda a quel dialogo e si sospende ancora, per un numero arbitrario di gate.
     """
+    from request_action_authority import REQUEST_TEXT, RESUMED_GRANT
+
     started = time.time()
+    authored = str(on_complete.get(REQUEST_TEXT) or "")
     approve = on_complete.get("gate_approve_value", "approve")
     # Every step of the resumed pipeline runs where the paused step belonged.
     device = str(on_complete.get("target_device") or "") or None
@@ -1992,7 +2012,8 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
         conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=continuation_id,
         source_request_id=str(on_complete.get("source_request_id") or ""),
-        target_device=device, wait=wait, **binding)
+        target_device=device, wait=wait, request_text=authored,
+        request_action_grant=on_complete.get(RESUMED_GRANT, ""), **binding)
 
     # The resumed branch, already recorded as step 1 of this continuation.
     seeds = []
@@ -2066,6 +2087,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                     "resume_executor_with_values"):
             nested_callback.update({
                 "type": "resume_executor_values_tail",
+                REQUEST_TEXT: authored,
                 "owner_user_id": on_complete.get("owner_user_id"),
                 "tail_steps": raw_tail,
                 "tail_final_message": (
@@ -2185,6 +2207,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                     "actor": actor or "host", "channel": channel or "",
                     "owner_user_id": on_complete.get("owner_user_id") or "",
                     "user_query_raw": on_complete.get("original_query") or "",
+                    REQUEST_TEXT: authored,
                     "conversation_id": on_complete.get("conversation_id") or "",
                     "source_request_id": (
                         on_complete.get("source_request_id") or ""),
@@ -2198,6 +2221,7 @@ def _resume_executor_gate_tail(on_complete: dict, values: dict, *,
                  "actor": actor or "host", "channel": channel or "",
                  "owner_user_id": on_complete.get("owner_user_id") or "",
                  "user_query_raw": on_complete.get("original_query") or "",
+                 REQUEST_TEXT: authored,
                  "conversation_id": on_complete.get("conversation_id") or "",
                  "source_request_id": (
                      on_complete.get("source_request_id") or ""),
@@ -2283,6 +2307,8 @@ def _process_resume_engine_gate(on_complete: dict, values: dict, *,
         return _msg("MSG_ORCH_RESUME_PLANNER_NO_QUERY")
     try:
         import agent_runtime
+        from request_action_authority import REQUEST_TEXT, RESUMED_GRANT
+
         new_log = agent_runtime.run_turn(
             query,
             actor=actor or "host",
@@ -2293,6 +2319,8 @@ def _process_resume_engine_gate(on_complete: dict, values: dict, *,
                 on_complete.get("source_request_id") or ""),
             pre_approved_gate=True,
             request_turn_id=str(on_complete.get("request_turn_id") or ""),
+            _request_action_text=str(on_complete.get(REQUEST_TEXT) or ""),
+            _request_action_grant=str(on_complete.get(RESUMED_GRANT) or ""),
         )
     except (RuntimeError, TypeError, ImportError) as ex:
         log.exception("orchestration: resume_engine_gate fallito")
@@ -2338,6 +2366,7 @@ def _process_resume_executor_with_values(on_complete: dict, values: dict,
         return _msg("MSG_ORCH_RESUME_EXEC_MISSING")
 
     args_base = _apply_dialog_values(on_complete, values)
+    from request_action_authority import REQUEST_TEXT
 
     res = _esegui_ramo(
         executor, args_base, actor=actor, channel=channel,
@@ -2346,7 +2375,7 @@ def _process_resume_executor_with_values(on_complete: dict, values: dict,
         conversation_id=str(on_complete.get("conversation_id") or ""),
         turn_id=str(on_complete.get("turn_id") or ""),
         source_request_id=str(on_complete.get("source_request_id") or ""),
-        contesto="resume_executor_with_values")
+        contesto="resume_executor_with_values", request_text=on_complete.get(REQUEST_TEXT))
     if res.get("orchestration_error"):
         return str(res.get("error") or "")
     # In corso non e' riuscito: cio' che segue memorizza i valori del dialogo
@@ -2424,6 +2453,8 @@ def _process_resume_executor_values_tail(on_complete: dict, values: dict, *,
     if not executor:
         return _msg("MSG_ORCH_RESUME_EXEC_MISSING")
     args = _apply_dialog_values(on_complete, values)
+    from request_action_authority import REQUEST_TEXT
+
     callback = {
         "owner_user_id": on_complete.get("owner_user_id"),
         "target_device": on_complete.get("target_device") or "",
@@ -2438,6 +2469,7 @@ def _process_resume_executor_values_tail(on_complete: dict, values: dict, *,
         "turn_id": on_complete.get("turn_id") or "",
         "request_turn_id": on_complete.get("request_turn_id") or "",
         "source_request_id": on_complete.get("source_request_id") or "",
+        REQUEST_TEXT: on_complete.get(REQUEST_TEXT) or "",
     }
     if wait_for_result:
         return _resume_executor_gate_tail(
@@ -2790,6 +2822,7 @@ def _process_resume_planner_with_dialog_values(
         import agent_runtime
         from i18n import current_lang
         from prompt_loader import get as get_prompt
+        from request_action_authority import REQUEST_TEXT
 
         # `get_inputs` is intentionally removed from executable seed steps so
         # it cannot shift `${stepN}` references.  Preserve its authoritative
@@ -2814,6 +2847,7 @@ def _process_resume_planner_with_dialog_values(
             resume_with_scratchpad=prior_steps,
             progress=executor_progress.current(),
             request_turn_id=str(on_complete.get("request_turn_id") or ""),
+            _request_action_text=str(on_complete.get(REQUEST_TEXT) or ""),
         )
     except (RuntimeError, TypeError, ImportError) as ex:
         log.exception("orchestration: resume_planner_with_dialog_values fallito")

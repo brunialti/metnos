@@ -219,11 +219,11 @@ LRE reserves that whole maximum and continues. The reservation is not measured
 usage and stays separate in the attempt detail. Without a verifiable maximum the
 usage stays unknown and the job stops in attention.</p>
 
-<p>Folder classification requests a model response in the required format. If
-the response is still invalid, the workload stops for attention and retains a
-specific reason, without recording the folder name or model text in diagnostics.
-After a correction, retry preserves committed batches as long as their contracts
-remain compatible.</p>
+<p>Folder classification requests a JSON object with category and place.
+If the response is truncated, is invalid JSON or fails schema validation, the
+workload stops for attention and retains the specific reason. Diagnostics omit
+the folder name and model text. After a correction, retry preserves committed
+batches with compatible contracts.</p>
 
 <p>Administrative recovery can admit a continuation with explicit references to
 committed results: ownership, schema and digest are checked before reading their

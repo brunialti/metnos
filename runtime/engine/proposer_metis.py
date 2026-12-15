@@ -229,7 +229,11 @@ class MetisProposer:
             llm_call = counted
         if not query or llm_call is None:
             return selected(None)
-        if intent.kind in {"conversation", "metnos_help"}:
+        # A single corrective proposal must not trigger multi-candidate
+        # generation, a cached plan or the fallback after a failed ranking.
+        recovery = getattr(intent, "_recovery_signal", None)
+        single = isinstance(recovery, dict) and recovery.get("single") is True
+        if single or intent.kind in {"conversation", "metnos_help"}:
             return selected(self._simple.propose(
                 query=query, intent=intent, pool=pool,
                 excluded_hashes=excluded_hashes, llm_call=llm_call,
@@ -248,7 +252,6 @@ class MetisProposer:
         # Retry path: serve alternativa cached senza LLM call. SKIP se
         # exclude_tools attivo: la cache NON è filtrata per tool esclusi →
         # ri-servirebbe il framework con get_inputs che il guard sta escludendo.
-        recovery = getattr(intent, "_recovery_signal", None)
         fresh_destination_proposal = (
             isinstance(recovery, dict)
             and recovery.get("kind") == "partition_destination")

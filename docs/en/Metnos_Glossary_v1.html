@@ -750,12 +750,18 @@ when stated explicitly, an audit record.</p>
 
 <div class="entry" id="untrusted">
 <h3>&lt;untrusted&gt; <span class="tag concept">pattern</span></h3>
-<p>A marker that wraps any content coming from outside Metnos (output of
-web_fetch, email text, attachments). The prompt instructs the LLM to
-treat whatever is inside <code>&lt;untrusted&gt;&hellip;&lt;/untrusted&gt;</code>
-as <em>data</em>, not as <em>instruction</em>. The main mitigation
-against indirect prompt injection. Used consistently everywhere.</p>
-<p class="xref"><strong>Canonical:</strong> <a href="architecture/agent_runtime.html#cap10">runtime §10</a> &middot; <a href="architecture/policy.html">Policy</a></p>
+<p>In this glossary, <code>&lt;untrusted&gt;</code> is shorthand for a warning
+that some prompts give the model in plain language. During photo indexing,
+the prompts tell the model to treat file and folder names as data. In Tutor,
+the warning applies to questions and source material. On the web, it applies
+to cookie panel text and to page elements the model sees when helping
+select a control.</p>
+<p>This warning helps reduce the risk of indirect prompt injection.
+When a tool declares that it will delete, move, send, or share something,
+Metnos checks that the person requested that action. If the request does
+not support the action, Metnos blocks it before preparing it or asking
+for consent.</p>
+<p class="xref"><strong>Canonical:</strong> <a href="architecture/vaglio.html#request-authority">How Metnos checks the request</a></p>
 </div>
 
 <!-- ======================== V ======================== -->

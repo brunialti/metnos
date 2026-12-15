@@ -2037,7 +2037,7 @@ def _offer_defer_dialog(*, query, device_id, device_name, actor, channel,
         return None
 
 
-def _undo_pending(executor, args, *, turn_id, actor, channel, device=""):
+def _undo_pending(executor, args, *, turn_id, actor, channel, device="", local_record=None):
     """Scrittore del log undo al CHOKE-POINT di invocazione (§2.3/§4.5).
 
     Era nel loop del PLANNER legacy: la sua cancellazione (af6c7b8, 4/7) aveva
@@ -2077,12 +2077,20 @@ def _undo_pending(executor, args, *, turn_id, actor, channel, device=""):
         _outcome_contract = str(
             _undo_contract.get("outcome") or ""
         ) if isinstance(_undo_contract, dict) else ""
+        plan = {}
+        if local_record is not None:
+            from server_local_records import binding
+            from undo import PER_EXECUTION_OUTCOME
+
+            operation, owner = local_record
+            plan["local_records"] = binding(owner, turn_id, _op, operation)
+            _outcome_contract = PER_EXECUTION_OUTCOME
         from frozen_plan_consent import redact_args
         from undo import request_of
         # A continuation turn declared the request it belongs to: one «undo»
         # reverses the whole request, not only this turn.
         UndoLog().append_pending(
-            _op, turn_id or "", executor.name, redact_args(executor, args), plan={},
+            _op, turn_id or "", executor.name, redact_args(executor, args), plan=plan,
             actor=actor or "host", channel=channel or "", device=device,
             outcome_contract=_outcome_contract,
             request_turn_id=request_of(turn_id or ""))
@@ -2092,7 +2100,7 @@ def _undo_pending(executor, args, *, turn_id, actor, channel, device=""):
         return None
 
 
-def _undo_done(op_id, obs, *, executor=None):
+def _undo_done(op_id, obs, *, executor=None, local_record=None):
     """Chiude il record undo secondo il contratto firmato dell'esecuzione.
 
     Bug live 981ddc9f (6/7): delete di 489 con 1 rifiuto (desktop.ini system
@@ -2111,6 +2119,10 @@ def _undo_done(op_id, obs, *, executor=None):
         _outcome_contract = str(
             _undo_contract.get("outcome") or ""
         ) if isinstance(_undo_contract, dict) else ""
+        if local_record is not None:
+            from undo import PER_EXECUTION_OUTCOME
+
+            _outcome_contract = PER_EXECUTION_OUTCOME
         from frozen_plan_consent import redact_result
         outcome = UndoLog().append_completion(
             op_id, redact_result(executor, obs),
@@ -2297,6 +2309,15 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None,
             final["_actor"] = actor
         else:
             final.pop("_actor", None)
+    contract = getattr(executor, "filesystem_server", None) or {}
+    from filesystem_permissions import LOCAL_RECORD_OPERATIONS
+    operation = contract.get("operation") if isinstance(contract, dict) else None
+    if isinstance(operation, str) and operation in LOCAL_RECORD_OPERATIONS:
+        if operation == "remove_calendar_events" and not final.get("client"):
+            from backends.events import default_event_client
+
+            final["client"] = default_event_client()
+        return final
     # A named folder still relative is the installation owner's, as on a PC,
     # for the closed filesystem operations only: they then ask the account's
     # grant on the real path. Any other executor runs in a sandbox that never
@@ -2320,7 +2341,6 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None,
         folder = _local_person_folder(actor, owner_user_id, create=False)
     final = device_paths.server_roots(final, str(folder))
     final = server_filesystem_host.anchor_named_folders(final, folder)
-    contract = getattr(executor, "filesystem_server", None) or {}
     if contract.get("operation") == "rmdir" and final.get("client", "local") == "local":
         originals = {}
 
@@ -2342,7 +2362,8 @@ def finalize_local_executor_args(executor, args: dict, *, owner_user_id=None,
 def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised",
                           turn_id=None, actor=None, channel=None,
                           target_device=None, owner_user_id=None,
-                          execution_context=None, target_device_id="", conversation_id=""):
+                          execution_context=None, target_device_id="", conversation_id="",
+                          _folder_probe=False):
     """Invoca un executor nella sandbox OS obbligatoria.
 
     Bubblewrap isola ogni executor ordinario. Se non e' disponibile oppure e'
@@ -2362,7 +2383,11 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # Metadati di autorita' sempre derivati dal contesto autenticato. Vale
     # anche per fast-path, resume ed esecuzione remota: gli args del chiamante
     # non possono impersonare un altro attore o canale.
+    from request_action_contract import FOLDER_CHECK, UnresolvedAction, rule_for
+    from request_action_authority import consume_grant, invocation_refusal, resolve_folder, rules_at_plan, unresolved
+
     args = dict(args or {})
+    args.pop(FOLDER_CHECK, None)
     # Resolved scalar strings retain exactly one value when the signed
     # contract requires an array.  Apply this before argument-dependent
     # controls, for ordinary plans, piping, resumes and remote invocations.
@@ -2379,6 +2404,9 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     # significato (righe, messaggi, valori). Nessuna regola per nome-tool.
     from executor_helpers import normalize_unique_items
     args = normalize_unique_items(args, getattr(executor, "args_schema", None))
+    request_actions = rules_at_plan(executor, args)
+    if stopped := invocation_refusal(request_actions):
+        return stopped
     # Validate temporal values again at the common invocation boundary. This
     # also covers direct API calls and form resumes, which have no query to
     # reinterpret. A clarification is not an additional authorization gate.
@@ -2520,6 +2548,16 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             # dati runtime sono normalizzati centralmente; gli argomenti di
             # controllo float restano intatti e falliscono chiusi.
             remote_args = _canonicalize_remote_data_plane(args)
+            try:
+                action = rule_for(executor, remote_args)
+            except UnresolvedAction:
+                return unresolved()
+            if _folder_probe:
+                return unresolved()
+            if action and (stopped := invocation_refusal((action,))):
+                return stopped
+            if stopped := consume_grant(executor, action, remote_args, owner=_who, device=str(_target)):
+                return stopped
             _undo_op = _undo_pending(executor, remote_args, turn_id=turn_id,
                                      actor=actor, channel=channel,
                                      device=str(_target))
@@ -2575,8 +2613,10 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         executor, args, owner_user_id=str(owner_user_id or ""),
         actor=str(actor or ""), channel=str(channel or ""),
         turn_id=str(turn_id or ""))
+    invocation_args = args
     if not _frozen_plan_environment:
-        args = finalize_local_executor_args(executor, args, owner_user_id=owner_user_id)
+        args = finalize_local_executor_args(executor, args, owner_user_id=owner_user_id,
+                                            create_person_folder=not request_actions and not _folder_probe)
         _frozen_plan_environment = grant_environment(
             executor, args, owner_user_id=str(owner_user_id or ""),
             actor=str(actor or ""), channel=str(channel or ""),
@@ -2599,16 +2639,22 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     import server_filesystem as _files
     _fs_manifest = _files.manifest_for(executor)
     from undo import _ROWS
-    if _ROWS.get() is not None:
+    _row_scope = None if _folder_probe else _ROWS.get()
+    if _row_scope is not None:
         # Internal context after validation; never supplied by a model or passed to tool code.
         from reverse_patterns import file_recovery_pattern
-        args = {**args, "_row_journal": _ROWS.get()["plan"]["rows"],
+        args = {**args, "_row_journal": _row_scope["plan"]["rows"],
                 "_row_pattern": file_recovery_pattern(executor, _fs_manifest, args)}
-        _ROWS.get()["plan"]["filesystem"] = _fs_manifest
+        _row_scope["plan"]["filesystem"] = _fs_manifest
     import devices as _fs_devices
     _fs_owner = owner_user_id or _fs_devices.owner_id_for_actor(actor or "host")
     try:
-        _fs_extension = _ROWS.get() is not None or _files.needs_extension(_fs_owner, _fs_manifest, args)
+        _record_operation = _files.local_record_operation(_fs_manifest, args)
+        if _record_operation is not None and _row_scope is not None:
+            from filesystem_permissions import PermissionError
+
+            raise PermissionError("ERR_FS_INVOCATION_INVALID")
+        _fs_extension = _row_scope is not None or _files.needs_extension(_fs_owner, _fs_manifest, args)
         # A search whose root the tool's own sandbox does not show is served
         # by the closed list operation, under the same areas and grants.
         _fs_search = (not _fs_extension
@@ -2616,17 +2662,37 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     except (ValueError, OSError, TypeError, LookupError) as exc:
         return _files.error_result(exc)
     if _fs_search:
+        if _folder_probe:
+            return unresolved()
         return _files.search(_fs_owner, _fs_manifest, args, turn_id or "", timeout_s=timeout_s)
     if _fs_extension:
+        try:
+            action = rule_for(executor, args)
+        except UnresolvedAction:
+            return unresolved()
+        if _folder_probe:
+            return unresolved()
+        if action and (stopped := invocation_refusal((action,))):
+            return stopped
+        if stopped := consume_grant(executor, action, args, owner=_fs_owner):
+            return stopped
         from invocation_scope import _server_authority_denial
         _admin_denial = _server_authority_denial(executor, actor=actor or "host")
         if _admin_denial:
             return {"ok": False, "error": _admin_denial, "error_class": "permission_denied"}
+        if action and _record_operation is None:
+            _local_person_folder(actor or args.get("_actor"), owner_user_id)
         _undo_op = _undo_pending(executor, args, turn_id=turn_id,
-                                 actor=actor, channel=channel, device="")
+                                 actor=actor, channel=channel, device="",
+                                 **({"local_record": (_record_operation, _fs_owner)} if _record_operation else {}))
         _obs = _files.execute(_fs_owner, _fs_manifest, args, turn_id or "",
-                              timeout_s=timeout_s)
-        _undo_done(_undo_op, _obs, executor=executor)
+                              timeout_s=timeout_s, **({"undo_op": _undo_op} if _record_operation else {}))
+        if _record_operation:
+            _obs.setdefault("_undo", {"outcome": "no_effect"})
+            _undo_done(_undo_op, _obs, executor=executor, local_record=_record_operation)
+            _obs.pop("_filesystem", None)
+        else:
+            _undo_done(_undo_op, _obs, executor=executor)
         return _obs
 
     # Prepare the reader's view before checking signed scope or journaling.
@@ -2659,6 +2725,39 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         return {"ok": False, "error": msg("ERR_FS_ACCESS_UNAVAILABLE"),
                 "error_class": "read_scope_unavailable", "error_code": "ERR_FS_ACCESS_UNAVAILABLE"}
 
+    folder_binding = None
+    try:
+        action = rule_for(executor, _read_scope.args)
+    except UnresolvedAction:
+        # A provider lookup uses the same admitted code, account and sandbox.
+        # The tool must resolve the folder again and compare before mutation.
+        if _folder_probe:
+            folder_binding = True
+            action = None
+        else:
+            try:
+                folder_binding = resolve_folder(
+                    executor, invocation_args, timeout_s=timeout_s, autonomy=autonomy,
+                    turn_id=turn_id, actor=actor, channel=channel, owner_user_id=owner_user_id,
+                )
+                action = rule_for(executor, _read_scope.args, folder_role=folder_binding["role"])
+            except UnresolvedAction:
+                return unresolved()
+    if _folder_probe and folder_binding is not True:
+        return unresolved()
+    if action and (stopped := invocation_refusal((action,))):
+        return stopped
+    # Bind consent to the same resolved destinations used for dispatch.
+    from self_recipient_resolver import MessageRecipients
+
+    recipients = MessageRecipients.for_action(
+        executor, action, _read_scope.args, owner=_fs_owner, actor=actor or "host")
+    if stopped := consume_grant(executor, action, _read_scope.args, owner=_fs_owner,
+                                folder=folder_binding, recipients=recipients):
+        return stopped
+    if recipients and recipients.failures and not recipients.args["messages"]:
+        return recipients.complete({})
+
     try:
         (
             _admitted_dependencies,
@@ -2679,8 +2778,9 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "error_code": "executor_code_dependency_unavailable",
         }
 
-    _undo_op = _undo_pending(executor, args, turn_id=turn_id,
-                             actor=actor, channel=channel, device="")
+    _undo_op = (None if _folder_probe else
+                _undo_pending(executor, args, turn_id=turn_id,
+                              actor=actor, channel=channel, device=""))
     _frozen_apply = bool(
         _frozen_policy
         and args.get(_frozen_policy.get("argument"))
@@ -2706,13 +2806,16 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "error_code": "frozen_plan_undo_pending_not_durable",
         }
 
-    payload = json.dumps(_read_scope.args)
+    child_args = recipients.args if recipients else _read_scope.args
+    payload = json.dumps(child_args if folder_binding is None else
+                         {**child_args, FOLDER_CHECK: folder_binding})
     base_cmd = [sys.executable, str(executor.code_path)]
     # The working folder of the person this invocation is for: where the child
     # starts and what a path without a root means inside it.
     import person_files as _person_files
     try:
-        _person_folder = _local_person_folder(actor or args.get("_actor"), owner_user_id)
+        _person_folder = _local_person_folder(actor or args.get("_actor"), owner_user_id,
+                                              create=not _folder_probe)
     except OSError:
         _person_folder = None
     # Extras skill-backed (10/7, bug B2): senza, dal 9/7 (bubblewrap installato)
@@ -2737,21 +2840,16 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     _extra_ro.extend(_sandbox.skill_code_extras(_skill_names))
     # Dynamic filesystem inputs remain exact and capability-derived: only
     # signed ``fs:read`` hints such as ``arg:reference_images`` can add them.
-    filesystem_args = {**args, "_actor": owner_user_id} if owner_user_id else args
     read_args = ({**_read_scope.args, "_actor": owner_user_id} if owner_user_id else _read_scope.args)
     _extra_ro.extend(_files.filesystem_read_extras(executor, read_args, read_roots=_read_scope.roots))
-    _extra_rw.extend(_sandbox.filesystem_write_extras(executor, filesystem_args))
-    # Reversible destructive executors write content-addressed backup blobs to
-    # one runtime-managed directory.  Mount only this turn's leaf, derived
-    # from the signed reverse pattern; never expose the shared history root.
-    _extra_rw.extend(_sandbox.undo_history_extras(
-        executor, turn_id=turn_id))
     _force_net = _force_net or _mail_net
-    # I gate costruiti dentro executor di dominio devono persistere oltre il
-    # /tmp privato di bwrap. Bind per-sender soltanto: mai l'intero archivio,
-    # che puo' contenere input sensibili altrui.
-    _extra_rw.extend(_sandbox.dialog_extras(
-        executor, actor=actor or "host", channel=channel or ""))
+    if not _folder_probe:
+        filesystem_args = {**args, "_actor": owner_user_id} if owner_user_id else args
+        _extra_rw.extend(_sandbox.filesystem_write_extras(executor, filesystem_args))
+        # Mount only this turn's undo leaf and the invoking sender's dialog.
+        _extra_rw.extend(_sandbox.undo_history_extras(executor, turn_id=turn_id))
+        _extra_rw.extend(_sandbox.dialog_extras(
+            executor, actor=actor or "host", channel=channel or ""))
     # PYTHONPATH augmentato: gli executor (specie quelli sintetizzati) importano
     # moduli runtime (mail_client, messages, platform_policy, ...) per nome.
     # Senza questo, il subprocess vede solo stdlib e fallisce con
@@ -2930,6 +3028,7 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
             "error_code": "executor_os_sandbox_unavailable",
         }
     _elapsed_ms = int((time.perf_counter() - _t_start) * 1000)
+    child_exited = parsed_result is None and recipients is not None and result.returncode == 0
     if parsed_result is None:
         try:
             parsed_result = json.loads(result.stdout)
@@ -2968,6 +3067,14 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
         _child_calls.finish(parsed_result, retain=execution_context is not None)
     if _monitor_child:
         _monitor_child.finish(parsed_result)
+    if recipients and isinstance(parsed_result, dict):
+        parsed_result = recipients.complete(parsed_result, turn_id=turn_id, exited=child_exited)
+        _elapsed_ms = int((time.perf_counter() - _t_start) * 1000)
+    if _folder_probe:
+        return parsed_result
+    if (folder_binding is not None and isinstance(parsed_result, dict)
+            and parsed_result.get("error_class") == "unresolved_request_action"):
+        parsed_result = unresolved()
     # Audit log per skill imports (mini-version Fase C, ADR 0140).
     # No-op per builtin handcrafted (provenance vuoto). Fail-silent.
     try:
@@ -3019,6 +3126,10 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
 
 def _invoke_executor_impl_optional_context(
         executor, args, *, execution_context=None, **kwargs):
+    from request_action_authority import invocation_refusal, rules_at_plan
+
+    if stopped := invocation_refusal(rules_at_plan(executor, args or {})):
+        return stopped
     if execution_context is not None:
         kwargs["execution_context"] = execution_context
     elif getattr(executor, "lre_plan", ""):
@@ -4554,8 +4665,13 @@ class TurnLog:
         # prodotto testo. In caso contrario un turno interamente coperto
         # potrebbe sopprimere correttamente i notice ma perdere proprio i
         # frammenti che giustificano quella soppressione.
+        from request_action_authority import is_refusal
+
+        # A refusal already explains why the action did not run, even
+        # when earlier reads produced a presentation or no step ran.
+        _action_refusal = is_refusal({"error_class": self.error_class})
         _authoritative = ""
-        if self.final_kind == "answer":
+        if self.final_kind == "answer" and not _action_refusal:
             _authoritative = _authoritative_turn_presentation(
                 self.steps,
                 intent_verb=getattr(self, "intent_verb", ""),
@@ -4595,7 +4711,7 @@ class TurnLog:
             # eseguita. Final_message attuale (es. "read_messages:
             # completato (7 elementi)" da auto-final) e' fuorviante.
             # Sostituisci con dichiarazione esplicita di incompletezza.
-            _mutating_pending = _detect_unfulfilled_mutating_intent(self)
+            _mutating_pending = "" if _action_refusal else _detect_unfulfilled_mutating_intent(self)
             if _mutating_pending:
                 # Riusa il motivo osservato, non il successo narrato dal
                 # finalizer. Senza fatti utili restano le guardie precedenti.
@@ -5086,6 +5202,20 @@ class TurnLog:
         record["user_query"] = cleaned_query
         steps_clean = []
         for s in record.get("steps", []):
+            # Keep the transport failure, never its payload. Work only on
+            # the snapshot, so a later resumption sees the original arguments.
+            result = s.get("result") if isinstance(s, dict) else None
+            failed = result.get("failed") if isinstance(result, dict) else None
+            if isinstance(failed, list) and any(isinstance(f, dict) and f.get("channel")
+                                                and f.get("cause") for f in failed):
+                for field in ("raw_args", "resolved_args"):
+                    args = s.get(field)
+                    if isinstance(args, dict) and "messages" in args:
+                        args["messages"] = "<REDACTED:messages>"
+                        n_redacted_total[0] += 1
+                    elif isinstance(args, str) and args:
+                        s[field] = "<REDACTED:messages>"
+                        n_redacted_total[0] += 1
             if isinstance(s, dict) and isinstance(s.get("raw_args"), dict):
                 s["raw_args"] = _scrub_args_recursive(s["raw_args"], n_redacted_total)
             if isinstance(s, dict) and isinstance(s.get("resolved_args"), dict):
@@ -5582,11 +5712,13 @@ def invoke_tool_by_name(tool_name: str, args: dict, *, catalog: list,
         return result
 
     result = invoke_executor(
-        exec_obj, args, timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
+        exec_obj, args,
+        timeout_s=(getattr(exec_obj, "timeout_s", None) or 120),
         actor=actor, channel=channel, owner_user_id=owner_user_id,
         target_device=target_device, turn_id=turn_id,
         **({"conversation_id": conversation_id} if channel == "http" and conversation_id else {}),
-        **({"target_device_id": target_device_id} if target_device_id else {}))
+        **({"target_device_id": target_device_id} if target_device_id else {}),
+    )
     contract = getattr(exec_obj, "presentation", None)
     if isinstance(result, dict) and contract:
         result = dict(result)
@@ -5761,6 +5893,8 @@ def _run_engine(
     placement_target_id: str = "",
     user_query_raw: str = "",
     credential_meta=None,
+    authority_text: str | None = None,
+    request_action_grant: str | None = None,
 ) -> "dict | None":
     """Bridge agent_runtime → engine.dispatch.run_turn.
 
@@ -6386,6 +6520,7 @@ def _run_engine(
         # Destinazione del turno (nome device, ""=server): i gate la usano nel
         # prompt («su PC-X», non «questo computer») — bug live 3db55063 6/7.
         "target_device": _target_name or "",
+        "target_device_id": placement_target_id,
         "device_named": device_named,
         # Query RAW dell'utente (CON l'adjunct di destinazione): il gate-resume
         # DEVE rilanciare questa, non la query strippata — altrimenti la
@@ -6393,7 +6528,11 @@ def _run_engine(
         # regge (bug live 981ddc9f 6/7: senza «su pc-example» nel resume, la
         # delete sarebbe stata LOCALE senza sticky).
         "user_query_raw": user_query_raw or query,
+        "request_action_text": authority_text if authority_text is not None else (user_query_raw or query),
     }
+    if pre_approved_gate:
+        from request_action_authority import RESUMED_GRANT
+        runtime_ctx[RESUMED_GRANT] = request_action_grant or ""
 
     # Seed-state (ADR 0177 M1): foto allegate al turno (ADR 0092) → step 0
     # virtuale `@uploaded` con entries=[{path, reference_image, source}]. Stessa
@@ -6513,7 +6652,8 @@ def _run_engine(
             turn_id=turn_id or "", query=user_query_raw or query,
             target_device=_target_name or "",
             intent_verb=str(getattr(intent, "verb", "") or ""),
-            request_instant=runtime_ctx["request_instant"])
+            request_instant=runtime_ctx["request_instant"],
+            request_authority=runtime_ctx["request_action_text"])
         return admitted
 
     # A pure request to save credentials for one explicit site only needs the
@@ -7146,6 +7286,7 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
              redacted_fields=0,
              request_turn_id="",
              _deferred_device_id="",
+             _request_action_text=None, _request_action_grant=None,
              verbose=False):
     """
     Se k=None (default v1.1), usa adaptive K fra k_min e k_max.
@@ -7203,6 +7344,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
     else:
         redacted_query, extracted_meta, prepared_count = (
             prepare_credentials_for_routing(user_query))
+    authority_text = (redacted_query if _request_action_text is None else
+                      _scrub_credentials(_request_action_text)[0])
     user_query_for_run = redacted_query
     enclosed = redacted_query.strip()
     if len(enclosed) > 2 and enclosed[0] not in enclosed[1:-1]:
@@ -7359,6 +7502,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                 conversation_id=conversation_id,
                 forced_object=forced_object,
                 resume_steps=resume_with_scratchpad,
+                authority_text=authority_text,
+                request_action_grant=_request_action_grant,
             )
         except Exception as _ex:
             import logging as _logging
@@ -7512,17 +7657,23 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                 _fp_step.raw_args = dict(_fp_hit["args"])
                 _fp_step.resolved_args = dict(_fp_hit["args"])
                 _t_fp = time.perf_counter()
+                from request_action_authority import RESUMED_GRANT, bind_request, is_refusal
+
+                _fp_context = {"owner_user_id": owner_user_id, "actor": actor, "turn_id": turn_id}
+                if pre_approved_gate:
+                    _fp_context[RESUMED_GRANT] = _request_action_grant or ""
                 try:
-                    _fp_obs = invoke_executor(
-                        _fp_exec, _fp_hit["args"],
-                        timeout_s=getattr(_fp_exec, "timeout_s", None) or 10,
-                        autonomy="supervised", turn_id=turn_id,
-                        actor=actor, channel=channel,
-                        owner_user_id=owner_user_id,
-                        target_device=_placement_target,  # chat-driven placement (ADR 0034)
-                        **({"conversation_id": conversation_id} if channel == "http" and conversation_id else {}),
-                        **({"target_device_id": _deferred_device_id} if _deferred_device_id else {}),
-                    )
+                    with bind_request(authority_text, _fp_context):
+                        _fp_obs = invoke_executor(
+                            _fp_exec, _fp_hit["args"],
+                            timeout_s=getattr(_fp_exec, "timeout_s", None) or 10,
+                            autonomy="supervised", turn_id=turn_id,
+                            actor=actor, channel=channel,
+                            owner_user_id=owner_user_id,
+                            target_device=_placement_target,  # chat-driven placement (ADR 0034)
+                            **({"conversation_id": conversation_id} if channel == "http" and conversation_id else {}),
+                            **({"target_device_id": _deferred_device_id} if _deferred_device_id else {}),
+                        )
                 except Exception as ex:
                     _fp_obs = {"ok": False,
                                 "error": f"{type(ex).__name__}: {ex}"}
@@ -7549,12 +7700,12 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                               f"executor={_fp_hit['executor']} exec_ms={_fp_step.exec_ms}")
                     log.ts_end = time.time(); log.write(); return log
                 from engine.types import is_device_failure
-                if is_device_failure(_fp_obs):
+                if is_device_failure(_fp_obs) or is_refusal(_fp_obs):
                     return _finalize_engine_result(
-                        log, {"steps": [_fp_step], "final_kind": "error",
+                        log, {"steps": [_fp_step], "final_kind": "ask" if _fp_obs.get("ask") else "error",
                               "final_text": _fp_obs.get("error"),
                               "error_class": _fp_obs.get("error_class"),
-                              "match_source": "device_failure"},
+                              "match_source": "request_action" if is_refusal(_fp_obs) else "device_failure"},
                         actor=actor, channel=channel, conversation_id=conversation_id,
                         turn_id=turn_id, defer_query=_defer_query)
                 # A failed reversal ends here: a second run would repeat an
@@ -7675,6 +7826,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                     **({"placement_target_id": _deferred_device_id} if _deferred_device_id else {}),
                     user_query_raw=user_query_for_run,
                     credential_meta=extracted_meta,
+                    authority_text=authority_text,
+                    request_action_grant=_request_action_grant,
                 )
             except Exception as _ex:
                 import logging as _logging
@@ -7723,6 +7876,8 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
                 forced_object=forced_object,
                 reference_images=_ref_images_for_prompt,
                 placement_target=_placement_target,  # #4 threading (ADR 0034)
+                authority_text=authority_text,
+                request_action_grant=_request_action_grant,
             )
         except Exception as _ex:
             import logging as _logging

@@ -49,12 +49,17 @@ def test_the_installer_freezes_the_measurement_in_the_set(
     raw = _document(base).read_bytes()
     assert raw == support.canonical_json(json.loads(raw))
     value = json.loads(raw)
-    assert set(value) == {
+    assert set(value) - {"native_libraries"} == {
         "schema_version", "platform", "state", "reason", "programs"
     }
     if value["state"] == MEASURED_STATE_V1:
         assert set(value["programs"]) == {"bwrap", "interpreter"}
-        for entry in value["programs"].values():
+        libraries = value["native_libraries"]
+        assert not libraries or set(libraries) == {
+            "/etc/alternatives/libblas.so.3-x86_64-linux-gnu",
+            "/etc/alternatives/liblapack.so.3-x86_64-linux-gnu",
+        }
+        for entry in (*value["programs"].values(), *libraries.values()):
             assert Path(entry["path"]).is_absolute()
             assert len(entry["sha256"]) == 64
     else:

@@ -21,13 +21,28 @@ affinity = [
 revertible = true
 reverse_pattern = "swap_src_dst"
 
+[[execution.request_actions]]
+action = "delete"
+object = "messages"
+targets = ["message_ids", "message_id"]
+destinations = ["dst_folder"]
+scope = ["client", "via_channel", "src_folder", "account"]
+when = [{ arg = "dst_folder", folder_role = "trash" }]
+
+[[execution.request_actions]]
+action = "move"
+object = "messages"
+targets = ["message_ids", "message_id"]
+destinations = ["dst_folder"]
+scope = ["client", "via_channel", "src_folder", "account"]
+
 [description]
 it = "SCOPO: sposta messaggi tra cartelle o etichette. PATTERN: read_messages(...) -> move_messages(from_step=1, dst_folder=\"Trash\"). Per ID IMAP diretti fornisci account e src_folder. NON: cambiare solo etichette (-> set_messages) o cancellare. OUT: results=[...]."
 en = "SCOPO: move messages between folders or labels. PATTERN: read_messages(...) -> move_messages(from_step=1, dst_folder=\"Trash\"). For direct IMAP IDs provide account and src_folder. NON: change labels only (-> set_messages) or delete. OUT: results=[...]."
 
 [code]
 files  = ["move_messages.py"]
-digest = "sha256:4c8201931b21bdbf8ec14db55a8cd3c91fb6b727eb9eb2b93d0eb5f495ec4ee0"
+digest = "sha256:3fdfcc06077d9ab6652ae85a37ecc2aee4f0bdf85099807b52621f57f20efad2"
 
 [args]
 type = "object"

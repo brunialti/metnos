@@ -431,6 +431,22 @@ CLAUSE_DERIVABLE_NAMES: frozenset = (
     | _REPO_NAMES | _COUNT_NAMES | _DATE_NAMES | _WINDOW_NAMES)
 
 
+def _is_array_type(spec: dict) -> bool:
+    value = spec.get("type")
+    return value == "array" or (isinstance(value, list) and "array" in value)
+
+
+def extract_inline_scope(query: str, name: str, spec: dict) -> str | list[str] | None:
+    """Read a named container without extracting the other arguments of a tool."""
+    if not query or spec.get("runtime_resolved"):
+        return None
+    if name in _REPO_NAMES:
+        return _extract_repo_slug(query)
+    if name in _PATH_NAMES and (paths := _extract_paths(query)):
+        return paths if _is_array_type(spec) else paths[0]
+    return None
+
+
 def regex_extract(query: str, schema: dict | None) -> dict:
     """Extract only declared, name-typed arguments using deterministic rules.
 
@@ -468,9 +484,7 @@ def regex_extract(query: str, schema: dict | None) -> dict:
         # deve mai attivarsi su un runtime-only.
         if _spec.get("runtime_resolved"):
             continue
-        _t = _spec.get("type")
-        _is_plural = (_t == "array"
-                       or (isinstance(_t, list) and "array" in _t))
+        _is_plural = _is_array_type(_spec)
 
         def _emit(value_list: list) -> None:
             if not value_list:
@@ -480,8 +494,10 @@ def regex_extract(query: str, schema: dict | None) -> dict:
         # Mapping NOME -> ESTRATTORE. Il nome porta semantica
         # (paths/path/base_path/src/dst tutti sono "path"). Niente
         # ipotesi sul plurale dal nome — quello arriva dallo schema.
-        if lname in _PATH_NAMES:
-            _emit(_extract_paths(query))
+        if lname in _PATH_NAMES or lname in _REPO_NAMES:
+            scope = extract_inline_scope(query, lname, _spec)
+            if scope:
+                out[arg_name] = scope
         elif lname in _URL_NAMES:
             _emit(_extract_urls(query))
         elif lname in _GLOB_NAMES:
@@ -492,10 +508,6 @@ def regex_extract(query: str, schema: dict | None) -> dict:
                 _emit(_extract_file_kind_globs(query))
         elif lname in _EMAIL_NAMES:
             _emit(_extract_emails(query))
-        elif lname in _REPO_NAMES:
-            r = _extract_repo_slug(query)
-            if r:
-                out[arg_name] = r
         elif lname in _COUNT_NAMES:
             n = _extract_count(query)
             if n is not None:

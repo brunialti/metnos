@@ -46,7 +46,9 @@ execution path today.</p>
 <h2>Contents</h2>
 <ol>
  <li><a href="#cap1">What Vaglio does</a></li>
- <li><a href="#cap2">What the guard checks</a></li>
+ <li><a href="#cap2">What the guard checks</a>
+  <ul><li><a href="#request-authority">Actions must come from the request</a></li></ul>
+ </li>
  <li><a href="#cap3">A concrete example</a></li>
  <li><a href="#cap4">The complete judgement API</a></li>
  <li><a href="#cap5">The two scoring judges</a></li>
@@ -120,6 +122,57 @@ the name and arguments.</p>
 <p>When no rule is violated, the guard returns <code>(True, None)</code>. This
 means only that none of its known prohibitions matched, not that the action is
 guaranteed to be harmless.</p>
+
+<h2 id="request-authority">Actions must come from the request</h2>
+
+<p>For <code>delete</code>, <code>move</code>, <code>send</code>, and
+<code>share</code>, a tool's signed manifest declares the effect and the type
+of object it acts on. Metnos determines which action and type of object the
+person asked for using only their words in the request and
+their answers to follow-up questions. Text read from files, messages, or web
+pages, file and folder names, and forwarded, quoted, or attached text remain
+data.</p>
+
+<p>&ldquo;Reply to the sender&rdquo; and &ldquo;send me the summary&rdquo;
+both ask Metnos to send a message, even though neither uses the word
+&ldquo;message&rdquo;. A dot in the content, as in &ldquo;version 2.1&rdquo;,
+does not by itself identify a file. If a name is ambiguous, Metnos asks
+what to send. If someone says &ldquo;delete it&rdquo; without identifying
+the item, Metnos asks which item to delete before proceeding.</p>
+<p>In &ldquo;send me the summary of report.pdf&rdquo; the document is the
+source. The request authorizes sending the summary. &ldquo;Send me
+report.pdf&rdquo; asks for the file itself.</p>
+<p>When the file is the source, Metnos traces the message body back to a
+read of that file. It can reuse a successful read from the same turn.
+If the read fails or returns truncated text, Metnos stops and explains
+why. This check establishes where the text came from. The quality of
+the summary and the choice of individual recipients and attachments
+require separate checks.</p>
+<p>If the plan proposes an action you did not request or the message
+body cannot be traced to the file, Metnos asks the planner for one
+new plan before taking any action with side effects. It checks the
+whole plan again and explains why it stopped if that check fails.</p>
+<p>When you ask Metnos to write quoted text to a file, it uses the
+original text for that file. Instructions inside the quotation marks
+remain part of the text. You can request a separate delivery outside
+the quotation marks.</p>
+
+<p>Metnos checks the final plan and checks again before invoking the tool,
+once it has resolved the operation's arguments. If the person's request does
+not support the action, Metnos stops it before any preparation for the effect
+and before asking for consent. When consent is required, it applies to the
+specific operation shown to the person.</p>
+
+<p>Metnos shows a warning for the first stop with a given fingerprint in the
+channel that received the request, either the web chat or Telegram. It adds a
+note on the third occurrence. Monitor shows the refusal code, the action, the
+source when it can be verified, and the occurrence count. The fingerprint
+groups repetitions without storing the instruction text, paths, recipients, or
+content in that record.</p>
+
+<p>Writing and creating as such, and data sent in a web request URL, are
+outside the scope of this check. The web chat treats pasted text without
+recognisable quotation markers as the person's own words.</p>
 
 <h1 id="cap3">3. A concrete example</h1>
 

@@ -27,9 +27,12 @@ Verbi esposti:
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 import sys
+import tempfile
+from collections import defaultdict, deque
 from datetime import datetime, time as dtime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -41,6 +44,7 @@ _RUNTIME = os.environ.get("METNOS_RUNTIME") or next(
 if _RUNTIME not in sys.path:
     sys.path.insert(0, _RUNTIME)
 import config as _C  # noqa: E402
+from executor_helpers import backup_file_for_undo  # noqa: E402
 from messages import get as _msg  # noqa: E402  §11 i18n
 
 ROME = ZoneInfo("Europe/Rome")
@@ -146,11 +150,36 @@ def _parse_time_of_day(spec):
 # Parser iCal minimale (solo VEVENT con DTSTART/DTEND)
 # ---------------------------------------------------------------------------
 
-_RE_VEVENT = re.compile(r"BEGIN:VEVENT(.*?)END:VEVENT", re.S | re.I)
+_RE_EVENT_BOUNDARY = re.compile(r"^(BEGIN|END):VEVENT[ \t]*(?:\r?\n|\Z)", re.M | re.I)
+_RE_FOLDED_LINE = re.compile(r"\r?\n[ \t]")
+_RE_CALENDAR_END = re.compile(r"^END:VCALENDAR[ \t]*(?:\r?\n|\Z)", re.M | re.I)
 _RE_DTSTART = re.compile(r"^DTSTART(?:;[^:]*)?:(\S+)\s*$", re.M | re.I)
 _RE_DTEND = re.compile(r"^DTEND(?:;[^:]*)?:(\S+)\s*$", re.M | re.I)
 _RE_SUMMARY = re.compile(r"^SUMMARY:(.+)$", re.M | re.I)
-_RE_UID = re.compile(r"^UID:(\S+)\s*$", re.M | re.I)
+
+
+def _event_spans(raw: str):
+    start = None
+    for boundary in _RE_EVENT_BOUNDARY.finditer(raw):
+        if boundary[1].upper() == "BEGIN":
+            start = boundary.start()
+        elif start is not None:
+            yield start, boundary.end()
+            start = None
+
+
+def _event_uid(block: str) -> str:
+    depth = 0
+    for line in _RE_FOLDED_LINE.sub("", block).split("\n"):
+        name, _, value = line.removesuffix("\r").partition(":")
+        name = name.split(";", 1)[0].upper()
+        if name == "BEGIN":
+            depth += 1
+        elif name == "END":
+            depth -= 1
+        elif depth == 1 and name == "UID":
+            return value
+    return ""
 
 
 def _parse_ical_dt(s: str) -> datetime | None:
@@ -170,19 +199,22 @@ def _parse_ical_dt(s: str) -> datetime | None:
         return None
 
 
-def _load_events(path: Path) -> list[dict]:
+def _load_events(path: Path, read_bytes=None) -> list[dict]:
     """Calendar vuoto = file mancante o vuoto. Parser tollerante: skip VEVENT
     senza DTSTART/DTEND validi (§2.8: niente errori, solo skip silenti — l'unico
     impatto e' meno conflitti rilevati, e il calendar non viene MUTATO qui).
     """
-    if not path.exists():
-        return []
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = read_bytes(path).decode("utf-8") if read_bytes else path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
     except OSError:
+        if read_bytes:
+            raise
         return []
     out = []
-    for body in _RE_VEVENT.findall(raw):
+    for first, last in _event_spans(raw):
+        body = raw[first:last]
         ms = _RE_DTSTART.search(body)
         me = _RE_DTEND.search(body)
         if not (ms and me):
@@ -195,7 +227,7 @@ def _load_events(path: Path) -> list[dict]:
             "start": s,
             "end": e,
             "summary": (_RE_SUMMARY.search(body) or [None, ""])[1] if _RE_SUMMARY.search(body) else "",
-            "uid": (_RE_UID.search(body).group(1) if _RE_UID.search(body) else ""),
+            "uid": _event_uid(body),
         })
     return out
 
@@ -273,7 +305,7 @@ def _generate_slots(win_start, win_end, tod_start, tod_end, size_min,
 # read — legge eventi per finestra temporale
 # ---------------------------------------------------------------------------
 
-def read(args: dict) -> dict:
+def read(args: dict, *, path: Path | None = None, read_bytes=None) -> dict:
     """Legge eventi del calendario locale per la finestra data.
 
     Args:
@@ -311,7 +343,8 @@ def read(args: dict) -> dict:
     win_start = datetime.fromisoformat(start_iso)
     win_end = datetime.fromisoformat(end_iso)
 
-    events = _load_events(_storage_path())
+    path = path if path is not None else _storage_path()
+    events = _load_events(path, read_bytes)
     in_window = [
         ev for ev in events
         if ev["start"] < win_end and ev["end"] > win_start
@@ -332,7 +365,7 @@ def read(args: dict) -> dict:
         "ok": True,
         "entries": entries,
         "used": len(entries),
-        "calendar_source": "local_ics" if _storage_path().exists() else "empty",
+        "calendar_source": "local_ics" if path.exists() else "empty",
     }
     if truncated:
         out["truncated"] = True
@@ -498,7 +531,27 @@ def create(args: dict) -> dict:
     }
 
 
-def delete(args: dict) -> dict:
+def _replace_calendar(path: Path, expected: bytes | None, updated: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        candidate = Path(stream.name)
+        try:
+            if expected is not None:
+                os.fchmod(stream.fileno(), path.stat().st_mode & 0o777)
+            stream.write(updated)
+            stream.flush()
+            os.fsync(stream.fileno())
+            try:
+                current = path.read_bytes()
+            except FileNotFoundError:
+                current = None
+            if current != expected:
+                raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN), path)
+            candidate.replace(path)
+        finally:
+            candidate.unlink(missing_ok=True)
+
+
+def delete(args: dict, *, path: Path | None = None, read_bytes=None, backup=None, replace=None) -> dict:
     """Cancella 1+ eventi per uid/id dal calendar locale.
 
     Args:
@@ -534,57 +587,70 @@ def delete(args: dict) -> dict:
                     with_results=True,
                     extra={"error_class": "invalid_args", "n_deleted": 0})
 
-    path = _storage_path()
-    if not path.exists():
+    path = path if path is not None else _storage_path()
+    try:
+        original = read_bytes(path) if read_bytes else path.read_bytes()
+        raw = original.decode("utf-8")
+    except FileNotFoundError:
         return {"ok": True, "n_deleted": 0, "results": [],
                 "calendar_source": "empty"}
-
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except OSError as ex:
+    except (OSError, UnicodeError) as ex:
         return _err(_msg("ERR_CALENDAR_READ", reason=str(ex)), with_results=True,
                     extra={"error_class": "storage_error", "n_deleted": 0})
 
-    deleted: list[dict] = []
+    requested = set(ids)
+    matches = defaultdict(deque)
+    for first, last in _event_spans(raw):
+        uid = _event_uid(raw[first:last])
+        if uid and uid in requested:
+            matches[uid].append((first, last))
+
+    results, removed, not_found = [], [], []
     for uid in ids:
-        # Pattern: BEGIN:VEVENT...UID:<uid>...END:VEVENT, rimosso integralmente.
-        # Match non-greedy per non azzerare blocchi adiacenti.
-        pat = re.compile(
-            r"BEGIN:VEVENT.*?UID:" + re.escape(uid) + r".*?END:VEVENT\r?\n",
-            re.S,
-        )
-        # Cattura il blocco VEVENT PRIMA di rimuoverlo: serve all'undo (§2.3)
-        # per re-inserirlo identico via `restore()`.
-        m = pat.search(raw)
-        new_raw, n_sub = pat.subn("", raw, count=1)
-        if n_sub > 0:
-            raw = new_raw
-            deleted.append({"ok": True, "uid": uid, "id": uid,
-                            "vevent": m.group(0) if m else None})
+        if matches[uid]:
+            first, last = matches[uid].popleft()
+            removed.append((first, last))
+            results.append({"ok": True, "uid": uid, "id": uid,
+                            "vevent": raw[first:last]})
         else:
-            deleted.append({"ok": False, "uid": uid, "id": uid,
+            not_found.append(uid)
+            results.append({"ok": False, "uid": uid, "id": uid,
                             "error": "uid_not_found"})
 
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(raw, encoding="utf-8")
-    tmp_path.replace(path)
+    if removed:
+        try:
+            if backup is not None:
+                backup(original)
+            else:
+                with Path(backup_file_for_undo(path)).open("rb") as snapshot:
+                    if snapshot.read() != original:
+                        raise OSError(errno.EIO, os.strerror(errno.EIO))
+                    os.fsync(snapshot.fileno())
+        except OSError as ex:
+            return _err(_msg("ERR_IO", detail=str(ex)), with_results=True,
+                        extra={"error_class": "undo_backup_failed", "n_deleted": 0})
 
-    n_deleted = sum(1 for d in deleted if d.get("ok"))
-    not_found = [d.get("uid") for d in deleted if not d.get("ok")]
-    # §2.8 + docstring "idempotente": cancellare un uid inesistente NON è un
-    # fallimento, è un no-op onesto. ok=True (azione eseguita), con n_deleted e
-    # not_found per un esito veritiero. Prima `ok = n_deleted > 0` faceva
-    # scattare il terminator "azione delete non completata" su id assenti.
+        remaining, cursor = [], 0
+        for first, last in sorted(removed):
+            remaining.append(raw[cursor:first])
+            cursor = last
+        remaining.append(raw[cursor:])
+        try:
+            (replace or _replace_calendar)(path, original, "".join(remaining).encode("utf-8"))
+        except OSError as ex:
+            return _err(_msg("ERR_IO", detail=str(ex)), with_results=True,
+                        extra={"error_class": "storage_error", "n_deleted": 0})
+
     return {
         "ok": True,
-        "n_deleted": n_deleted,
+        "n_deleted": len(removed),
         "not_found": not_found,
-        "results": deleted,
+        "results": results,
         "calendar_source": "local_ics",
     }
 
 
-def restore(args: dict) -> dict:
+def restore(args: dict, *, path: Path | None = None, read_bytes=None, replace=None) -> dict:
     """Undo §2.3 di `delete`: re-inserisce blocchi VEVENT (testo) nel calendar.
 
     Args: `vevents: list[str]` = blocchi `BEGIN:VEVENT...END:VEVENT` catturati
@@ -599,43 +665,56 @@ def restore(args: dict) -> dict:
         return {"ok": True, "n_restored": 0, "results": [],
                 "calendar_source": "local_ics"}
 
-    path = _storage_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
-            "PRODID:-//Metnos//local_ics//IT\r\nCALSCALE:GREGORIAN\r\n"
-            "END:VCALENDAR\r\n", encoding="utf-8")
+    path = path if path is not None else _storage_path()
     try:
-        existing = path.read_text(encoding="utf-8")
-    except OSError as ex:
+        original = read_bytes(path) if read_bytes else path.read_bytes()
+        existing = original.decode("utf-8")
+    except FileNotFoundError:
+        original = None
+        existing = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+                    "PRODID:-//Metnos//local_ics//IT\r\nCALSCALE:GREGORIAN\r\n"
+                    "END:VCALENDAR\r\n")
+    except (OSError, UnicodeError) as ex:
         return _err(_msg("ERR_CALENDAR_READ", reason=str(ex)), with_results=True,
                     extra={"error_class": "storage_error", "n_restored": 0})
 
-    present_uids = {ev["uid"] for ev in _load_events(path) if ev.get("uid")}
-    end_marker = "END:VCALENDAR"
-    results = []
-    for block in vevents:
-        mu = _RE_UID.search(block)
-        uid = mu.group(1) if mu else ""
+    blocks = []
+    for receipt in vevents:
+        spans = list(_event_spans(receipt))
+        if not spans:
+            return _err(_msg("ERR_ARG_INVALID", arg="vevents", reason="VEVENT"),
+                        with_results=True,
+                        extra={"error_class": "invalid_args", "n_restored": 0})
+        blocks.extend(receipt[first:last] for first, last in spans)
+
+    present_uids = {_event_uid(existing[first:last])
+                    for first, last in _event_spans(existing)}
+    results, to_restore = [], []
+    for block in blocks:
+        uid = _event_uid(block)
         if uid and uid in present_uids:
             results.append({"ok": True, "uid": uid, "restored": False,
                             "reason": "already_present"})
             continue
-        blk = block if block.endswith("\n") else block + "\r\n"
-        if end_marker in existing:
-            existing = existing.replace(end_marker, blk + end_marker, 1)
-        else:
-            existing = existing.rstrip("\r\n") + "\r\n" + blk + end_marker + "\r\n"
-        if uid:
-            present_uids.add(uid)
+        to_restore.append(block if block.endswith("\n") else block + "\r\n")
+        present_uids.add(uid)
         results.append({"ok": True, "uid": uid, "restored": True})
 
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(existing, encoding="utf-8")
-    tmp_path.replace(path)
-    n_restored = sum(1 for r in results if r.get("restored"))
-    return {"ok": True, "n_restored": n_restored, "results": results,
+    if to_restore:
+        restored = "".join(to_restore)
+        end = _RE_CALENDAR_END.search(existing)
+        if end:
+            updated = existing[:end.start()] + restored + existing[end.start():]
+        else:
+            updated = existing.rstrip("\r\n") + "\r\n" + restored + "END:VCALENDAR\r\n"
+        try:
+            if replace is None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            (replace or _replace_calendar)(path, original, updated.encode("utf-8"))
+        except OSError as ex:
+            return _err(_msg("ERR_IO", detail=str(ex)), with_results=True,
+                        extra={"error_class": "storage_error", "n_restored": 0})
+    return {"ok": True, "n_restored": len(to_restore), "results": results,
             "calendar_source": "local_ics"}
 
 

@@ -118,6 +118,10 @@ def _read(query, view, request_id=None):
             result["items"] = result["model_items"]
             for field in ("input_tokens", "output_tokens"):
                 result["summary"][field] = result["summary"][f"call_{field}"]
+        if view == "overview":
+            from monitor_request_actions import recent
+
+            result["stopped_actions"] = recent()
         if detail is not None:
             result["request"] = build_view([detail], detail["calls"], filters["from"], filters["to"])["items"][0]
             result["calls"] = [{**call, **call_rates(call)} for call in detail["calls"]]

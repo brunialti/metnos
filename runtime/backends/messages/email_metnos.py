@@ -1068,51 +1068,57 @@ _FOLDER_SPECIAL_FLAGS = {
 }
 
 
-def _resolve_dst_folder(conn, dst_folder: str) -> str:
+def resolve_destination(conn, dst_folder: str) -> tuple[str, str | None]:
     """Risolve un nome cartella user-facing ('Spam'/'Trash'/'Junk'/'Posta
     indesiderata') al nome IMAP REALE del server via LIST (§5, no hardcoding).
     Match in ordine: special-use flag (\\Junk/\\Trash/...), nome esatto,
     suffisso-foglia dopo il separatore di gerarchia ('INBOX.Spam' ~ 'Spam').
-    Ritorna dst_folder invariato se nessun match (la COPY tenta quello)."""
+    Ritorna anche il ruolo del folder trovato. Senza riscontro da LIST il
+    ruolo e' indeterminato e la destinazione originale resta invariata."""
     import re as _re
     target = (dst_folder or "").strip()
     if not target:
-        return dst_folder
+        return dst_folder, None
     try:
         st, data = conn.list()
     except Exception:
-        return dst_folder
+        return dst_folder, None
     if st != "OK" or not data:
-        return dst_folder
-    folders = []  # (name, flags)
+        return dst_folder, None
+    folders = []  # (name, flags, role)
     for raw in data:
         line = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
         m = _re.match(r'\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|\S+)\s+(?P<name>"[^"]+"|\S+)\s*$', line)
         if not m:
             continue
-        folders.append((m.group("name").strip().strip('"'), m.group("flags")))
+        flags = m.group("flags").lower()
+        flag_tokens = flags.split()
+        # A mailbox with the Trash flag remains Trash under any name or alias.
+        role = "trash" if _FOLDER_SPECIAL_FLAGS["trash"].lower() in flag_tokens else "ordinary"
+        folders.append((m.group("name").strip().strip('"'), flags, role))
     tl = target.lower()
-    aliases = _residual_lexicon.ready_mapping(
-        _residual_lexicon.MAIL_FOLDER_SPECIAL,
-    )
+    aliases = _residual_lexicon.ready_mapping(_residual_lexicon.MAIL_FOLDER_SPECIAL)
     canonical = next(
         (category for category in _FOLDER_SPECIAL_FLAGS
-         for forms in (aliases.get(category, ()),)
-         if any(str(form).casefold() in tl for form in forms)),
+         if any(str(form).casefold() in tl for form in aliases.get(category, ()))),
         None,
     )
     want = _FOLDER_SPECIAL_FLAGS.get(canonical)
     if want:                                   # 1) special-use flag
-        for name, flags in folders:
-            if want.lower() in flags.lower():
-                return name
-    for name, _f in folders:                   # 2) nome esatto
+        for name, flags, role in folders:
+            if want.lower() in flags:
+                return name, role
+    for name, _, role in folders:              # 2) nome esatto
         if name.lower() == tl:
-            return name
-    for name, _f in folders:                   # 3) suffisso-foglia
+            return name, role
+    for name, _, role in folders:              # 3) suffisso-foglia
         if _re.split(r"[./]", name)[-1].lower() == tl:
-            return name
-    return dst_folder
+            return name, role
+    return dst_folder, None
+
+
+def _resolve_dst_folder(conn, dst_folder: str) -> str:
+    return resolve_destination(conn, dst_folder)[0]
 
 
 def _fetch_message_id(conn, uid) -> str | None:
@@ -1136,7 +1142,7 @@ def _fetch_message_id(conn, uid) -> str | None:
         return None
 
 
-def move(args: dict) -> dict:
+def move(args: dict, *, folder_check=None) -> dict:
     """Sposta mail fra folder IMAP senza espungere messaggi estranei.
 
     Args: account, src_folder, dst_folder, uids (list of str).
@@ -1163,7 +1169,18 @@ def move(args: dict) -> dict:
         # §5: risolvi il nome user-facing ('Spam') al folder IMAP reale del
         # server ('INBOX.Spam', \\Junk) via LIST — senza, la COPY a 'Spam'
         # fallisce con NO (bug live 32b69247).
-        dst_folder = _resolve_dst_folder(conn, dst_folder)
+        if folder_check is None:
+            dst_folder = _resolve_dst_folder(conn, dst_folder)
+        else:
+            from request_action_contract import folder_check_result
+
+            dst_folder, role = resolve_destination(conn, dst_folder)
+            resolution = folder_check_result(folder_check, role=role, effective={
+                "account": account, "src_folder": src_folder, "dst_folder": dst_folder,
+                "message_ids": [str(uid) for uid in uids], "message_id": None,
+            })
+            if resolution is not None:
+                return resolution
         dst_imap = ('"%s"' % dst_folder) if " " in dst_folder else dst_folder
         status, _ = conn.select(src_folder)
         if status != "OK":
@@ -1268,7 +1285,8 @@ def move(args: dict) -> dict:
                 for item in results:
                     item["completion_state"] = "moved"
     finally:
-        _unselect_without_expunge(conn)
+        if folder_check is None or getattr(conn, "state", None) == "SELECTED":
+            _unselect_without_expunge(conn)
         try:
             conn.logout()
         except Exception:

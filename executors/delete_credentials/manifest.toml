@@ -15,6 +15,11 @@ affinity    = ["dimentica credenziale", "rimuovi token", "cancella credenziali",
                 "forget credential", "remove token", "delete credential",
                 "revoke account", "wipe credentials", "delete all credentials"]
 
+[[execution.request_actions]]
+action = "delete"
+object = "credentials"
+targets = ["bindings", "binding", "all"]
+
 [description]
 it = "SCOPO: cancella credenziali dallo storage (purge o binding). PATTERN: delete_credentials(bindings=[\"x\"]) o all=true. NON: leggere (-> find_credentials) o salvare (-> set_credentials); non usare bindings con all=true. OUT: {ok, results:[{binding, deleted, removed_fields_count}], n_deleted}."
 en = "SCOPO: delete credentials from storage (purge or bindings). PATTERN: delete_credentials(bindings=[\"x\"]) or all=true. NON: read (-> find_credentials) or save (-> set_credentials); do not use bindings with all=true. OUT: {ok, results:[{binding, deleted, removed_fields_count}], n_deleted}."

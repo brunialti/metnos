@@ -24,6 +24,12 @@ parallelism_class = 0
 resource_class    = "network_io"
 concurrency_key   = "none"
 
+[[execution.request_actions]]
+action = "delete"
+object = "contacts"
+targets = ["contact_ids", "entries.contact_id"]
+scope = ["client"]
+
 [description]
 it = "SCOPO: cancella contatti dalla rubrica Google per identificativo. PATTERN: delete_contacts(contact_ids=[\"people/c123\"]); da una ricerca -> from_step=N. NON: cercare (-> find_contacts); profili identitari (-> delete_persons). OUT: results=[{contact_id,status}], n_deleted."
 en = "SCOPO: delete contacts from the Google address book by identifier. PATTERN: delete_contacts(contact_ids=[\"people/c123\"]); from a search -> from_step=N. NON: search (-> find_contacts); identity profiles (-> delete_persons). OUT: results=[{contact_id,status}], n_deleted."

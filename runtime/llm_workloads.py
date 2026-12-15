@@ -70,7 +70,7 @@ WORKLOADS: dict[str, WorkloadContract] = {
     "alignment.fit": WorkloadContract("middle", None, "procedural_exact", "json"),
     "admin.intent_translate": WorkloadContract("middle", None, "procedural_exact", "json"),
     "manifest.normalize": WorkloadContract("middle", None, "procedural_exact", "json"),
-    "images.folder_classify": WorkloadContract("middle", None, "procedural_exact", "label"),
+    "images.folder_classify": WorkloadContract("middle", None, "procedural_exact", "json_schema"),
     "urls.rerank": WorkloadContract("middle", None, "procedural_exact", "json"),
     "synt.procedural": WorkloadContract("middle", None, "procedural_exact", "json"),
     "frontier.tool_loop": WorkloadContract("middle", None, "procedural_exact", "tools"),

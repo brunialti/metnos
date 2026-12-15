@@ -188,6 +188,14 @@ Il registro &egrave; il dizionario chiuso delle capacit&agrave; riconosciute dal
 <li><code>target_kind</code> &mdash; tipologia del bersaglio: <code>path_glob</code>, <code>host</code>, <code>exact</code>, <code>none</code>.</li>
 </ul>
 
+<p><code>fs:write</code> descrive l'accesso a percorsi del filesystem e
+<code>mail:send</code> la possibilit&agrave; di inviare posta ai destinatari. Per
+effetti dichiarati come la cancellazione di un file o l'invio di un messaggio,
+il <a href="vaglio.html#request-authority">controllo della richiesta</a>
+verifica che il titolare abbia chiesto quell'azione.
+Si applicano anche i controlli sui permessi, sul bersaglio e sull'eventuale
+consenso richiesto.</p>
+
 <p>La tabella seguente mostra un gruppo rappresentativo. Il registro nel codice e
 l'uscita del comando <code>registry</code> sono le fonti complete e aggiornate.</p>
 
@@ -216,7 +224,7 @@ l'uscita del comando <code>registry</code> sono le fonti complete e aggiornate.<
 </table>
 
 <p>
-Il registro &egrave; chiuso: <code>record_grant</code> rifiuta una capacit&agrave; che non vi appartiene. Aggiungerne una significa modificare il registro nel codice e convalidare i manifest &mdash; non esiste una registrazione dinamica durante l'esecuzione. Il vocabolario delle azioni &egrave; quindi un contratto controllato.
+Il registro &egrave; chiuso: <code>record_grant</code> rifiuta una capacit&agrave; che non vi appartiene. Aggiungerne una significa modificare il registro nel codice e convalidare i manifest &mdash; non esiste una registrazione dinamica durante l'esecuzione.
 </p>
 
 <p>

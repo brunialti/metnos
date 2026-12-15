@@ -14,6 +14,12 @@ lifecycle   = "active"
 # (bug live 14/5/2026 SSL handshake timeout): 30s default insufficiente.
 timeout_s   = 90
 
+[[execution.request_actions]]
+action = "send"
+object = "messages"
+destinations = ["to_user", "messages.to", "messages.to_user", "messages.cc", "messages.bcc"]
+scope = ["client", "via_channel", "messages.via_channel", "messages.in_reply_to", "account", "messages.attachments", "attachments"]
+
 [description]
 it = "SCOPO: invia mail/Telegram e risponde in-thread Gmail. PATTERN: send_messages(to_user='lucia' o '${RUNTIME:actor}', messages=[{body='testo'}]); risposta: {in_reply_to='id',body='ok'}. NON: leggere -> read_messages; label -> set_messages. OUT: {ok,ok_count,fail_count,partial?,results,failed}."
 en = "SCOPO: send email/Telegram and reply in-thread on Gmail. PATTERN: send_messages(to_user='lucia' or '${RUNTIME:actor}', messages=[{body='text'}]); reply: {in_reply_to='id',body='ok'}. NON: read -> read_messages; labels -> set_messages. OUT: {ok,ok_count,fail_count,partial?,results,failed}."

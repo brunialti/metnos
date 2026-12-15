@@ -5,8 +5,8 @@ Invia uno o piu' messaggi su mail (SMTPS) o Telegram. Vettoriale: una call
 accetta una lista di messaggi.
 
 Architettura (refactor 13/5/2026, ADR pending):
-- Dispatcher sottile: parse args + risoluzione multi-user + cross-user
-  policy + routing al backend giusto in base a (via_channel, client).
+- The host resolves approved users and checks cross-user policy before
+  dispatch. This process only receives the channel and delivery address.
 - Backend builtin in `runtime/backends/messaging/<channel>_<provider>.py`.
 - NIENTE registry magico, NIENTE @register decorator: dispatch table
   `_HANDLERS` cablato esplicitamente (§7.2 + §7.9).
@@ -18,19 +18,17 @@ Predisposizione plugin esterni:
 
 Modalita':
 - **mail (back-compat)**: `to=email|list` su ogni message.
-- **multi-user `to_user` + `via_channel`**: resolution via
-  `runtime/users.py` (ADR 0083), policy cross-user via vaglio (ADR 0084).
+- **multi-user**: per-message addresses resolved by the host (ADR 0083, 0084).
 - **reply Gmail**: `in_reply_to=<message id>` dentro il message; usa lo
   stesso verbo canonico `send` e conserva thread/References nel backend.
 
 Contratto:
     args:
       messages: list[{to|to_user, subject?, body, ...}]
-      account?: 'metnos_system'|'metnos_roberto'|'mykleos'|...
+      account?: 'metnos_system' or a configured account
       to_user?: str | list[str]    # top-level fallback
       via_channel?: 'email' | 'telegram' | 'mail' | 'http' | 'auto'
       client?: 'metnos'            # backend implementation, default per channel
-      actor?: str                  # default 'host'
     returns:
       {ok, ok_count, fail_count, results, failed}
 
@@ -84,72 +82,6 @@ _VIA_CHANNEL_ALIAS = {"mail": "email"}
 _DEFAULT_CLIENT = "metnos"
 
 
-
-_PREFERRED_CHANNELS_AUTO = ("telegram", "email")
-
-
-# --- helpers ---------------------------------------------------------------
-
-def _to_list(x):
-    if x is None:
-        return []
-    if isinstance(x, str):
-        return [x]
-    if isinstance(x, list):
-        return [str(v) for v in x if v]
-    return []
-
-
-def _import_users():
-    try:
-        import users as _users  # type: ignore
-        return _users
-    except ImportError as e:
-        raise RuntimeError(f"users module not available: {e}") from e
-
-
-def _check_cross_user_send(actor: str, target_user: dict | None, channel: str) -> dict:
-    """Vaglio cross-user (ADR 0084). Policy:
-    - actor=host → sempre permesso (host e' gatekeeper).
-    - actor=guest, target=stesso guest → permesso.
-    - actor=guest, target=altro user → vaglio inline pending (deny + reason).
-    """
-    if not actor or actor == "host":
-        return {"allowed": True, "reason": None}
-    if target_user is None:
-        return {"allowed": False, "reason": "guest_cannot_send_to_unbound_recipient"}
-    if target_user.get("name") == actor or target_user.get("id") == actor:
-        return {"allowed": True, "reason": None}
-    try:
-        from vaglio import check_cross_user_send  # type: ignore
-        return check_cross_user_send(actor, target_user.get("id"), channel)
-    except ImportError:
-        return {"allowed": False, "reason": "guest_to_other_user_requires_vaglio"}
-
-
-def _resolve_via_channel(user: dict, requested: str) -> str | None:
-    """Per `auto` ritorna il primo canale verificato in ordine
-    _PREFERRED_CHANNELS_AUTO; per esplicito ritorna se verificato."""
-    users = _import_users()
-    chans = users.list_channels(user["id"])
-    # users.db usa 'mail'/'telegram'; normalizziamo a 'email'/'telegram'
-    by_name: dict[str, dict] = {}
-    for c in chans:
-        if not (c.get("verified_at") and c.get("recipient_id")):
-            continue
-        nm = c["channel"]
-        if nm == "mail":
-            by_name["email"] = c
-        else:
-            by_name[nm] = c
-    if requested == "auto":
-        for c in _PREFERRED_CHANNELS_AUTO:
-            if c in by_name:
-                return c
-        return None
-    return requested if requested in by_name else None
-
-
 # --- main ------------------------------------------------------------------
 
 def _normalize_via(via: str) -> str:
@@ -195,7 +127,6 @@ def invoke(args):
     account = (args.get("account")
                or os.environ.get("METNOS_DEFAULT_MAIL_ACCOUNT")
                or "metnos_system")
-    actor = args.get("actor") or "host"
     via_channel = _normalize_via(args.get("via_channel") or "auto")
     client = args.get("client")  # None => default per channel
     top_to_user = args.get("to_user")
@@ -227,7 +158,7 @@ def invoke(args):
         if not isinstance(m, dict):
             failed_pre.append({"index": i, "error": _msg("ERR_ARG_NOT_DICT", arg="message")})
             continue
-        per_msg_to_user = m.get("to_user") or top_to_user
+        per_msg_to_user = m.get("to_user", top_to_user)
         per_msg_via = _normalize_via(m.get("via_channel") or via_channel or "auto")
 
         # Una risposta in-thread e' una specializzazione dell'azione canonica
@@ -251,20 +182,19 @@ def invoke(args):
                 continue
             requests.append({"operation": "reply", "channel": "email",
                              "client": "google_workspace", "msg": dict(m),
-                             "index": i, "recipient_user": None})
+                             "index": i})
             continue
 
         if per_msg_to_user is not None:
-            # Multi-user path: resolve to recipient_id + concrete channel.
-            try:
-                users = _import_users()
-            except RuntimeError as e:
-                failed_pre.append({"index": i, "error": str(e)})
-                continue
-            target_list = _to_list(per_msg_to_user) or [per_msg_to_user]
-            if isinstance(per_msg_to_user, list):
-                target_list = [str(x) for x in per_msg_to_user if x]
-            for tgt in target_list:
+            targets = per_msg_to_user if isinstance(per_msg_to_user, list) else [per_msg_to_user]
+            for tgt in targets:
+                if isinstance(tgt, dict):
+                    msg_n = dict(m, recipient_id=tgt["recipient_id"])
+                    msg_n.pop("to_user", None)
+                    msg_n.pop("to", None)
+                    requests.append({"channel": tgt["channel"], "client": client or _DEFAULT_CLIENT,
+                                     "msg": msg_n, "index": i})
+                    continue
                 s = str(tgt).strip()
                 if not s:
                     failed_pre.append({"index": i, "target": tgt,
@@ -284,8 +214,7 @@ def invoke(args):
                     msg_n.pop("to_user", None)
                     requests.append({"channel": "telegram",
                                      "client": client or _DEFAULT_CLIENT,
-                                     "msg": msg_n, "index": i,
-                                     "recipient_user": None})
+                                     "msg": msg_n, "index": i})
                     continue
                 if _RE_EMAIL.match(s):
                     # `to_user` e' un INDIRIZZO EMAIL → invio diretto via email,
@@ -306,68 +235,11 @@ def invoke(args):
                         msg_n["subject"] = _first[:78] if _first else "Metnos"
                     requests.append({"channel": "email",
                                      "client": client or _DEFAULT_CLIENT,
-                                     "msg": msg_n, "index": i,
-                                     "recipient_user": None})
+                                     "msg": msg_n, "index": i})
                     continue
-                # Self-send: destinatario = l'attore stesso ("mia mail" → il
-                # PLANNER emette il token canonico ${RUNTIME:actor}; a runtime
-                # puo' arrivare gia' sostituito con l'actor id, es. 'host').
-                # Risolvi attore→utente per NOME o per RUOLO (host e' un ruolo,
-                # non un nome → get_user('host') fallisce, list_users(role=...)
-                # lo trova). Generale §7.3: nessun match su pronomi/stringhe.
-                if s in (actor, "${RUNTIME:actor}"):
-                    user = (users.get_user(actor)
-                            or (users.list_users(role=actor) or [None])[0])
-                else:
-                    user = users.get_user(s)
-                if not user:
-                    failed_pre.append({"index": i, "target": tgt,
-                                       "error": "user_not_found"})
-                    continue
-                chosen = _resolve_via_channel(user, per_msg_via)
-                if chosen is None:
-                    err = ("no_verified_channel" if per_msg_via == "auto"
-                           else f"channel_not_paired:{per_msg_via}")
-                    failed_pre.append({"index": i, "target": tgt,
-                                       "user": user.get("name"), "error": err})
-                    continue
-                # Lookup recipient_id sull'user (chiave originale users.db = 'mail'/'telegram')
-                chans = users.list_channels(user["id"])
-                # cerca usando chiave originaria
-                src_chan_key = "mail" if chosen == "email" else chosen
-                rid = next(
-                    (c["recipient_id"] for c in chans
-                     if c["channel"] == src_chan_key and c.get("verified_at")),
-                    None,
-                )
-                if not rid:
-                    failed_pre.append({"index": i, "target": tgt,
-                                       "error": "channel_not_paired"})
-                    continue
-                # Vaglio cross-user
-                chk = _check_cross_user_send(actor, user, chosen)
-                if not chk["allowed"]:
-                    failed_pre.append({
-                        "index": i,
-                        "target": tgt,
-                        "channel": chosen,
-                        "recipient_user_id": user.get("id"),
-                        "recipient_name": user.get("name"),
-                        "error_code": "ERR_VAGLIO_REQUIRED",
-                        "error": chk["reason"] or "cross_user_send_blocked",
-                    })
-                    continue
-                msg_n = dict(m)
-                msg_n["recipient_id"] = rid
-                msg_n["recipient_user_id"] = user.get("id")
-                msg_n["recipient_name"] = user.get("name")
-                msg_n["target"] = tgt
-                msg_n.pop("to", None)
-                msg_n.pop("to_user", None)
-                requests.append({"channel": chosen,
-                                 "client": client or _DEFAULT_CLIENT,
-                                 "msg": msg_n, "index": i,
-                                 "recipient_user": user})
+                # Named recipients must already have been resolved on the host.
+                failed_pre.append({"index": i, "error_class": "user_not_found",
+                                   "error_code": "ERR_USER_NOT_FOUND", "error": _msg("ERR_USER_NOT_FOUND")})
         else:
             # Classic mail path (back-compat): m.get('to') = email/list.
             # Resta su email/SMTP.
@@ -387,8 +259,7 @@ def invoke(args):
                 msg_n["subject"] = _first[:78] if _first else "Metnos"
             requests.append({"channel": "email",
                              "client": client or _DEFAULT_CLIENT,
-                             "msg": msg_n, "index": i,
-                             "recipient_user": None})
+                             "msg": msg_n, "index": i})
 
     # Raggruppa per (operation, channel, client) e dispatch al backend builtin.
     grouped: dict[tuple[str, str, str | None], list[dict]] = {}

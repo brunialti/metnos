@@ -35,6 +35,31 @@ PHOTO_DOWNLOAD_TIMEOUT_S = 30
 PHOTO_MAX_BYTES = 25 * 1024 * 1024  # 25 MB hard cap
 
 
+def _request_action_text(message: dict, text: str, entities_key: str) -> str | None:
+    """The Bot API measures quoted text in UTF-16 code units."""
+    if any(message.get(field) is not None for field in
+           ("forward_origin", "forward_from", "forward_from_chat", "forward_sender_name", "forward_date")):
+        return ""
+    quotes = [entity for entity in message.get(entities_key, ()) or ()
+              if entity.get("type") in ("blockquote", "expandable_blockquote", "code", "pre")]
+    if not quotes:
+        return None
+    units = bytearray(text.encode("utf-16-le"))
+    for quote in quotes:
+        offset, length = quote.get("offset"), quote.get("length")
+        if type(offset) is not int or type(length) is not int:
+            return ""
+        if offset < 0 or length < 0 or 2 * (offset + length) > len(units):
+            return ""
+        for index in range(2 * offset, 2 * (offset + length), 2):
+            if units[index:index + 2] != b"\n\0":
+                units[index:index + 2] = b" \0"
+    try:
+        return units.decode("utf-16-le")
+    except UnicodeDecodeError:
+        return ""
+
+
 def _read_credentials(path: Path) -> dict[str, str]:
     """Legge credentials.env in stile dotenv (KEY=VALUE, # commenti)."""
     out: dict[str, str] = {}
@@ -658,6 +683,7 @@ class TelegramChannel:
                         "photo_file_id": file_id,
                         "photo_index": 0,
                         "media_group_id": msg.get("media_group_id"),
+                        "request_action_text": _request_action_text(msg, caption, "caption_entities"),
                     },
                 ))
                 continue
@@ -677,7 +703,8 @@ class TelegramChannel:
                 text=msg["text"],
                 message_id=str(msg.get("message_id", "")),
                 received_at=float(msg.get("date", time.time())),
-                extra={"from": msg.get("from", {}), "update_id": uid},
+                extra={"from": msg.get("from", {}), "update_id": uid,
+                       "request_action_text": _request_action_text(msg, msg["text"], "entities")},
             ))
         return out
 

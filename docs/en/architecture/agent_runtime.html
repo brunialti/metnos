@@ -323,6 +323,9 @@ adds unlike phases: the whole-job estimate remains separate and available only
 for single-phase plans. Errors, pauses, an unavailable engine or stale observations
 produce n.a. with a reason; a job requiring attention takes precedence.</p>
 
+<p>Photo-folder classification uses a JSON schema for category and place.
+Response errors appear in Monitor and in the LRE unit's failure reason.</p>
+
 <p>Photo analysis requests schema-constrained model output and validates it again
 before saving. A truncated response is not a successful result; actual usage
 remains recorded, without automatically increasing the limit. The domain

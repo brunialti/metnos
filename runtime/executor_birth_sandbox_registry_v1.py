@@ -30,6 +30,18 @@ MAXIMUM_SANDBOX_REGISTRY_BYTES_V1 = 16 * 1024
 MEASURED_STATE_V1 = "measured"
 UNAVAILABLE_STATE_V1 = "unavailable"
 
+# Linux alternatives authorized for the isolated NumPy property fixture.
+_NATIVE_ALTERNATIVES_V1 = {
+    "/etc/alternatives/libblas.so.3-x86_64-linux-gnu": (
+        Path("/usr/lib/x86_64-linux-gnu/blas/libblas.so.3.12.0"),
+        "e748efcae5753fe4a652877fccdb5895ac6f7605668a2db878b19c914e78e3a8",
+    ),
+    "/etc/alternatives/liblapack.so.3-x86_64-linux-gnu": (
+        Path("/usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3.12.0"),
+        "851bb1fc5833ede9ed704b4417a251a899976d5e0915de40452615187a65278f",
+    ),
+}
+
 
 class SandboxRegistryError(RuntimeError):
     """The sandbox backend cannot be measured or read back."""
@@ -107,9 +119,24 @@ def measure_sandbox_backend_v1() -> bytes:
                 "state": UNAVAILABLE_STATE_V1,
                 "reason": f"{label}_unreadable", "programs": {},
             })
+    native_libraries = {}
+    if any(os.path.lexists(alias) or path.exists()
+           for alias, (path, _) in _NATIVE_ALTERNATIVES_V1.items()):
+        try:
+            for alias, (path, approved) in _NATIVE_ALTERNATIVES_V1.items():
+                if Path(alias).resolve(strict=True) != path or _digest_program_v1(path) != approved:
+                    raise SandboxRegistryError("sandbox_native_library_mismatch", alias)
+                native_libraries[alias] = {"path": str(path), "sha256": approved}
+        except (OSError, RuntimeError):
+            return _canonical({
+                "schema_version": 1, "platform": "linux",
+                "state": UNAVAILABLE_STATE_V1,
+                "reason": "native_library_unverified", "programs": {},
+            })
     return _canonical({
         "schema_version": 1, "platform": "linux",
         "state": MEASURED_STATE_V1, "reason": "", "programs": programs,
+        "native_libraries": native_libraries,
     })
 
 
@@ -120,7 +147,7 @@ def _decoded_document_v1(raw: bytes) -> dict:
         raise SandboxRegistryError("sandbox_registry_unreadable") from exc
     if raw != _canonical(value):
         raise SandboxRegistryError("sandbox_registry_noncanonical")
-    if not isinstance(value, dict) or set(value) != {
+    if not isinstance(value, dict) or set(value) - {"native_libraries"} != {
         "schema_version", "platform", "state", "reason", "programs"
     } or value["schema_version"] != 1:
         raise SandboxRegistryError("sandbox_registry_invalid")
@@ -137,9 +164,12 @@ def decode_sandbox_registry_v1(raw: bytes):
     fallback.
     """
     value = _decoded_document_v1(raw)
+    libraries = value.get("native_libraries", {})
+    if not isinstance(libraries, dict) or (libraries and set(libraries) != set(_NATIVE_ALTERNATIVES_V1)):
+        raise SandboxRegistryError("sandbox_registry_invalid", "native_libraries")
     if value["state"] == UNAVAILABLE_STATE_V1:
-        if value["programs"]:
-            raise SandboxRegistryError("sandbox_registry_invalid", "programs")
+        if value["programs"] or libraries:
+            raise SandboxRegistryError("sandbox_registry_invalid", "unavailable backend entries")
         return None
     if value["platform"] != "linux":
         # Only Linux is measured today; a measured document for any other
@@ -148,12 +178,16 @@ def decode_sandbox_registry_v1(raw: bytes):
     programs = value["programs"]
     if not isinstance(programs, dict) or set(programs) != {"bwrap", "interpreter"}:
         raise SandboxRegistryError("sandbox_registry_invalid", "programs")
-    for entry in programs.values():
+    for entry in (*programs.values(), *libraries.values()):
         if (not isinstance(entry, dict) or set(entry) != {"path", "sha256"}
                 or not isinstance(entry["path"], str) or not entry["path"]
                 or not isinstance(entry["sha256"], str)
-                or len(entry["sha256"]) != 64):
+                or len(entry["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in entry["sha256"])):
             raise SandboxRegistryError("sandbox_registry_invalid", "program")
+    for alias, entry in libraries.items():
+        if (Path(entry["path"]), entry["sha256"]) != _NATIVE_ALTERNATIVES_V1[alias]:
+            raise SandboxRegistryError("sandbox_registry_invalid", "native library measurement")
     from executor_birth_runner import LinuxSandboxRegistry
 
     return LinuxSandboxRegistry(
@@ -161,4 +195,7 @@ def decode_sandbox_registry_v1(raw: bytes):
         bwrap_binary_hash=programs["bwrap"]["sha256"],
         interpreter_path=Path(programs["interpreter"]["path"]),
         interpreter_binary_hash=programs["interpreter"]["sha256"],
+        native_libraries=tuple(
+            (alias, Path(entry["path"]), entry["sha256"]) for alias, entry in libraries.items()
+        ),
     )

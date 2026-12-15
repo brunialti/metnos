@@ -50,6 +50,62 @@ def _attachment_paths(args: dict) -> list:
     return out
 
 
+def message_text(message):
+    body = message.get("body") or message.get("text") or message.get("body_html") or ""
+    subject = message.get("subject")
+    return f"{subject}\n\n{body}".strip() if subject else body
+
+
+def _failure(index, cause):
+    # Neither a provider response nor an exception is safe for the turn log.
+    code = "ERR_EXT_SVC_UNAVAILABLE"
+    return dict(index=index, channel="telegram", cause=cause, error_code=code, error=_msg(code))
+
+
+_TRANSPORT_CAUSES = {"channel_not_configured", "channel_init_failed", "delivery_unknown", "rejected"}
+
+
+def deliver_once(pending, *, owner, turn_id):
+    """Claim each approved text before the POST, even on a resumed turn."""
+    import config
+    from frozen_plan_consent import fingerprint
+
+    messages, claims, failures = [], [], []
+    root = config.PATH_USER_STATE / "telegram-deliveries"
+    for (recipient, text), index in pending.items():
+        if not turn_id:
+            failures.append(_failure(index, "claim_unavailable"))
+            continue
+        # A crash or uncertain reply must never repeat an external effect.
+        # A retry should retain the original cause, never a provider message.
+        claim = root / fingerprint((owner, turn_id, recipient, text))
+        try:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            claim.touch(mode=0o600, exist_ok=False)
+        except FileExistsError:
+            try:
+                cause = claim.read_text(encoding="ascii")
+            except (OSError, UnicodeError):
+                cause = ""
+            failures.append(_failure(index, cause if cause in _TRANSPORT_CAUSES else "already_claimed"))
+            continue
+        except OSError:
+            failures.append(_failure(index, "claim_unavailable"))
+            continue
+        claims.append((index, claim))
+        messages.append({"recipient_id": recipient, "body": text})
+    result = send({"messages": messages})
+    for error in result["failed"]:
+        index, claim = claims[error["index"]]
+        if error.get("cause") in _TRANSPORT_CAUSES:
+            try:
+                claim.write_text(error["cause"], encoding="ascii")
+            except OSError:
+                pass  # The claim itself still prevents a duplicate POST.
+        failures.append(dict(error, index=index))
+    return result["results"], failures
+
+
 def send(args: dict) -> dict:
     """Invia 1+ messaggi via Telegram Bot API.
 
@@ -65,7 +121,7 @@ def send(args: dict) -> dict:
     per test e2e isolati (no telegram-daemon, no token reale) e per dry-run
     pre-deploy. Determinismo §7.9.
     """
-    from channels import OutboundMessage
+    from channels import ChannelNotConfigured, OutboundMessage
 
     messages = args.get("messages") or []
     if not isinstance(messages, list):
@@ -108,10 +164,11 @@ def send(args: dict) -> dict:
 
     try:
         ch = _new_channel()
-    except Exception as e:
-        return {"ok": False, "error_code": "ERR_EXT_SVC_UNAVAILABLE",
-                "error": _msg("ERR_EXT_SVC_UNAVAILABLE"),
-                "detail": f"telegram channel init failed: {e}"}
+    except Exception as exc:
+        cause = "channel_not_configured" if isinstance(exc, ChannelNotConfigured) else "channel_init_failed"
+        failures = [_failure(i, cause) for i in range(len(messages))]
+        return {"ok": False, "error_code": failures[0]["error_code"], "error": failures[0]["error"],
+                "ok_count": 0, "fail_count": len(failures), "results": [], "failed": failures}
 
     results, failed = [], []
     _atts = _attachment_paths(args)  # file deliverable → sendDocument (turn 6772053c)
@@ -125,21 +182,14 @@ def send(args: dict) -> dict:
             failed.append({"index": i, "error_code": "ERR_ARG_MISSING",
                            "error": _msg("ERR_ARG_MISSING", arg="recipient_id/chat_id")})
             continue
-        body_text = m.get("body") or m.get("text") or m.get("body_html") or ""
-        subject = m.get("subject")
-        full = f"{subject}\n\n{body_text}".strip() if subject else body_text
         try:
-            res = ch.send_to(str(rid), OutboundMessage(text=full))
-        except Exception as e:
-            failed.append({"index": i, "recipient_id": str(rid),
-                           "error_code": "ERR_OP_FAILED",
-                           "error": _msg("ERR_OP_FAILED", reason=f"{type(e).__name__}: {e}")})
+            res = ch.send_to(str(rid), OutboundMessage(text=message_text(m)))
+        except Exception:
+            failed.append(_failure(i, "delivery_unknown"))
             continue
-        if not res.get("ok"):
-            failed.append({"index": i, "recipient_id": str(rid),
-                           "error_code": "ERR_OP_FAILED",
-                           "error": _msg("ERR_OP_FAILED",
-                                          reason=res.get("error", "telegram send failed"))})
+        if not isinstance(res, dict) or res.get("ok") is not True:
+            rejected = isinstance(res, dict) and res.get("delivery_ambiguous") is False
+            failed.append(_failure(i, "rejected" if rejected else "delivery_unknown"))
             continue
         sent_id = ""
         if isinstance(res.get("result"), dict):
@@ -163,12 +213,9 @@ def send(args: dict) -> dict:
             if dres.get("ok"):
                 rec.setdefault("attachments_sent", []).append(aname)
             else:
-                rec.setdefault("attachments_failed", []).append(
-                    {"name": aname, "error": dres.get("error")})
-                failed.append({"index": i, "recipient_id": str(rid),
-                               "error_code": "ERR_OP_FAILED",
-                               "error": _msg("ERR_OP_FAILED",
-                                             reason=f"sendDocument {aname}: {dres.get('error')}")})
+                err = _failure(i, "document_failed")
+                rec.setdefault("attachments_failed", []).append({"name": aname, "error": err["error"]})
+                failed.append(err)
         results.append(rec)
     return {
         "ok": len(failed) == 0,

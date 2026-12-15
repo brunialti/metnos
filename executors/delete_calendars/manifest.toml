@@ -16,6 +16,12 @@ affinity    = [
 revertible       = false
 lifecycle        = "active"
 
+[[execution.request_actions]]
+action = "delete"
+object = "calendars"
+targets = ["ids", "calendar_id", "summary"]
+scope = ["client"]
+
 [description]
 it = "SCOPO: cancella calendari-contenitore Google (DESTRUTTIVO: elimina anche gli eventi dentro); accetta il NOME. PATTERN: delete_calendars(summary=\"metnos\"). NON: cancellare un EVENTO -> delete_events; creare -> create_calendars. OUT: results=[{ok, calendar_id, deleted}]."
 en = "SCOPO: delete Google calendar containers (DESTRUCTIVE: also removes the events inside); accepts the NAME. PATTERN: delete_calendars(summary=\"metnos\"). NON: deleting an EVENT -> delete_events; create -> create_calendars. OUT: results=[{ok, calendar_id, deleted}]."

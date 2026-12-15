@@ -115,6 +115,17 @@ GROUNDING_CONCEPTS = (
     "parser.grounding.date_word",
     "parser.grounding.find_verb",
     "parser.grounding.request_lead",
+    "parser.grounding.message_verb",
+    "parser.grounding.source_link",
+    "parser.grounding.reply_word",
+    "parser.grounding.file_content",
+    "parser.grounding.content_link",
+    "parser.grounding.original_word",
+    "parser.grounding.attachment_word",
+    "parser.grounding.share_document",
+    "parser.grounding.object_pronoun",
+    "parser.grounding.action_object",
+    "parser.grounding.maintenance",
     "parser.grounding.keep_verb",
     "parser.grounding.act_verb",
     "parser.grounding.move_verb",
@@ -170,6 +181,17 @@ _KINDS = {
     "parser.grounding.date_word": "phrases",
     "parser.grounding.find_verb": "phrases",
     "parser.grounding.request_lead": "phrases",
+    "parser.grounding.message_verb": "phrases",
+    "parser.grounding.source_link": "phrases",
+    "parser.grounding.reply_word": "phrases",
+    "parser.grounding.file_content": "phrases",
+    "parser.grounding.content_link": "phrases",
+    "parser.grounding.original_word": "phrases",
+    "parser.grounding.attachment_word": "phrases",
+    "parser.grounding.share_document": "phrases",
+    "parser.grounding.object_pronoun": "phrases",
+    "parser.grounding.action_object": "mapping",
+    "parser.grounding.maintenance": "phrases",
     "parser.grounding.keep_verb": "phrases",
     "parser.grounding.act_verb": "phrases",
     "parser.grounding.move_verb": "phrases",
@@ -740,6 +762,46 @@ def register_all() -> None:
       en=["please", "can you", "could you", "would you", "i want to",
           "i would like to", "you should", "you must", "now", "finally",
           "next"])
+    # A verb can already name what is sent. A reply can also be the
+    # explicit object of a separate sending verb.
+    R("parser.grounding.message_verb", "phrases", match_mode="word",
+      it=["rispondi", "rispondere"], en=["email", "message", "reply"])
+    R("parser.grounding.source_link", "phrases", match_mode="word",
+      it=["da", "dal", "dallo", "dalla", "dall", "dai", "dagli", "dalle"], en=["from"])
+    R("parser.grounding.reply_word", "phrases", match_mode="word",
+      it=["risposta", "risposte"], en=["reply", "replies"])
+    R("parser.grounding.file_content", "phrases", match_mode="word",
+      it=["riassunto", "riassunti", "sintesi", "totale", "totali", "testo", "testi",
+          "contenuto", "contenuti", "risultato", "risultati", "estratto", "estratti",
+          "resoconto", "resoconti"],
+      en=["summary", "summaries", "total", "totals", "text", "texts", "content",
+          "contents", "result", "results", "extract", "extracts", "synopsis"])
+    R("parser.grounding.content_link", "phrases", match_mode="word",
+      it=["di", "del", "dello", "della", "dell", "dei", "degli", "delle"], en=["of"])
+    R("parser.grounding.original_word", "phrases", match_mode="word",
+      it=["originale", "originali"], en=["original", "originals"])
+    R("parser.grounding.attachment_word", "phrases", match_mode="word",
+      it=["allegato", "allegati", "allegata", "allegate"], en=["attachment", "attachments", "attached"])
+    R("parser.grounding.share_document", "phrases", match_mode="word",
+      it=["preventivo", "preventivi", "fattura", "fatture"],
+      en=["quote", "quotes", "quotation", "quotations", "invoice", "invoices"])
+    R("parser.grounding.object_pronoun", "phrases", match_mode="word",
+      it=["questo", "questa", "questi", "queste", "quello", "quella", "quelli", "quelle"],
+      en=["it", "them", "this", "that", "these", "those"])
+    # Objects whose meaning for a guarded effect is more precise than the
+    # routing category used to choose a tool for an ordinary request.
+    R("parser.grounding.action_object", "mapping", match_mode="word",
+      it={"files": ["foto", "fotografia", "fotografie", "immagine", "immagini"],
+          "calendars": ["calendario", "calendari"],
+          "credentials": ["credenziale", "credenziali"],
+          "images_indices": ["indice delle foto", "indici delle foto", "indice delle immagini"]},
+      en={"files": ["photo", "photos", "photograph", "photographs", "image", "images"],
+          "calendars": ["calendar", "calendars"],
+          "credentials": ["credential", "credentials"],
+          "images_indices": ["photo index", "photo indexes", "image index", "image indexes"]})
+    R("parser.grounding.maintenance", "phrases", match_mode="word",
+      it=["fai pulizia", "fare pulizia", "fai ordine", "fare ordine"],
+      en=["clean up", "tidy up"])
     # Other words that say nothing of which record of a group is meant.
     R("parser.grounding.neutral_word", "phrases", match_mode="word",
       it=["da", "dal", "dallo", "dalla", "dall", "dai", "dagli", "dalle",

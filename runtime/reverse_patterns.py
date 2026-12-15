@@ -817,11 +817,20 @@ def build_remote_reverse_calls(names, plan: dict, results: dict, *,
 
 
 def handles_server_reverse(name: str, results: dict) -> bool:
-    """Route undo for a managed directory removal through the broker."""
-    if name != "module.reverse" or not isinstance(results, dict):
+    """Recognize signed reverse patterns that use a server receipt."""
+    if not isinstance(results, dict):
         return False
     context = results.get("_filesystem")
     if not isinstance(context, dict):
+        return False
+    operation = context.get("operation")
+    if isinstance(operation, str):
+        from filesystem_permissions import LOCAL_RECORD_OPERATIONS
+        if operation in LOCAL_RECORD_OPERATIONS:
+            from server_local_records import REVERSE_PATTERNS
+
+            return REVERSE_PATTERNS[operation] == name
+    if name != "module.reverse":
         return False
     manifest, args = context.get("manifest"), context.get("args")
     if not isinstance(manifest, dict) or not isinstance(args, dict):
@@ -841,7 +850,7 @@ def apply_pattern(name: str, plan: dict, results: dict, *, catalog=None,
         return {"ok": False, "error": f"unknown reverse_pattern: {name!r}; valid: {sorted(PATTERNS.keys())}"}
     if (results or {}).get("_filesystem"):
         from server_filesystem import undo_stage, undo_seconds_remaining
-        return undo_stage(name, results, actor=actor, timeout_s=undo_seconds_remaining())
+        return undo_stage(name, results, plan=plan, actor=actor, timeout_s=undo_seconds_remaining())
     try:
         if getattr(fn, "_metnos_catalog_required", False):
             return fn(plan or {}, results or {}, catalog=catalog)

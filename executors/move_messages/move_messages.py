@@ -38,6 +38,7 @@ from messages import get as _msg  # noqa: E402
 from executor_helpers import normalize_vector_result, run_stdio  # noqa: E402
 from backends.messages import email_metnos  # noqa: E402
 from backends.messages import gmail_google_workspace  # noqa: E402
+from request_action_contract import FOLDER_CHECK  # noqa: E402
 
 _VIA_CHANNEL_ALIAS = {"mail": "email"}
 
@@ -53,6 +54,7 @@ _DEFAULT_CLIENT = "metnos"
 
 def invoke(args):
     args = dict(args or {})
+    folder_check = args.pop(FOLDER_CHECK, None)
     via_raw = args.get("via_channel") or "email"
     via_channel = _VIA_CHANNEL_ALIAS.get(via_raw, via_raw)
     client = args.get("client") or _DEFAULT_CLIENT
@@ -68,9 +70,14 @@ def invoke(args):
     # Preserve Gmail message_ids; IMAP consumes the same values as UIDs.
     if client == "metnos" and args.get("message_ids") and "uids" not in args:
         args["uids"] = list(args["message_ids"])
-    return normalize_vector_result(
-        getattr(backend, method)(args), entry_key="results"
-    )
+    handler = getattr(backend, method)
+    if folder_check is None:
+        result = handler(args)
+    else:
+        result = handler(args, folder_check=folder_check)
+        if folder_check is True or result.get("error_class") == "unresolved_request_action":
+            return result
+    return normalize_vector_result(result, entry_key="results")
 
 
 def main():

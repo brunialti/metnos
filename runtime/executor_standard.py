@@ -46,7 +46,7 @@ _EQUIVALENCE_GATES = frozenset({"unverified", "verified"})
 _INTELLIGENCE_KINDS = frozenset({"deterministic", "llm", "agentic"})
 _EXECUTION_FIELDS = frozenset({
     "effect", "parallelism_class", "resource_class", "concurrency_key",
-    "equivalence_gate", "effects", "frozen_plan", "partition",
+    "equivalence_gate", "effects", "frozen_plan", "partition", "request_actions",
 })
 _JSON_SCHEMA_TYPES = frozenset({
     "array", "boolean", "integer", "null", "number", "object", "string",
@@ -467,6 +467,9 @@ def _validate_execution(findings: list[StandardFinding], manifest: dict,
     from frozen_plan_consent import validate_frozen_plan
     for message in validate_effects(manifest):
         _add(findings, "execution_effects", message)
+    from request_action_contract import validate_request_actions
+    for message in validate_request_actions(manifest):
+        _add(findings, "execution_request_actions", message)
     for message in validate_frozen_plan(manifest):
         _add(findings, "execution_frozen_plan", message)
     from partitioned_runs import validate_partition

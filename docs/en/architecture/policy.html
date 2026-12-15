@@ -177,7 +177,7 @@ this page does not attribute all of them to <code>policy.py</code>.
 <h1 id="cap2">2. Capability Registry</h1>
 
 <p>
-The registry is the closed dictionary of actions Metnos recognises. Canonical entries are defined in <code>runtime/policy.py:CAPABILITY_REGISTRY</code>. Each entry is a <code>CapabilitySpec</code> with four attributes:
+The registry is the closed dictionary of capabilities that tool manifests can declare. Canonical entries are defined in <code>runtime/policy.py:CAPABILITY_REGISTRY</code>. Each <code>CapabilitySpec</code> has the following four attributes.
 </p>
 
 <ul>
@@ -186,6 +186,13 @@ The registry is the closed dictionary of actions Metnos recognises. Canonical en
 <li><code>default_approval</code> &mdash; class used to build the matrix: <code>none</code>, <code>per_target</code>, or <code>always</code>;</li>
 <li><code>target_kind</code> &mdash; target type: <code>path_glob</code>, <code>host</code>, <code>exact</code>, <code>none</code>.</li>
 </ul>
+
+<p><code>fs:write</code> describes access to filesystem paths, and
+<code>mail:send</code> describes the ability to send to recipients. For
+declared effects such as deleting a file or sending a message, the
+<a href="vaglio.html#request-authority">check on the request</a> also requires
+evidence that the person asked for that action. The checks on permissions,
+the target, and any required consent still apply.</p>
 
 <p>The following table is a representative subset. The registry in the code and the
 output of the <code>registry</code> command are the complete, current sources.</p>
@@ -215,7 +222,7 @@ output of the <code>registry</code> command are the complete, current sources.</
 </table>
 
 <p>
-The registry is closed: <code>record_grant</code> rejects a capability outside it. Adding one means changing the registry in code and validating the manifests &mdash; there is no dynamic registration during execution. The action vocabulary is therefore a controlled contract.
+The registry is closed: <code>record_grant</code> rejects a capability outside it. Adding one means changing the registry in code and validating the manifests &mdash; there is no dynamic registration during execution.
 </p>
 
 <p>

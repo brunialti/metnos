@@ -537,7 +537,11 @@ def task_sweep_expired_dialogs(payload=None):
             msg["via_channel"] = channel
         try:
             import send_messages as _sm  # type: ignore
-            out = _sm.invoke({"messages": [msg]})
+            from devices import owner_id_for_actor
+            from self_recipient_resolver import MessageRecipients
+
+            recipients = MessageRecipients({"messages": [msg]}, owner=owner_id_for_actor(actor), actor=actor)
+            out = recipients.complete(_sm.invoke(recipients.args) if recipients.args["messages"] else {})
             if (isinstance(out, dict) and out.get("ok")
                     and int(out.get("ok_count") or 0) > 0):
                 notified += 1

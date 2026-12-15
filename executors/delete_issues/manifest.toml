@@ -20,6 +20,12 @@ parallelism_class = 0
 resource_class    = "network_io"
 concurrency_key   = "none"
 
+[[execution.request_actions]]
+action = "delete"
+object = "issues"
+targets = ["number"]
+scope = ["repo", "client"]
+
 [description]
 it = "SCOPO: chiude una segnalazione per numero; su GitHub non si cancella, si chiude. PATTERN: delete_issues(repo=\"owner/name\", number=42). NON: riaprirla (-> set_issues con state=\"open\"); cancellare file (-> delete_files). OUT: results=[{number,state,repo}]."
 en = "SCOPO: close an issue by number; on GitHub an issue is closed, never deleted. PATTERN: delete_issues(repo=\"owner/name\", number=42). NON: reopen it (-> set_issues with state=\"open\"); delete files (-> delete_files). OUT: results=[{number,state,repo}]."

@@ -740,12 +740,18 @@ quando specificato, di un registro di audit.</p>
 
 <div class="entry" id="untrusted">
 <h3>&lt;untrusted&gt; <span class="tag concept">pattern</span></h3>
-<p>Un marker che avvolge qualsiasi contenuto proveniente da fuori Metnos
-(output di web_fetch, testo di mail, allegati). Il prompt istruisce l'LLM
-a trattare quanto è dentro <code>&lt;untrusted&gt;&hellip;&lt;/untrusted&gt;</code>
-come <em>dato</em>, non come <em>istruzione</em>. Mitigazione principale
-contro il prompt injection indiretto. Usato coerentemente ovunque.</p>
-<p class="xref"><strong>Canonico:</strong> <a href="architecture/agent_runtime.html#cap10">runtime §10</a> &middot; <a href="architecture/policy.html">Policy</a></p>
+<p>In questo glossario <code>&lt;untrusted&gt;</code> riassume un’avvertenza
+che alcuni prompt esprimono a parole. Quando indicizza le foto, il modello
+riceve l’indicazione di trattare come dati i nomi di file e cartelle.
+Nel Tutor l’avvertenza riguarda le domande e le fonti. Sul web riguarda
+i testi dei pannelli dei cookie e gli elementi della pagina tra cui il
+modello aiuta a scegliere un comando.</p>
+<p>L’avvertenza aiuta a ridurre il rischio di prompt injection indiretto.
+Quando uno strumento dichiara una cancellazione, uno spostamento, un invio
+o una condivisione, Metnos verifica che il titolare abbia chiesto quell’azione.
+Se manca questo riscontro, Metnos la blocca prima dei preparativi e della
+richiesta di consenso.</p>
+<p class="xref"><strong>Canonico:</strong> <a href="architecture/vaglio.html#request-authority">Controllo della richiesta</a></p>
 </div>
 
 <!-- ======================== V ======================== -->

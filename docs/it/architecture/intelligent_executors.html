@@ -132,12 +132,21 @@
   <tr><td>Autorit&agrave;</td><td>Non la amplia</td><td>Opera entro manifest, policy, consenso e sandbox</td></tr>
  </table>
 
+ <p>Per gli strumenti che dichiarano nel manifesto firmato cancellazione,
+ spostamento, invio o condivisione, il runtime verifica che la richiesta
+ della persona autorizzi sia l'azione sia il suo ambito. Controlla il piano
+ finale prima di chiedere il consenso e ricontrolla il bersaglio risolto
+ all'invocazione. Citazioni, inoltri e allegati sono trattati come dati.
+ Il testo incollato senza virgolette pu&ograve; risultare indistinguibile
+ da quello scritto dalla persona.</p>
+
  <p>Uno strumento che dichiara righe indipendenti nel manifesto firmato pu&ograve;
  eseguire una lista lunga in blocchi consecutivi di 100, uno alla volta,
  attraverso la chiamata ordinaria. Ordine e duplicati restano invariati.
  Lo stesso costruttore serve chiamate dirette, partizioni e blocchi.
- Per le modifiche si conserva l'elenco esatto approvato e si registra
- la prova prima di ogni effetto. Ripresa e annullamento riconoscono gli
+ Alla ripresa, per una modifica si verificano operazione, righe,
+ destinazione e titolare del consenso prima di registrare il checkpoint
+ di annullamento. Ripresa e annullamento riconoscono gli
  effetti per tipo di annullamento, con i permessi correnti; un effetto
  incerto richiede attenzione e non viene ripetuto o annullato per somiglianza.
  L'annullamento ferma prima il lavoro e riguarda l'intera richiesta,

@@ -248,6 +248,12 @@ def check_executor_guard(guard, executor_name: str, args: dict, *, executor=None
     return guard(executor_name, args)
 
 
+def request_action_plan(framework, query, context, catalog, *, seeds=()):
+    from request_action_authority import inspect_plan
+
+    return inspect_plan(framework, query, context, catalog, seeds=seeds)
+
+
 def guard_check(executor_name: str, args: dict, context: dict | None = None,
                 *, executor=None) -> tuple[bool, str | None]:
     """Check access safety; ``executor`` must come from the verified catalog."""

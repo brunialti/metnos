@@ -160,14 +160,29 @@ def _face_box_json(box) -> str:
 class PersonsRegistry:
     """SQLite-backed registry. Thread-safe via internal lock on writes."""
 
-    def __init__(self, db_path: Path | None = None, *, read_only: bool = False):
+    def __init__(self, db_path: Path | None = None, *, read_only: bool = False,
+                 existing_wal: bool = False):
         # Lookup DEFAULT_DB_PATH at call time (NOT at function-def time) so
         # tests can monkeypatch the module attribute and have it honored
         # by code paths that don't pass `db_path` explicitly.
         self.db_path = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
         self.read_only = bool(read_only)
         self._lock = threading.Lock()
-        if self.read_only and self.db_path.exists():
+        if existing_wal:
+            mode = "ro" if self.read_only else "rw"
+            uri = self.db_path.as_uri() + f"?mode={mode}"
+            if self.read_only:
+                # With no WAL there is only the checkpointed database. In
+                # this case a preview must not create SQLite sidecars.
+                if not self.db_path.with_name(self.db_path.name + "-wal").exists():
+                    uri += "&immutable=1"
+                elif not self.db_path.with_name(self.db_path.name + "-shm").exists():
+                    raise sqlite3.OperationalError("registry WAL has no shared index")
+            with self.db_path.open("rb") as header:
+                if header.read(20)[18:20] != b"\x02\x02":
+                    raise sqlite3.OperationalError("persons registry requires WAL mode")
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False, isolation_level=None)
+        elif self.read_only and self.db_path.exists():
             # URI mode=ro is an enforcement boundary, not merely intent.  It
             # also prevents schema bootstrap and journal-mode changes in a
             # reader sandbox where the exact DB/WAL/SHM files are ro-bound.
@@ -193,7 +208,7 @@ class PersonsRegistry:
             )
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys=ON;")
-        if not self.read_only:
+        if not self.read_only and not existing_wal:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.executescript(_SCHEMA)
 
@@ -359,7 +374,8 @@ class PersonsRegistry:
             "n_examples": n, "added": True,
         }
 
-    def delete(self, name: str) -> dict:
+    def delete(self, name: str, *, expected_backup: dict | None = None) -> dict:
+        """Delete only the backed-up row and examples when a snapshot is supplied."""
         self._require_writable()
         slug = slugify(name)
         with self._lock:
@@ -370,6 +386,9 @@ class PersonsRegistry:
                     "SELECT n_examples FROM persons WHERE slug=?", (slug,)
                 ).fetchone()
                 if row is None:
+                    cur.execute("COMMIT;")
+                    return {"slug": slug, "deleted": False, "removed_examples": 0}
+                if expected_backup is not None and self.export_person(slug) != expected_backup:
                     cur.execute("COMMIT;")
                     return {"slug": slug, "deleted": False, "removed_examples": 0}
                 removed = int(row["n_examples"])
@@ -386,7 +405,23 @@ class PersonsRegistry:
         slugify e' idempotente → accetta indifferentemente il nome o lo slug."""
         return PERSISTENT_EXAMPLES_DIR / slugify(name)
 
-    def purge_example_files(self, name: str) -> int:
+    def delete_snapshots(self, backups: list[dict]) -> None:
+        """Clear the selected rows together, if every snapshot still matches."""
+        self._require_writable()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                for backup in backups:
+                    slug = backup["person"]["slug"]
+                    if self.export_person(slug) != backup:
+                        raise sqlite3.OperationalError("persons snapshot changed")
+                    self._conn.execute("DELETE FROM persons WHERE slug=?", (slug,))
+                self._conn.execute("COMMIT;")
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
+
+    def purge_example_files(self, name: str, *, backup_dir: Path | None = None) -> int:
         """Rimuove da disco le crop persistite della persona (leave-no-trace).
 
         `delete()` toglie le RIGHE (CASCADE su person_examples) ma NON i file
@@ -395,7 +430,8 @@ class PersonsRegistry:
         dopo un un-enroll). Qui li rimuoviamo e togliamo la dir se vuota.
 
         Best-effort §2.8: ritorna il numero di FILE rimossi. DA CHIAMARE DOPO il
-        backup-blob (i file servono a `reverse()` per un undo completo)."""
+        backup-blob (i file servono a `reverse()` per un undo completo). Con
+        `backup_dir`, toglie solo i file che coincidono ancora con la copia."""
         self._require_writable()
         d = self.examples_dir(name)
         if not d.is_dir():
@@ -404,6 +440,10 @@ class PersonsRegistry:
         for f in list(d.iterdir()):
             try:
                 if f.is_file():
+                    if backup_dir is not None and (
+                        f.is_symlink() or f.read_bytes() != (backup_dir / f.name).read_bytes()
+                    ):
+                        continue
                     f.unlink()
                     n += 1
             except OSError:

@@ -259,6 +259,10 @@ def execution_policy(manifest: dict | None = None) -> dict:
     partition = normalized_partition(data)
     if partition is not None:
         policy["partition"] = partition
+    if "request_actions" in raw:
+        from request_action_contract import validate_request_actions
+        policy["request_actions"] = (tuple(raw["request_actions"])
+                                     if not validate_request_actions(data) else ())
 
     # Defence in depth: even if validation was bypassed, an incomplete opt-in
     # degrades to serial rather than acquiring parallel execution authority.

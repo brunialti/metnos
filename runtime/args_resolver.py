@@ -22,7 +22,7 @@ from typing import Optional
 
 import args_defaults
 from args_defaults import domain_for, is_scope_arg
-from args_extractor import _PLACEHOLDER_OWNERS, regex_extract
+from args_extractor import _PLACEHOLDER_OWNERS, extract_inline_scope
 
 
 def _is_placeholder(arg_name: str, value) -> bool:
@@ -102,16 +102,20 @@ def resolve_scope_args(executor_name: str, args: dict, schema: dict | None,
     if not candidates:
         return args
     out = dict(args)
-    inline: Optional[dict] = None
+    properties = ((schema or {}).get("properties") or schema or {})
+    if not isinstance(properties, dict):
+        properties = {}
     for arg in candidates:
         if not _is_placeholder(arg, out.get(arg)):
             continue
-        if inline is None:
-            inline = regex_extract(query or "", schema or {})
+        inline = None
+        if arg in properties:
+            spec = properties[arg]
+            inline = extract_inline_scope(query, arg, spec if isinstance(spec, dict) else {})
         _remembered = args_defaults.get_default(actor, domain, arg)
         if _remembered and _is_install_root_path(_remembered):
             _remembered = None  # default AVVELENATO (install root) → mai iniettare
-        val = (inline.get(arg)
+        val = (inline
                or _remembered
                or _config_default(domain, arg))
         if val:

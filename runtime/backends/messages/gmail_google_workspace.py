@@ -497,16 +497,10 @@ class _GmailFolderLexiconUnavailable(RuntimeError):
     """No complete reviewed folder grammar is available for this locale."""
 
 
-def _resolve_dst_folder(dst: str) -> tuple[list[str], list[str], str]:
-    """Risolve `dst_folder` → (add_labels, remove_labels, new_folder).
-    System folder → label id system + remove conflitti.
-    User folder → label name as-is (gmail accepta nomi nel modify).
-    Convenzione: ogni move rimuove INBOX se va in TRASH/SPAM/archive
-    (coerente con UI Gmail). Sposta a INBOX rimuove TRASH/SPAM.
-    """
+def destination_role(dst: str) -> str | None:
     key = (dst or "").strip().casefold()
     if not key:
-        return [], [], dst or ""
+        return None
     aliases = _residual_lexicon.ready_complete_mapping(
         _residual_lexicon.GMAIL_FOLDER_ALIAS,
     )
@@ -526,8 +520,21 @@ def _resolve_dst_folder(dst: str) -> tuple[list[str], list[str], str]:
         raise _GmailFolderLexiconUnavailable(
             "Gmail folder lexicon is ambiguous",
         )
-    if owners:
-        sys_id = _GMAIL_LABEL_BY_CANONICAL[owners[0]]
+    return owners[0] if owners else None
+
+
+def _resolve_dst_folder(dst: str) -> tuple[list[str], list[str], str]:
+    """Risolve `dst_folder` → (add_labels, remove_labels, new_folder).
+    System folder → label id system + remove conflitti.
+    User folder → label name as-is (gmail accepta nomi nel modify).
+    Convenzione: ogni move rimuove INBOX se va in TRASH/SPAM/archive
+    (coerente con UI Gmail). Sposta a INBOX rimuove TRASH/SPAM.
+    """
+    if not (dst or "").strip():
+        return [], [], dst or ""
+    role = destination_role(dst)
+    if role is not None:
+        sys_id = _GMAIL_LABEL_BY_CANONICAL[role]
         if sys_id is None:
             # Archive = remove INBOX (no add)
             return [], ["INBOX"], dst
@@ -542,7 +549,7 @@ def _resolve_dst_folder(dst: str) -> tuple[list[str], list[str], str]:
     return [dst], [], dst
 
 
-def modify(args: dict) -> dict:
+def modify(args: dict, *, folder_check=None) -> dict:
     """Sposta 1+ messaggi in una cartella (Gmail: label system o user).
     Args:
       - `message_id` / `message_ids`: target.
@@ -602,6 +609,19 @@ def modify(args: dict) -> dict:
                               reason="cannot resolve to label operations"),
                 "error_class": "invalid_args",
                 "results": [], "used": 0}
+
+    if folder_check is not None:
+        from request_action_contract import folder_check_result
+
+        labels = {part.strip() for label in add for part in label.split(",")}
+        resolution = folder_check_result(
+            folder_check, role="trash" if "TRASH" in labels else "ordinary", effective={
+                "message_ids": ids, "message_id": None, "dst_folder": new_folder,
+                "src_folder": None, "account": None, "add": add, "remove": remove,
+            },
+        )
+        if resolution is not None:
+            return resolution
 
     results, failed = [], []
     for target_id in ids:

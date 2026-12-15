@@ -130,11 +130,19 @@
   <tr><td>Authority</td><td>Does not expand it</td><td>Operates within the manifest, policy, consent, and sandbox</td></tr>
  </table>
 
+ <p>For tools that declare deletion, moving, sending, or sharing in their
+ signed manifest, the runtime checks that the person's request authorizes
+ both the action and its scope. It checks the final plan before asking for
+ consent and checks the resolved target again at invocation. Quoted and
+ forwarded text and attachments are treated as data. Plain pasted text
+ without quotation marks can look the same as text the person wrote.</p>
+
  <p>A tool declaring independent rows in its signed manifest can process a
  long list in consecutive blocks of 100, one at a time, through its ordinary
  invocation. Order and duplicates are preserved. One builder serves direct
- calls, partitions and blocks. Changes retain the exact approved list and
- record evidence before every effect. Recovery and undo recognize effects
+ calls, partitions and blocks. On resume, consent for a change is checked
+ against the operation, the rows, the destination and the owner before any
+ undo checkpoint is recorded. Recovery and undo recognize effects
  by undo type and check current permissions; uncertain effects need attention
  and are never repeated or reversed by similarity. Undo stops the job first,
  covers the whole request and keeps its remainder if its time runs out.

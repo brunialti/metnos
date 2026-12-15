@@ -313,6 +313,9 @@ MANIFEST_FIELD_GRAMMAR_V1: dict[str, object] = {
         "concurrency_key": None,
         "equivalence_gate": None,
         "effects": [_EXECUTION_EFFECT_RULE],
+        "request_actions": [{"action": None, "object": None, "targets": None,
+                             "destinations": None, "scope": None,
+                             "when": [{"arg": None, "equals": None, "folder_role": None}]}],
         "frozen_plan": _FROZEN_PLAN,
         # Signed declaration of what a tool can be divided on
         # (`partitioned_runs`): part of the identity.

@@ -46,7 +46,9 @@ partecipa al normale percorso di esecuzione.</p>
 <h2>Indice</h2>
 <ol>
  <li><a href="#cap1">Che cosa fa Vaglio</a></li>
- <li><a href="#cap2">Che cosa controlla la guardia</a></li>
+ <li><a href="#cap2">Che cosa controlla la guardia</a>
+  <ul><li><a href="#request-authority">L'azione deve venire dalla richiesta</a></li></ul>
+ </li>
  <li><a href="#cap3">Un esempio concreto</a></li>
  <li><a href="#cap4">L'API completa di giudizio</a></li>
  <li><a href="#cap5">I due giudici a punteggio</a></li>
@@ -121,6 +123,58 @@ passa soltanto nome e argomenti.</p>
 <p>Quando non trova una regola violata, la guardia restituisce
 <code>(True, None)</code>. Significa soltanto &laquo;nessuno dei divieti conosciuti
 &egrave; stato riconosciuto&raquo;, non &laquo;questa azione &egrave; sicuramente innocua&raquo;.</p>
+
+<h2 id="request-authority">L'azione deve venire dalla richiesta</h2>
+
+<p>Per cancellare (<code>delete</code>), spostare (<code>move</code>), inviare
+(<code>send</code>) e condividere (<code>share</code>), il manifesto firmato dello
+strumento dichiara l'effetto e il tipo di oggetto. Metnos ricava l'azione
+richiesta e il tipo di oggetto solo dalle parole del titolare e dalle sue
+risposte alle domande di chiarimento.
+Il testo letto da file, messaggi o pagine web, i nomi di file e cartelle e il
+testo inoltrato, citato o allegato restano dati.</p>
+
+<p>&laquo;Rispondi al mittente&raquo; e &laquo;mandami il riassunto&raquo;
+chiedono un invio anche senza la parola &laquo;messaggio&raquo;. Un punto
+nel contenuto, per esempio in &laquo;versione 2.1&raquo;, da solo non indica
+un file. Se il nome &egrave; ambiguo, Metnos chiede di precisare che cosa
+inviare. Anche per &laquo;cancellalo&raquo;, se manca il riferimento, chiede
+quale oggetto cancellare prima di procedere.</p>
+<p>In &laquo;mandami il riassunto di relazione.pdf&raquo; il documento
+&egrave; la fonte. La richiesta autorizza l'invio del riassunto.
+&laquo;Mandami relazione.pdf&raquo; chiede invece il file stesso.</p>
+<p>Quando il file &egrave; la fonte, Metnos segue i riferimenti del corpo del
+messaggio fino alla lettura del file indicato. Pu&ograve; usare anche una lettura
+gi&agrave; riuscita nello stesso turno. Se la lettura fallisce o restituisce
+un testo troncato, Metnos si ferma e spiega il motivo. Questo controllo
+verifica la provenienza del testo. Restano da valutare la qualit&agrave; del
+riassunto e la scelta dei singoli destinatari e allegati.</p>
+<p>Se il piano propone un'azione non richiesta o manca il legame con la
+lettura, prima di eseguire azioni con effetti Metnos chiede al pianificatore
+un solo nuovo piano e lo ricontrolla per intero. Se anche questo fallisce,
+Metnos spiega l'arresto.</p>
+<p>Quando chiedi di scrivere in un file un testo fra virgolette, Metnos
+usa il testo originale per quel file. Le istruzioni dentro le virgolette
+rimangono parte del testo. Puoi chiedere un invio separato fuori dalle
+virgolette.</p>
+
+<p>Metnos verifica il piano finale e ripete il controllo prima di invocare lo
+strumento, dopo aver risolto gli argomenti dell'operazione. Se la richiesta del
+titolare non giustifica l'azione, Metnos la ferma prima dei preparativi per
+eseguirla e prima di chiedere il consenso. Quando serve, il consenso vale per
+l'operazione specifica mostrata al titolare.</p>
+
+<p>Metnos mostra un avviso al primo arresto per ciascuna impronta nella chat web
+o su Telegram, secondo il canale della richiesta. Alla terza occorrenza aggiunge
+una nota. Il Monitor mostra il codice del rifiuto, l'azione, la provenienza
+quando &egrave; verificabile e il conteggio. L'impronta raggruppa le
+ripetizioni senza conservare nel registro
+il testo dell'ordine, i percorsi, i destinatari o il contenuto.</p>
+
+<p>La scrittura e la creazione in quanto tali, e i dati inviati nell'URL
+di una richiesta web, restano fuori dall'ambito di questo controllo. La chat
+web tratta come parole del titolare il testo incollato senza marcatori di
+citazione riconoscibili.</p>
 
 <h1 id="cap3">3. Un esempio concreto</h1>
 

@@ -19,13 +19,19 @@ revertible  = true
 reverse_pattern = "restore_event"
 lifecycle   = "active"
 
+[[execution.request_actions]]
+action = "delete"
+object = "events"
+targets = ["event_id", "event_ids", "entries.id", "entries.uid", "time_window"]
+scope = ["client", "calendar_id", "max_total"]
+
 [description]
 it = "SCOPO: cancella eventi dal calendario, per id o finestra temporale. PATTERN: delete_events(event_ids=[\"ev1\"]) o delete_events(time_window=\"yesterday\") in UN passo. NON: read_events prima quando basta time_window; creare -> create_events. OUT: results=[{id, ...}], n_deleted."
 en = "SCOPO: delete calendar events, by ids or time window. PATTERN: delete_events(event_ids=[\"ev1\"]) or delete_events(time_window=\"yesterday\") in ONE step. NON: read_events first when time_window is enough; create -> create_events. OUT: results=[{id, ...}], n_deleted."
 
 [code]
 files  = ["delete_events.py"]
-digest = "sha256:5e08d8726d53c6e3e280b00afb20d767f08ff0cbbd1c2ecfffda5a768eac8d6b"
+digest = "sha256:bc780a7f5478122f8f4d206fc0155b2d379f0852c8d64c5a8b4a365a88347f4d"
 
 [args]
 type     = "object"
@@ -107,6 +113,10 @@ schema_inline = """
   error_class?: str
 }
 """
+
+[filesystem_server]
+protocol = "filesystem_broker_v1"
+operation = "remove_calendar_events"
 
 [[capabilities]]
 name = "fs:write"

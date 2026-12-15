@@ -106,7 +106,7 @@ class WindowsSandboxRegistry:
 
 @dataclass(frozen=True, slots=True)
 class LinuxSandboxRegistry:
-    """The authenticated Linux backend: which two programs may be launched.
+    """The authenticated Linux programs and native files used by a phase.
 
     Windows already worked this way.  On Linux the two programs used to be
     whatever ``PATH`` and ``sys.executable`` happened to name at that instant,
@@ -123,6 +123,7 @@ class LinuxSandboxRegistry:
     bwrap_binary_hash: str
     interpreter_path: Path
     interpreter_binary_hash: str
+    native_libraries: tuple[tuple[str, Path, str], ...] = ()
 
 
 def _binary_digest_v1(path: Path) -> str:
@@ -347,7 +348,8 @@ def _command(command: Sequence[str]) -> tuple[str, ...]:
 
 
 def _bwrap_command(bwrap: str, work: Path, command: tuple[str, ...],
-                   interpreter: str) -> tuple[str, ...]:
+                   interpreter: str, *,
+                   native_libraries: tuple[tuple[str, Path, str], ...] = ()) -> tuple[str, ...]:
     args = [
         bwrap,
         "--die-with-parent",
@@ -369,6 +371,16 @@ def _bwrap_command(bwrap: str, work: Path, command: tuple[str, ...],
     for host_path in ("/usr", "/bin", "/lib", "/lib64"):
         if Path(host_path).exists():
             args.extend(("--ro-bind", host_path, host_path))
+    if native_libraries:
+        args.extend(("--dir", "/etc", "--dir", "/etc/alternatives"))
+    for alias, path, expected in native_libraries:
+        try:
+            observed = _binary_digest_v1(path)
+        except OSError as exc:
+            raise RunnerInputError("linux_sandbox_native_library_unavailable") from exc
+        if observed != expected:
+            raise RunnerInputError("linux_sandbox_native_library_mismatch")
+        args.extend(("--ro-bind", str(path), alias))
     # Managed installations keep a copied Python outside the system roots.
     # Expose only the authenticated executable, never its surrounding stores
     # or the service's whole environment. The standard library is under /usr.
@@ -587,6 +599,11 @@ def run_birth_phase(
             candidate_root.mkdir(mode=0o700)
             materialize_candidate_files(candidate_root, candidate_files)
         materialize_fixture(work, checked_ops)
+        try:
+            wrapped = _bwrap_command(bwrap, work, argv, interpreter,
+                                     native_libraries=linux_registry.native_libraries)
+        except RunnerInputError as exc:
+            return _unavailable(str(exc), "linux-bwrap-cgroup-v2", started)
         scope = delegate / f"phase-{uuid.uuid4().hex}"
         try:
             scope.mkdir(mode=0o700)
@@ -600,7 +617,6 @@ def run_birth_phase(
             return _unavailable("cgroup_scope_unavailable", "linux-bwrap-cgroup-v2", started)
 
         launcher = template_v1("runner.linux_launcher")
-        wrapped = _bwrap_command(bwrap, work, argv, interpreter)
         # The placeholder is replaced in the launcher with a private pipe passed only to
         # bwrap.  Its JSON event is emitted after namespaces and mounts exist.
         wrapped = (wrapped[0], "--json-status-fd", "{STATUS_FD}", *wrapped[1:])

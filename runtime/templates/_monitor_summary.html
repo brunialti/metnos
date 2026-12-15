@@ -38,4 +38,23 @@
 </div>
 <p class="monitor-note">{{ msg('UI_MONITOR_COLLECTOR_COUNTERS_HELP') }}</p>
 {% endif %}
+{% if view == 'overview' and monitor.stopped_actions|default([]) %}
+<h2>{{ msg('UI_MONITOR_STOPPED_ACTIONS') }}</h2>
+<table>
+  <thead><tr>
+    <th scope="col">{{ msg('UI_MONITOR_STOPPED_ACTION') }}</th>
+    <th scope="col">{{ msg('MSG_TABLE_NOTE_KIND') }}</th>
+    <th scope="col">{{ msg('UI_MONITOR_STOPPED_SOURCE') }}</th>
+    <th scope="col">{{ msg('UI_MONITOR_STOPPED_COUNT') }}</th>
+  </tr></thead>
+  <tbody>{% for item in monitor.stopped_actions %}
+    <tr>
+      <td>{{ msg('REQUEST_ACTION_' ~ item.action|upper) }}</td>
+      <td>{{ item.code }}</td>
+      <td>{{ item.source or '—' }}</td>
+      <td>{{ m.number(item.count) }}</td>
+    </tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
 {% endif %}

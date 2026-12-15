@@ -29,12 +29,17 @@ MAX_ENTRIES = 1_000_000
 MAX_DEPTH = 32
 MAX_DIMENSION = 16384
 GROUP_SIZE = 32
-FOLDER_CLASSIFICATION_GRAMMAR = r'''root ::= category "|" place
-category ::= "VIAGGIO" | "EVENTO" | "PERSONE" | "DOCUMENTI" | "ALTRO"
-place ::= [^|\r\n]{0,4096}
-'''
+FOLDER_CLASSIFICATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": ["VIAGGIO", "EVENTO", "PERSONE", "DOCUMENTI", "ALTRO"]},
+        "place": {"type": "string", "maxLength": 4096},
+    },
+    "required": ["category", "place"],
+    "additionalProperties": False,
+}
 FOLDER_CLASSIFICATION_REASONS = frozenset({
-    "response_not_text", "separator_missing", "category_invalid", "place_invalid",
+    "json_truncated", "json_invalid", "json_schema_mismatch", "place_invalid",
 })
 MAX_SOURCE_BYTES = 1_099_511_627_776
 MAX_SOURCE_DEPTH = 64
@@ -244,31 +249,29 @@ def folder_label(parent_dir: str) -> str:
 
 
 def classify_folder_context(label: str, lang: str) -> str:
-    """Perform exactly one registered folder-classification call per unit.
+    """Make one registered call for a non-empty label.
 
-    LRE, rather than an in-process cache, owns deduplication and retries.
-    Invalid output is a failed unit, never a cached empty classification.
+    The LRE invoker handles deduplication and retries. Invalid output fails
+    the unit before it can be cached.
     """
     if not isinstance(label, str) or len(label) > 4096:
         raise ImageIndexBuildError("folder_label_invalid")
     if not label.strip():
         return ""
+    from llm_invocation import SchemaResponseError
     from llm_router import LLMRouter
     from llm_workloads import tier_for
     import prompt_loader
 
     system = prompt_loader.get("image_index_folder", lang)
-    result = LLMRouter().chat(system, json.dumps(label, ensure_ascii=False),
-                             tier=tier_for("images.folder_classify"),
-                             max_tokens=512, request_timeout_s=60,
-                             grammar=FOLDER_CLASSIFICATION_GRAMMAR)
-    if not isinstance(result.text, str):
-        raise ImageIndexBuildError("folder_classification_invalid", reason_code="response_not_text")
-    category, separator, place = result.text.strip().partition("|")
-    if not separator:
-        raise ImageIndexBuildError("folder_classification_invalid", reason_code="separator_missing")
-    if category not in {"VIAGGIO", "EVENTO", "PERSONE", "DOCUMENTI", "ALTRO"}:
-        raise ImageIndexBuildError("folder_classification_invalid", reason_code="category_invalid")
+    try:
+        result = LLMRouter().chat(system, json.dumps(label, ensure_ascii=False),
+                                 tier=tier_for("images.folder_classify"),
+                                 max_tokens=512, request_timeout_s=60,
+                                 schema=FOLDER_CLASSIFICATION_SCHEMA)
+    except SchemaResponseError as error:
+        raise ImageIndexBuildError("folder_classification_invalid", reason_code=error.code) from error
+    category, place = result.value["category"], result.value["place"]
     if len(place) > 4096 or any(character in place for character in "|\r\n"):
         raise ImageIndexBuildError("folder_classification_invalid", reason_code="place_invalid")
     return prompt_loader.get("image_index_context", lang, category=category,
@@ -423,7 +426,8 @@ class ImageIndexBuild:
             raise ImageIndexBuildError("part_count_invalid")
         return value
 
-    def analysis(self, entry, vectors, models, source, *, identity, reused=False) -> dict:
+    def analysis(self, entry, vectors, models, source, *, identity, reused=False,
+                 context_updated=False) -> dict:
         matrices = _validate_analysis({"entry": entry, "vectors": vectors,
                                        "models": models, "source": source}, self.base_path)
         entry = copy.deepcopy(entry)
@@ -432,11 +436,14 @@ class ImageIndexBuild:
             axis: hashlib.sha256(matrix.tobytes()).hexdigest()
             for axis, matrix in matrices.items()
         }
-        receipt = self._store_part({
+        part = {
             "kind": "analysis", "count": 1, "entry": entry, "models": models,
             "source": source, "reused": bool(reused),
             "vectors": {axis: matrix.tolist() for axis, matrix in matrices.items()},
-        })
+        }
+        if context_updated:
+            part["context_updated"] = True
+        receipt = self._store_part(part)
         # Each completed photo survives an interruption of its enclosing group.
         # This is a private resume hint, never an accepted LRE result or an
         # active index. The receipt and full source relationship are rechecked.
@@ -690,7 +697,7 @@ class ImageIndexBuild:
         finally:
             os.close(lock_fd)
 
-    def reusable(self, original: Path, source: dict, *, identity: str, folder_context: str):
+    def reusable(self, original: Path, source: dict, *, identity: str):
         import numpy as np
 
         lookup = self._previous_lookup()
@@ -711,8 +718,7 @@ class ImageIndexBuild:
         if (entry.get("indexing_status") == "not_indexed"
                 or entry.get("sha256") != source["content_digest"][7:]
                 or entry.get("size") != source["size_bytes"]
-                or not entry.get("description") or "_vlm_error" in entry
-                or entry.get("path_context", "") != folder_context):
+                or not entry.get("description") or "_vlm_error" in entry):
             return None
         if entry.get("_analysis_identity") not in (None, identity):
             return None
@@ -843,7 +849,7 @@ class ImageIndexBuild:
                 database.execute("CREATE TABLE entries(path TEXT PRIMARY KEY, data TEXT NOT NULL, part TEXT UNIQUE)")
                 database.execute("CREATE TABLE sources(path TEXT PRIMARY KEY)")
                 counts, dimensions, models, reused = dict.fromkeys(_AXES, 0), {}, None, 0
-                error_counts, skipped = {}, 0
+                error_counts, skipped, context_updated = {}, 0, False
                 for part, leaf in self._leaves(receipt, database):
                     from image_index_outcomes import SOURCE_MISSING_CODE
                     missing = leaf["kind"] == "skipped"
@@ -885,6 +891,7 @@ class ImageIndexBuild:
                     except sqlite3.IntegrityError as exc:
                         raise ImageIndexBuildError("duplicate_source_path") from exc
                     reused += int(leaf.get("reused", False))
+                    context_updated |= leaf.get("context_updated", False)
                 total = database.execute("SELECT count(*) FROM entries").fetchone()[0]
                 if total + skipped != root_part["count"]:
                     raise ImageIndexBuildError("coverage_mismatch")
@@ -935,7 +942,7 @@ class ImageIndexBuild:
                 "last_refresh_at": time.time(), "refreshed_count": total - reused - sum(error_counts.values()),
                 "index_created": not bool(self.context["previous_meta"]),
                 "completion_outcome": (
-                    "no_changes" if reused == total and not error_counts and not skipped
+                    "no_changes" if reused == total and not context_updated and not error_counts and not skipped
                     and self.context["previous_meta"].get("n_entries") == total
                     else "changes_applied"
                 ),

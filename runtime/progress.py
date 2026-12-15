@@ -180,6 +180,19 @@ class TelegramProgress(Progress):
             return
         self._edit(self._render(stage))
 
+    def _stop(self):
+        self._stop_event.set()
+        if self._action_thread:
+            self._action_thread.join(timeout=2.0)
+
+    def discard(self):
+        self._stop()
+        if self.message_id is not None:
+            try:
+                self.channel._call("deleteMessage", {"chat_id": self.chat_id, "message_id": self.message_id})
+            except Exception:
+                log.debug("telegram progress could not be removed", exc_info=True)
+
     def finish(self, message: str, *, buttons: list | None = None) -> None:
         """Sostituisce il messaggio progress col final answer.
 
@@ -201,9 +214,7 @@ class TelegramProgress(Progress):
         admin: il percorso normale dei turni planner consegna il final
         QUI (edit del progress message), non via channel.send.
         """
-        self._stop_event.set()
-        if self._action_thread:
-            self._action_thread.join(timeout=2.0)
+        self._stop()
 
         reply_markup = None
         if buttons:

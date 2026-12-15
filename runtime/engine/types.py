@@ -72,6 +72,7 @@ class Framework:
     runtime_step_cap: int = field(default=0, repr=False, compare=False)
     # Set at the request boundary, never by the proposer or a cached plan.
     file_path_query: str | None = field(default=None, repr=False, compare=False)
+    request_action_rejection: object = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Framework":
@@ -175,6 +176,7 @@ class RunResult:
     # persistere il contesto di ripresa nel dialog (on_complete
     # resume_engine_gate); "" se nessun gate in pausa.
     gate_dialog_id: str = ""
+    gate_request_action_grant: str = ""
     # Skipped plan slots before a pause, excluded from reported observations.
     skipped_step_count: int = 0
     # Original reference slots for a paused date choice, including skipped slots.

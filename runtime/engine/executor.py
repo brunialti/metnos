@@ -34,6 +34,7 @@ from . import record_date_request
 from execution_effects import resolve_execution_effect
 from messages import get as _msg  # §11: render user-facing via DB i18n
 from record_dates import chat_date, date_exclusion_notice, with_request_instant
+from request_action_authority import with_request_authority
 from request_grounding import _path_key, has_resolved_server_file_path, has_ungrounded_file_path
 from undo import UNDO_OUTCOMES
 from executor_helpers import GROUP_KEY, GROUP_VALUE
@@ -2904,6 +2905,7 @@ class Executor:
                 data_host=_data_host_for_step(step, history, host)))
         return refusals
 
+    @with_request_authority
     def run(self, framework: Framework, *,
             query: str = "",
             runtime_ctx: Optional[dict] = None,
@@ -2911,6 +2913,21 @@ class Executor:
             progress=None) -> RunResult:
         if (_dispatch := sys.modules.get("engine.dispatch")) is not None:
             _dispatch._require_execution()
+        from request_action_authority import (RESUMED_GRANT, UNRESOLVED, active_request, bind_origin,
+                                              inspect_plan, is_refusal, proposed_grant, refusal,
+                                              restore_file_text, rules_at_plan)
+        from vaglio import request_action_plan
+
+        # A read-only preparation has its own invocation policy and may still
+        # gather evidence from a plan whose effects it cannot execute.
+        request = active_request.get().request if self.invocation_policy is None else None
+        if request is not None:
+            rejection = request_action_plan(
+                framework, query, runtime_ctx, self._catalog_map.values(), seeds=self.seed_steps or ())
+            if rejection is not None:
+                stopped = refusal(rejection, runtime_ctx)
+                return RunResult(final_text=stopped["error"], final_kind="ask" if stopped["ask"] else "answer",
+                                 aborted_reason=stopped["error_class"])
         from empty_folder_removal import known_nonempty, prepare, resolved_targets
         folder_request = framework.file_path_query or query
         framework = prepare(framework, folder_request, self._catalog_map.values())
@@ -2954,7 +2971,7 @@ class Executor:
             if details:
                 result.final_text += "\n\n" + _msg(
                     "MSG_EFFECTS_BEFORE_REFUSAL", details="\n".join(f"- {item}" for item in details))
-            result.final_kind = "error"
+            result.final_kind = "ask" if refusal.get("ask") else "error"
             result.aborted_reason = refusal["error_class"]
             record(StepRun(step_idx=position, tool=tool, args=args, result=refusal,
                            ok=False, latency_ms=0))
@@ -2989,7 +3006,18 @@ class Executor:
             # Configurazione invalida: fail-safe sul cap ordinario.
             effective_max_steps = self.max_steps
 
+        def unread_source():
+            if request and request.file_source:
+                rejected = inspect_plan(framework, query, runtime_ctx, self._catalog_map.values(),
+                                        seeds=self.seed_steps or (), observed=reference_steps)
+                if rejected and rejected.unread:
+                    stopped = refusal(rejected, runtime_ctx)
+                    return RunResult(final_text=stopped["error"], final_kind="answer", steps=result.steps,
+                                     aborted_reason=stopped["error_class"])
+
         for i, step in enumerate(framework.steps):
+            if i and (stop := unread_source()):
+                return stop
             if i >= effective_max_steps:
                 result.aborted_reason = f"cap_steps {effective_max_steps}"
                 break
@@ -3253,14 +3281,17 @@ class Executor:
             # from_step → 0 entries → write vuoto → ok=False).
             if not _has_explicit_from_step and _needs_template_entries(step.tool, args):
                 blocked_reference = _wire_template_entries(args, result.steps) or blocked_reference
-            question_template = args.get("prompt") if step.tool == "get_approval" else None
+            approval_step = step.tool == "get_approval"
+            question_template = args.get("prompt") if approval_step else None
+            question_grant = ""
+            question_covers_action = False
             args = _resolve_stepref(args, reference_steps, self._schema_map.get(step.tool))
             args = _resolve_fillers(args, framework.fillers, self.llm_fast, query)
             resolved = {} if path_request is not None else None
             server_paths = {} if (runtime_ctx or {}).get("target_device") else None
             args = _resolve_runtime_placeholders(
                 args, runtime_ctx or {}, resolved=resolved, server_paths=server_paths)
-            if question_template:
+            if approval_step:
                 from .dispatch import _partition_question_text
                 from filesystem_preflight import (
                     move_refusal, move_refusal_observation, possible_move_refusal,
@@ -3270,6 +3301,16 @@ class Executor:
                 preview, refused = "", {}
                 stop = None
                 context = runtime_ctx or {}
+                branch = args.get("on_approve")
+                branch_tool = (branch.get("tool") or branch.get("executor")) if isinstance(branch, dict) else None
+                target = self._catalog_map.get(branch_tool) if isinstance(branch_tool, str) else None
+                if (self.invocation_policy is None and target is not None
+                        and isinstance(branch.get("args"), dict)):
+                    with bind_origin(branch["args"], reference_steps, self._catalog_map):
+                        question_grant, stop = proposed_grant(target, branch["args"], context, query)
+                    if stop:
+                        argument_refused(i + 1, step.tool, args, stop)
+                        break
                 # Only inspect actions before the next question. The current
                 # observations may already contain the rows from a long job.
                 for following_index, following in enumerate(framework.steps[i + 1:], i + 2):
@@ -3281,14 +3322,19 @@ class Executor:
                     following_args = dict(following.args or {})
                     check_move = (not context.get("_gate_approved")
                                   and possible_move_refusal(target, following_args))
-                    check_paths = not preview and runtime_ctx and not context.get("target_device")
-                    if not check_move and not check_paths:
+                    check_paths = bool(question_template and not preview and runtime_ctx
+                                       and not context.get("target_device"))
+                    check_grant = (self.invocation_policy is None and not question_grant
+                                   and following_index == i + 2
+                                   and bool(rules_at_plan(target, following_args)))
+                    question_covers_action = question_covers_action or check_grant
+                    if not check_move and not check_paths and not check_grant:
                         continue
                     schema = self._schema_map.get(following.tool)
                     preview_args = _resolve_from_step(
                         following_args, reference_steps, consumer_schema=schema)
                     preview_args = _resolve_stepref(preview_args, reference_steps, schema)
-                    if check_move:
+                    if check_move or check_grant:
                         if ("from_step" not in following_args
                                 and _needs_template_entries(following.tool, preview_args)):
                             preview_args = dict(preview_args)
@@ -3302,10 +3348,27 @@ class Executor:
                                 and has_resolved_server_file_path(target, placed, paths)):
                             placed["_colocate_server"] = True
                         if "from_step" not in placed and not _detect_unresolved_placeholders(placed):
-                            stop = move_refusal(target, placed, context, before_approval=True)
+                            if check_grant:
+                                from args_resolver import resolve_scope_args
+
+                                action_args = apply_arg_transforms(target.name, placed, query, scope="exec-only",
+                                                                   args_schema=schema)
+                                action_args = resolve_query_canonical_args(target.name, action_args, query, schema)
+                                action_args = resolve_scope_args(target.name, action_args, schema,
+                                                                 actor=context.get("actor") or "host", query=query)
+                                if not action_args.get("_arg_transform_error"):
+                                    action_args = _normalize_values_carrier(action_args)
+                                    if action_args.get("empty_only") is True:
+                                        action_args = resolved_targets(
+                                            action_args, folder_request, reference_steps, self._catalog_map, context)
+                                    with bind_origin(following_args, reference_steps, self._catalog_map):
+                                        question_grant, stop = proposed_grant(target, action_args, context, query)
+                            if check_move and not stop:
+                                move_stop = move_refusal(target, placed, context, before_approval=True)
+                                if move_stop:
+                                    stop = move_refusal_observation(move_stop)
                         if stop:
-                            argument_refused(following_index, following.tool, placed,
-                                             move_refusal_observation(stop))
+                            argument_refused(following_index, following.tool, placed, stop)
                             break
                     if check_paths:
                         preview, refused = server_filesystem.fixed_refusal_preview(
@@ -3313,9 +3376,10 @@ class Executor:
                             server_filesystem.manifest_for(target), preview_args)
                 if stop:
                     break
-                options = {"fixed_note": preview, "refused_files": refused} if preview else {}
-                args["prompt"] = _partition_question_text(
-                    question_template, args.get("prompt"), reference_steps, **options)
+                if question_template:
+                    options = {"fixed_note": preview, "refused_files": refused} if preview else {}
+                    args["prompt"] = _partition_question_text(
+                        question_template, args.get("prompt"), reference_steps, **options)
             # Resolver EXEC-ONLY (backend/self_recipient/calendar): dipendono da
             # runtime ctx/creds → override deterministico LLM-invisibile. Registro
             # ArgTransform scope="exec-only" (ADR 0155/0163/0136; razionali
@@ -3523,6 +3587,11 @@ class Executor:
                 ))
                 continue
 
+            # Literal user data is not a template. Restore it only after
+            # reference expansion and the unresolved-placeholder check.
+            if request and request.writes:
+                restore_file_text(request, self._catalog_map.get(step.tool), args)
+
             # JIT sibling alignment for explicit URL batches.  A cached
             # proposer alternative can select read_urls_pdf for object=urls;
             # delay the correction until args/from_step are fully resolved,
@@ -3584,8 +3653,9 @@ class Executor:
             # dopo approvazione (runtime_ctx._gate_approved), il gate
             # get_approval e' gia' stato consentito → auto-passa (nessun nuovo
             # dialog) cosi' la pipeline prosegue verso send/write. §7.9.
-            if (_exec_tool == "get_approval"
-                    and (runtime_ctx or {}).get("_gate_approved")):
+            if (_exec_tool == "get_approval" and (runtime_ctx or {}).get("_gate_approved")
+                    and (RESUMED_GRANT not in runtime_ctx or not question_covers_action
+                         or (question_grant and question_grant == runtime_ctx[RESUMED_GRANT]))):
                 args["_pre_approved"] = True
 
             if _exec_tool == step.tool:
@@ -3728,7 +3798,8 @@ class Executor:
                     # context is reset after every invocation, including
                     # failures, and remote executors simply never observe it.
                     from executor_progress import bind as _bind_executor_progress
-                    with _bind_executor_progress(progress):
+                    with (_bind_executor_progress(progress),
+                          bind_origin(_step_args, reference_steps, self._catalog_map)):
                         from lre_answers import submit_rows_for_resume
                         r = None
                         if not (runtime_ctx or {}).get("_rows_continuation"):
@@ -3758,12 +3829,20 @@ class Executor:
             if _parallel_call is None:
                 lat_ms = int((time.time() - t0) * 1000)
 
+            if is_refusal(r):
+                result.final_text = r.get("error", "")
+                result.final_kind = ("error" if r["error_class"] == UNRESOLVED else
+                                     "ask" if r.get("ask") else "answer")
+                result.aborted_reason = r["error_class"]
+                return result
+
             if r.get("error_class") == "executor_argument_refused":
                 argument_refused(i + 1, _exec_tool, args, r)
                 break
 
             # Recovery args remediate (1× per step) — mai per needs_inputs
             if (_form_obs is None and not r.get("ok") and remediate_args_cb is not None
+                    and not (request and (request.file_source or request.writes))
                     and not is_device_failure(r)):
                 try:
                     fixed = remediate_args_cb(tool=_exec_tool, args=args,
@@ -3824,6 +3903,8 @@ class Executor:
                           execution_effect=_execution_effect,
                           frozen_plan_resume=_frozen_plan_resume, row_input=row_input)
             record(sr)
+            if not sr.ok and (stop := unread_source()):
+                return stop
             if sr.ok:
                 result.ok_count += 1
 
@@ -3861,6 +3942,7 @@ class Executor:
                 result.final_kind = "ask"
                 result.final_text = r.get("final_message_hint") or ""
                 result.gate_dialog_id = r.get("dialog_id") or ""
+                result.gate_request_action_grant = question_grant
                 break
 
             # A successful asynchronous admission is a terminal receipt for

@@ -228,11 +228,11 @@ massimo e prosegue. Questa riserva non è un consumo misurato e resta distinta n
 dettaglio del tentativo. Senza un massimo verificabile il consumo resta ignoto e il
 lavoro si ferma in attenzione.</p>
 
-<p>La classificazione delle cartelle richiede al modello una risposta nel formato
-previsto. Se la risposta resta non valida, il lavoro si ferma in attenzione e
-conserva un motivo preciso, senza registrare il nome della cartella o il testo
-del modello nella diagnostica. Dopo la correzione, la ripresa mantiene i blocchi
-già confermati, purché i contratti siano ancora compatibili.</p>
+<p>La classificazione delle cartelle richiede un oggetto JSON con categoria e
+luogo. Se la risposta è troncata, non è JSON oppure non rispetta lo schema,
+il lavoro si ferma in attenzione e conserva il motivo preciso. La diagnostica
+omette il nome della cartella e il testo del modello. Dopo la correzione,
+la ripresa mantiene i blocchi già confermati con contratti ancora compatibili.</p>
 
 <p>Un recupero amministrativo può ammettere una continuazione con riferimenti
 espliciti a risultati già confermati: proprietario, schema e impronta vengono

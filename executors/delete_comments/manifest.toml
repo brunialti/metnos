@@ -24,6 +24,12 @@ parallelism_class = 0
 resource_class    = "network_io"
 concurrency_key   = "none"
 
+[[execution.request_actions]]
+action = "delete"
+object = "comments"
+targets = ["comment_ids"]
+scope = ["repo", "client"]
+
 [description]
 it = "SCOPO: cancella uno o piu' commenti per identificativo. PATTERN: delete_comments(repo=\"owner/name\", comment_ids=[991]). NON: chiudere una segnalazione (-> delete_issues); spostare posta (-> move_messages). OUT: results=[{comment_id,deleted,repo}]."
 en = "SCOPO: delete one or more comments by identifier. PATTERN: delete_comments(repo=\"owner/name\", comment_ids=[991]). NON: close an issue (-> delete_issues); move mail to trash (-> move_messages). OUT: results=[{comment_id,deleted,repo}]."

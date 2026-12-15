@@ -908,9 +908,21 @@ class DurableExecutionBridge:
                     usage_sink=usage_sink,
                 )
             if policy and executor.execution_policy["effect"] != "read_only":
+                from lre_answers import approved_row_request
+                from request_action_authority import bind_request, invocation_refusal, rules_at_plan
                 from undo import row_execution
-                with row_execution(context, executor, args, self.store):
-                    value = invoke()
+
+                request = approved_row_request(context, executor, args, partition=block["partition"])
+                with bind_request(request or "", {"owner_user_id": context.owner_user_id}):
+                    if request is None or invocation_refusal(rules_at_plan(executor, args)) is not None:
+                        if usage_sink is not None:
+                            usage_sink.complete_local_capture()
+                        raise self._failure(
+                            "capability_unavailable", code="execution.rows_approval_required",
+                            message_key="ERR_ROWS_APPROVAL_REQUIRED", retry="manual",
+                        )
+                    with row_execution(context, executor, args, self.store):
+                        value = invoke()
             else:
                 value = invoke()
             if policy:

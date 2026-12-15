@@ -193,7 +193,7 @@ def _admit_finalized_long_work(
 ) -> Optional[DispatchResult]:
     """Translate the optional durable-admission port into a terminal result."""
 
-    if callback is None:
+    if callback is None or framework.request_action_rejection is not None:
         return None
     try:
         outcome = callback(framework)
@@ -2456,6 +2456,14 @@ def _dropped_required_verbs(framework: Framework, query: str, intent=None,
     # never obligations, even when the planner lists them in intent.actions.
     prohibited = _negated_only_query_verbs(query or "")
     qverbs.difference_update(prohibited)
+    # Quoted file contents can leak into both the lexical and model actions.
+    # An effect absent from the request cannot be a missing obligation.
+    from request_action_contract import ACTIONS as protected_actions
+    if qverbs & protected_actions:
+        from request_action_authority import evidence
+        request = evidence(query or "")
+        if request.writes:
+            qverbs.difference_update(protected_actions - {verb for verb, _ in request.actions})
     # Producer-only requests stay permissive: find/read/get/list are a
     # substitutable family.  A *single explicit mutation*, however, must not
     # disappear just because the original guard was introduced for compound
@@ -8122,7 +8130,7 @@ def _apply_deterministic_structure_guards(framework: Framework, intent,
 
 def _finalize_framework_for_run(framework: Framework, intent, query: str,
                                 catalog: Optional[list],
-                                runtime_ctx) -> Framework:
+                                runtime_ctx, *, seeds=()) -> Framework:
     """Preparazione UNIVERSALE di un piano PRIMA dell'esecuzione (10/7, turn
     1f1eb714): guard deterministici (l'ULTIMA parola su OGNI piano fresco, ADR
     0177 T3) → output_policy → clausola ordinamento → consent gate → mass gate.
@@ -8169,6 +8177,10 @@ def _finalize_framework_for_run(framework: Framework, intent, query: str,
     # proposer — l'LLM non è tenuto a tradurla, la traduzione è codice.
     framework = _apply_ordering_clause(framework, query, catalog)
     _measure("observe", "_apply_ordering_clause", framework)
+    from vaglio import request_action_plan
+    framework.request_action_rejection = request_action_plan(framework, query, runtime_ctx, catalog, seeds=seeds)
+    if framework.request_action_rejection is not None:
+        return framework
     # consent-gate (20/6): turno schedulato + pipeline outbound (send_*) →
     # get_approval prima del send. Dopo l'ordinamento, prima dell'esecuzione.
     framework = _insert_consent_gate_if_scheduled(framework, query, runtime_ctx)
@@ -8753,6 +8765,10 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
     # stateful (per esempio un codice monouso nel browser). Se il callback
     # rilancia lo stesso executor, conserva la coda sul result osservato invece
     # di rieseguire l'intera query e perdere sessione/cursor/handle.
+    from request_action_authority import REQUEST_TEXT, RESUMED_GRANT, proposed_grant, request_text
+
+    rc = runtime_ctx or {}
+    provenance = {REQUEST_TEXT: request_text(query, rc)}
     history_start = 1 + getattr(run, "skipped_step_count", 0)
     if run and framework is not None:
         paused_input = next((
@@ -8783,6 +8799,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                 # paused it, with or without a tail.
                 callback.setdefault("conversation_id", str(
                     (runtime_ctx or {}).get("conversation_id") or ""))
+                callback.update(provenance)
             # A consent requested by the executor itself (`gate_dispatch`
             # whose approved branch re-runs the paused executor) resumes the
             # same tail as values do, through the executor-gate contract.
@@ -8843,8 +8860,11 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                         "source_request_id": (
                             (runtime_ctx or {}).get("source_request_id") or ""),
                         "request_turn_id": _request_turn(runtime_ctx),
+                        **provenance,
                     }
                     if self_gate:
+                        target = next((item for item in catalog if item.name == paused_tool), None)
+                        grant, _ = proposed_grant(target, approve.get("args") or {}, rc, query, report=False)
                         callback = {
                             "type": "resume_executor_gate_tail",
                             "gate_approve_value": callback.get(
@@ -8852,6 +8872,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                             "gate_on_approve": approve,
                             "gate_on_reject": callback.get("on_reject"),
                             "turn_id": (runtime_ctx or {}).get("turn_id") or "",
+                            RESUMED_GRANT: grant,
                             **({"target_device": callback["target_device"]}
                                if callback.get("target_device") else {}),
                             **date_resume,
@@ -8905,6 +8926,7 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                                 or len(prior_steps)),
                             "conversation_id": rc.get("conversation_id") or "",
                             "request_turn_id": _request_turn(rc),
+                            **provenance,
                         }
                         _dp.save_pending(sender, did_input, state)
                         log.info("[input_resume] dialog %s → planner continuation",
@@ -8920,7 +8942,6 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
     did = getattr(run, "gate_dialog_id", "") if run else ""
     if not did:
         return
-    rc = runtime_ctx or {}
     paused = next((s for s in reversed(getattr(run, "steps", []) or [])
                    if getattr(s, "tool", "") and
                    getattr(s, "step_idx", 0)), None)
@@ -8939,7 +8960,6 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
             return
         oc = st.get("on_complete") or {}
         paused_tool = getattr(paused, "tool", "") if paused else ""
-
         # Un executor auto-riprendibile mette nel branch approvato se stesso
         # con lo stato opaco necessario (token broker, cursor, handle, ecc.).
         # Riconoscilo dal contratto, non dal nome: rilanciare l'intera query
@@ -8971,6 +8991,9 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                 "turn_id": rc.get("turn_id") or "",
                 "request_turn_id": _request_turn(rc),
                 "source_request_id": rc.get("source_request_id") or "",
+                "target_device": rc.get("target_device") or "",
+                RESUMED_GRANT: getattr(run, "gate_request_action_grant", ""),
+                **provenance,
             }
             _dp.save_pending(sender, did, st)
             log.info("[gate_resume] dialog %s → declared branch (%s)",
@@ -8998,6 +9021,8 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                     **({"if_prev_entries_nonempty": True}
                        if step.if_prev_entries_nonempty else {}),
                 })
+            target = next((item for item in catalog if item.name == paused_tool), None)
+            grant, _ = proposed_grant(target, approve_branch.get("args") or {}, rc, query, report=False)
             st["on_complete"] = {
                 "type": "resume_executor_gate_tail",
                 "owner_user_id": st.get("owner_user_id"),
@@ -9013,6 +9038,8 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
                 "turn_id": rc.get("turn_id") or "",
                 "request_turn_id": _request_turn(rc),
                 "source_request_id": rc.get("source_request_id") or "",
+                RESUMED_GRANT: grant,
+                **provenance,
             }
             _dp.save_pending(sender, did, st)
             log.info("[gate_resume] dialog %s → executor-tail (%s, %d step)",
@@ -9033,6 +9060,8 @@ def _inject_gate_resume_if_paused(run, query: str, runtime_ctx,
             "request_turn_id": _request_turn(rc),
             "gate_approve_value": oc.get("approve_value", "approve"),
             "gate_on_reject": oc.get("on_reject"),
+            RESUMED_GRANT: getattr(run, "gate_request_action_grant", ""),
+            **provenance,
         }
         import lre_answers
         frozen = lre_answers.freeze_row_consent(framework, run, rc, query, catalog=catalog)
@@ -9259,6 +9288,59 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         _turn_measure("selected", "executor_argument")
         return candidate
 
+    proposer = None
+    excluded = set()
+    may_retry = True
+
+    def _select_alternative(plan, other, authority=None):
+        from request_action_authority import matches_write
+        if other is None or (authority is not None and not validator.check(other).ok):
+            return plan
+        other = _finalize_framework_for_run(
+            _apply_deterministic_structure_guards(other, intent, query, catalog),
+            intent, query, catalog, runtime_ctx, seeds=seed_state or ())
+        if (other.request_action_rejection or _accepted_rejection(other, query)
+                or (authority and authority.writes and not matches_write(authority, other, catalog))
+                or _dropped_required_verbs(other, query, intent, catalog, weak_evidence=False)):
+            return plan
+        _turn_measure("selected")
+        return other
+
+    def _alternative(plan):
+        nonlocal may_retry
+        rejected = plan.request_action_rejection
+        if not may_retry or not rejected:
+            return plan
+        from pipeline_effects import committed_mutations
+        from request_action_authority import evidence, request_text
+        from .proposer import get_proposer
+
+        if (runtime_ctx or {}).get("_gate_approved") or committed_mutations(seed_state or ()):
+            return plan
+        may_retry = False
+        authority = evidence(request_text(query, runtime_ctx))
+        # The first intent can itself contain directives quoted as data.
+        # Don't suggest them again or offer a tool with no permitted mode.
+        repair = copy(intent)
+        prompt, omit = authority.alternative(query, repair, catalog, rejected)
+        if rejected.unread:
+            repair._repropose_cover = repair.actions[:1]
+        pool = build_routing_pool(prompt, repair, catalog)
+        error = ({"code": "source_read_required", "source": rejected.unread} if rejected.unread else
+                 {"code": "effect_not_requested", "action": rejected.action, "object": rejected.object_kind})
+        repair._recovery_signal = {"kind": "plan_validation", "single": True,
+                                   "errors": [dict(step=rejected.position, **error)]}
+        _turn_measure("proposal", "request_action")
+        started = time.monotonic()
+        other = (proposer or get_proposer()).propose(
+            query=prompt, intent=repair, pool=pool, exclude_tools=omit,
+            # A rejected suffix can follow a perfectly valid first step.
+            excluded_hashes=excluded, llm_call=llm_call_wise, lang=lang,
+            catalog=catalog, prior_steps=seed_state or ())
+        log.info("request_action retry code=%s elapsed_ms=%d", error["code"],
+                 int((time.monotonic() - started) * 1000))
+        return _select_alternative(plan, other, authority)
+
     def _execute_with_lre_boundary(
         framework_to_run: Framework,
     ) -> tuple[Optional[DispatchResult], Optional[RunResult], Framework]:
@@ -9266,8 +9348,21 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
         # Also covers direct technical/upload routes which skip finalization.
         # A typed refusal escapes to run_turn's terminal boundary, before any
         # form, durable admission, confirmation or executor can be invoked.
+        nonlocal may_retry
+        framework_to_run = _alternative(framework_to_run)
+        may_retry = False
         selected = framework_to_run
         _measure("observe", "pre_execution", framework_to_run)
+        if selected.request_action_rejection is not None:
+            # No further repair, form or durable admission for this rejected plan.
+            from request_action_authority import refusal
+            _measure("finish", selected, intent, catalog)
+            stop = refusal(selected.request_action_rejection, runtime_ctx)
+            return DispatchResult(
+                final_text=stop["error"], final_kind="ask" if stop["ask"] else "answer",
+                match_source=stop["error_class"], framework_hash=compute_framework_hash(selected),
+                elapsed_ms=int((time.time() - t_start) * 1000), framework=selected,
+                error_class=stop["error_class"]), None, selected
         framework_to_run = _partition_plan_to_served_form(
             framework_to_run, catalog, query=query)
         _measure("observe", "normalize_partition_plan", framework_to_run)
@@ -9359,6 +9454,15 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             remediate_args_cb=remediate_args_cb,
             progress=progress,
         )
+        from request_action_authority import is_refusal
+
+        if is_refusal({"error_class": run.aborted_reason}):
+            return DispatchResult(
+                final_text=run.final_text, final_kind=run.final_kind,
+                match_source=run.aborted_reason, framework_hash=run.framework_hash,
+                elapsed_ms=int((time.time() - t_start) * 1000), run=run,
+                framework=framework_to_run, error_class=run.aborted_reason,
+            ), None, selected
         _inject_gate_resume_if_paused(
             run, query, runtime_ctx, framework=framework_to_run, catalog=catalog)
         if run.aborted_reason == "executor_argument_refused":
@@ -9556,7 +9660,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             # applicava output_policy, quindi un framework cached con
             # `get_now -> @count` continuava a rispondere “Totale: 0”.
             fp_hit.framework = _finalize_framework_for_run(
-                fp_hit.framework, intent, query, catalog, runtime_ctx)
+                fp_hit.framework, intent, query, catalog, runtime_ctx, seeds=seed_state or ())
             durable, run, fp_hit.framework = _execute_with_lre_boundary(fp_hit.framework)
             if durable is not None:
                 # Long work served from this row: a ✗ on it removes the row.
@@ -9668,7 +9772,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
             # L1, come L0, passa dall'unica pipeline pre-esecuzione. Evita
             # drift fra piani cached e piani freschi su presentazione e gate.
             ap_hit.framework = _finalize_framework_for_run(
-                ap_hit.framework, intent, query, catalog, runtime_ctx)
+                ap_hit.framework, intent, query, catalog, runtime_ctx, seeds=seed_state or ())
             durable, run, ap_hit.framework = _execute_with_lre_boundary(ap_hit.framework)
             if durable is not None:
                 return durable
@@ -9732,7 +9836,6 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     recovery = get_recovery()
     terminator = get_terminator()
 
-    excluded = set()
     if intent.is_complete() and _PLANNING_MEASURE.get() is None:
         excluded = _ap.excluded_framework_hashes(intent)
 
@@ -9906,30 +10009,21 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     # guards (idempotenti — 2ª passata no-op sul path normale) → output_policy
     # → ordering → consent gate → mass gate. UNICA fonte con la recovery.
     framework = _finalize_framework_for_run(framework, intent, query,
-                                            catalog, runtime_ctx)
+                                            catalog, runtime_ctx, seeds=seed_state or ())
 
-    # A tool sequence an accepted change rejected for this very request: ask
-    # once for another way, prepared exactly like the first. The comparison is
-    # on the finalized plan, the form the feedback recorded; the execution
-    # boundary keeps the last word.
-    if _accepted_rejection(framework, query):
+    if framework.request_action_rejection:
+        framework = _alternative(framework)
+    elif _accepted_rejection(framework, query):
+        may_retry = False
         log.info("[guard] plan rejected by an accepted change → re-propose")
         _turn_measure("proposal", "accepted_rejection")
         _other = proposer.propose(
             query=query, intent=intent, pool=pool_names,
-            excluded_hashes=excluded | {_proposed_hash,
-                                        compute_framework_hash(framework)},
+            excluded_hashes=excluded | {_proposed_hash, compute_framework_hash(framework)},
             llm_call=llm_call_wise, lang=lang, catalog=catalog,
             prior_steps=seed_state or ())
         _measure("observe", "accepted_rejection:reproposal", _other)
-        if _other is not None:
-            _other = _finalize_framework_for_run(
-                _apply_deterministic_structure_guards(
-                    _other, intent, query, catalog),
-                intent, query, catalog, runtime_ctx)
-            if not _accepted_rejection(_other, query):
-                framework = _other
-                _turn_measure("selected")
+        framework = _select_alternative(framework, _other)
         _measure("observe", "accepted_rejection:selection", framework)
 
     # Last word before any executor: never replace an explicit side effect
@@ -9938,7 +10032,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     # executable plan in the current catalog.
     _missing_actions = _dropped_required_verbs(framework, query, intent, catalog,
                                                weak_evidence=False)
-    if _missing_actions:
+    if _missing_actions and framework.request_action_rejection is None:
         log.info("[intent-fulfilment] unavailable actions=%s",
                  ",".join(sorted(_missing_actions)))
         return _required_action_not_planned(
@@ -10027,7 +10121,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                 # eseguire un tool semanticamente estraneo all'intent
                 # (get_location per «ip …» dopo 2 fallimenti remoti).
                 framework_alt = _finalize_framework_for_run(
-                    framework_alt, intent, query, catalog, runtime_ctx)
+                    framework_alt, intent, query, catalog, runtime_ctx, seeds=seed_state or ())
                 # Same last word as the initial path (gate above, 16/8): a
                 # recovery plan must not replace an explicit side effect with
                 # a harmless lookup either. The leg is MORE exposed, not less:

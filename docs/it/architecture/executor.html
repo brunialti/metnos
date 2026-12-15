@@ -1016,6 +1016,14 @@ Vedi <a href="vaglio.html">vaglio</a> per i controlli pre-esecuzione e
 <a href="approval_ux.html">approval_ux</a> per come si chiede conferma all'utente.
 </p>
 
+<p>Quando <code>to_user</code> indica un utente di Metnos, il runtime controlla
+chi chiede l'invio e cerca un recapito verificato. L'archivio degli utenti
+resta fuori dal processo isolato. Per la posta, lo strumento riceve l'indirizzo.
+Per un testo Telegram senza allegati, dopo i controlli il runtime invia il
+testo autorizzato al recapito verificato usando la chiave del bot. Nello stesso
+turno tenta una sola volta di consegnare quel testo a quel recapito. Se Telegram
+non risponde, la consegna resta incerta e riprendere il turno non ripete l'invio.</p>
+
 <!-- ============================================================== -->
 <h1 id="cap8">8. Per andare pi&ugrave; a fondo</h1>
 

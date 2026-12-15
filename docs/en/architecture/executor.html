@@ -944,6 +944,15 @@ recorded but cannot be undone: the manifest declares
 <a href="approval_ux.html">approval_ux</a> for how the user is asked to confirm.
 </p>
 
+<p>When <code>to_user</code> identifies a Metnos user, the runtime checks who
+requested the message and looks up a verified destination. The user database
+stays outside the isolated process. For email, the tool receives the address.
+For a Telegram text without attachments, the runtime checks the request and
+uses the bot key to send the authorised text to the verified destination.
+It makes at most one attempt per turn for that text and destination. If
+Telegram does not respond, delivery remains uncertain and resuming the turn
+does not send the message again.</p>
+
 <!-- ============================================================== -->
 <h1 id="cap8">8. Going deeper</h1>
 
