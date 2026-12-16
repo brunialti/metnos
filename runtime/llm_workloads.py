@@ -95,7 +95,7 @@ WORKLOADS: dict[str, WorkloadContract] = {
         "frontier", None, "frontier", "json",
     ),
     "tutor.compose": WorkloadContract("wise", None, "high_fidelity_exact", "text"),
-    "planner.grammar": WorkloadContract("wise", None, "high_fidelity_exact", "grammar"),
+    "planner.grammar": WorkloadContract("wise", None, "high_fidelity_exact", "json_schema"),
     # Durable image preset: exact structured extraction and synthesis.  The
     # preset stores these workload names, never a tier or a provider binding.
     "durable.images.extract_questions": WorkloadContract("wise", None, "high_fidelity_exact", "json"),

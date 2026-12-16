@@ -220,9 +220,9 @@ values or roles remain subject to the projector's checks during execution.</p>
 
 <p>The component that proposes a plan is selected through configuration.
 Supported variants share the <code>Proposer</code> contract: some produce one
-candidate, while others compare several alternatives and return one. A
-grammar, when enabled, constrains output shape but does not make the model's
-semantic choice deterministic.</p>
+candidate, while others compare several alternatives and return one. The
+<a href="grammar.html#cap2">JSON schema</a> defines the shape of the proposal.
+The model can choose different plans for the same request.</p>
 
 <p>For each tool in the pool selected for the request, the component receives
 its name, the head of its description, its required arguments, and the names of
@@ -290,8 +290,8 @@ probes at real boundaries.</p>
 <ul>
  <li>A valid cache hit reuses the same plan; it does not guarantee the same
  result from an external provider.</li>
- <li>A fresh proposal may vary for the same query. Pool, grammar, and validation
- constrain its shape but do not prove correctness.</li>
+ <li>A plan can satisfy the schema and still select the wrong folder.
+ Path checks remain necessary.</li>
  <li>Ranking scores help choose among candidates; they are not objective evidence
  of quality.</li>
  <li>The turn observation and original source remain useful evidence; generated

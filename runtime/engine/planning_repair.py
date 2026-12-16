@@ -15,11 +15,30 @@ _ABSENT = object()
 _STEP_REFERENCE = re.compile(r"(\$\{\s*step)\d+(?=\.)")
 _MAX_VALUE = 4096
 _MAX_CONTEXT = 16384
-_PATCH_GRAMMAR = r'''root ::= "{" ws "\"value\"" ws ":" ws string ws "}"
-string ::= "\"" char* "\""
-char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" hex hex hex hex)
-hex ::= [0-9a-fA-F]
-ws ::= [ \t\n\r]*'''
+_PATCH_SCHEMA = {
+    "type": "object",
+    "properties": {"value": {"type": "string", "maxLength": _MAX_VALUE}},
+    "required": ["value"],
+    "additionalProperties": False,
+}
+_ARGUMENT_DECISIONS = ("requested", "added", "unclear")
+
+
+def _argument_schema(count):
+    schema = {
+        "type": "object",
+        "properties": {"decisions": {
+            "type": "array", "items": {"enum": list(_ARGUMENT_DECISIONS)},
+            "minItems": count, "maxItems": count,
+        }},
+        "required": ["decisions"],
+        "additionalProperties": False,
+    }
+    # For one decision, llama.cpp emits these three objects without indentation.
+    # Indentation alone changed a decision in S-006. Avoid 3**count combinations.
+    if count == 1:
+        schema["enum"] = [{"decisions": [value]} for value in _ARGUMENT_DECISIONS]
+    return schema
 
 
 def _local_target(raw, error, catalog):
@@ -81,16 +100,10 @@ def _local_target(raw, error, catalog):
 
 def _response_object(response):
     """Read one bounded JSON response with unique keys."""
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate patch key")
-            result[key] = value
-        return result
+    from llm_provider import unique_json_object
     if not isinstance(response, str) or len(response) > _MAX_CONTEXT:
         raise ValueError("invalid patch response")
-    # Runtime callbacks return text. Reuse thinking removal, tolerate a
+    # For unconstrained replies, reuse thinking removal and tolerate a
     # complete JSON fence, but never fish a patch out of another plan.
     from .proposer import _strip_think
     response = _strip_think(response).strip()
@@ -98,12 +111,11 @@ def _response_object(response):
     if fenced:
         response = fenced.group(1)
 
-    return json.loads(response, object_pairs_hook=unique)
+    return json.loads(response, object_pairs_hook=unique_json_object)
 
 
-def _patch_value(response, schema):
-    """Accept exactly one string value; duplicate keys and plans are invalid."""
-    patch = _response_object(response)
+def _patch_value(patch, schema):
+    """Check the proposed value against the local destination."""
     value = patch.get("value") if isinstance(patch, dict) else None
     if (not isinstance(patch, dict) or set(patch) != {"value"}
             or not isinstance(value, str) or not value.strip()
@@ -117,22 +129,15 @@ def _patch_value(response, schema):
     return value
 
 
-def _patch_call_options(intent, *, response_grammar=_PATCH_GRAMMAR, max_tokens=1024):
-    """Keep the ordinary planner workload; only the response shape shrinks."""
+def _request_patch(llm_call, system, query, intent, *, schema=_PATCH_SCHEMA, max_tokens=1024):
+    """Each repair has exactly one attempt, including truncated replies."""
     from llm_workloads import tier_for
-    grammar = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
+    if os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1":
+        return llm_call(system, query, tier_override=tier_for("planner.grammar"),
+                        schema=schema, max_tokens=max_tokens)
     fast = intent.confidence >= float(os.environ.get("METNOS_PROPOSER_FAST_CONFIDENCE", "0.70"))
-    workload = "planner.grammar" if grammar else "planner.routine" if fast else "planner.deliberate"
-    options = {"max_tokens": max_tokens, "tier_override": tier_for(workload)}
-    if grammar:
-        options["grammar"] = response_grammar
-    return options
-
-
-_ARGUMENT_GRAMMAR = r"""root ::= "{" ws "\"decisions\"" ws ":" ws "[" ws decision (ws "," ws decision){%d} ws "]" ws "}"
-decision ::= "\"requested\"" | "\"added\"" | "\"unclear\""
-ws ::= [ \t\n\r]?"""
-_ARGUMENT_DECISIONS = ("requested", "added", "unclear")
+    tier = tier_for("planner.routine" if fast else "planner.deliberate")
+    return _response_object(llm_call(system, query, tier_override=tier, max_tokens=max_tokens))
 
 
 def repropose_refused_arguments(framework, refusals, *, catalog, query, intent, lang, llm_call):
@@ -159,10 +164,8 @@ def repropose_refused_arguments(framework, refusals, *, catalog, query, intent, 
             facts.append(fact)
         system = get("engine_argument_reproposal", lang,
                      refusals=json.dumps(facts, ensure_ascii=False))
-        grammar = _ARGUMENT_GRAMMAR % (len(refusals) - 1)
-        response = llm_call(system, query, **_patch_call_options(
-            intent, response_grammar=grammar, max_tokens=128))
-        decision = _response_object(response)
+        decision = _request_patch(llm_call, system, query, intent,
+                                  schema=_argument_schema(len(refusals)), max_tokens=128)
         if not isinstance(decision, dict) or set(decision) != {"decisions"}:
             return None
         values = decision["decisions"]
@@ -230,7 +233,7 @@ def guard_with_partition_repair(framework, *, apply_guards,
                 intent._recovery_signal = {**deepcopy(original.diagnostic), "repair_context": context}
                 system = _render_recovery_signal(intent, proposal_kwargs.get("lang", "it"))
                 evidence["outcome"] = "patch_error"
-                response = bounded_call(system, proposal_kwargs["query"], **_patch_call_options(intent))
+                response = _request_patch(bounded_call, system, proposal_kwargs["query"], intent)
                 value = _patch_value(response, context["schema"])
                 candidate = Framework.from_dict(deepcopy(rejected_raw))
                 candidate.steps[position].args[argument] = value

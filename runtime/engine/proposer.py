@@ -2,8 +2,7 @@
 
 Il Proposer produce un Framework JSON dalla query+intent+pool tool. È
 l'unico componente del Layer 3 che dipende dal LLM (a parte filler resolve
-nell'Executor). Il core SimpleProposer usa il modello locale wise tier con GBNF
-strict.
+nell'Executor). SimpleProposer usa il modello locale wise con schema JSON.
 
 The factory builds MetisV3Proposer; MetisProposer and SimpleProposer remain
 shared bases and fallbacks, in that order.
@@ -203,7 +202,7 @@ def _render_excluded_signal(excluded_hashes: set[str], lang: str = "it") -> str:
     del prompt (var `excluded` dei template engine_proposer*.j2, invariati).
 
     B15: l'hash sha e' un token opaco che il modello IGNORA → il challenger
-    (metis grammar-multi) e i retry (guard/validator/recovery) uscivano
+    (metis multi-candidate) e i retry (guard/validator/recovery) uscivano
     identici al piano escluso. Si rende invece la FORMA dei piani esclusi
     (sequenza tool + arg keys, via executor.framework_shape_for_hash) +
     istruzione esplicita §6. Deterministico §7.9: sorted, dedup stabile,
@@ -545,7 +544,7 @@ def _proposer_max_tokens(*, query: str, intent: Intent,
 
 
 class SimpleProposer:
-    """Default: 1-shot modello locale wise + parse tollerante.
+    """Una proposta del modello locale wise con schema JSON.
 
     Niente multi-strategia, niente telos ranking, niente preventive.
     Mētis-like minimal. Fallisce honest se LLM non genera framework JSON.
@@ -563,15 +562,15 @@ class SimpleProposer:
     def _effective_pool(self, *, query: str, intent: Intent,
                         pool: list[str], catalog: Optional[list],
                         exclude_tools: Sequence[str]) -> list[str]:
-        """Pool effettivo per prompt+grammar (override-point §7.3, engine v3).
+        """Pool effettivo per prompt+schema (override-point §7.3, engine v3).
 
         §7.3 Task #40 — Verb-aware pool filter (env METNOS_PROPOSER_VERB_FILTER=1):
         restringe il pool ai tool che matchano intent.verb + universal helpers
-        (90% reduction → grammar GBNF piu' stretta). Compound-aware: per query
+        (90% reduction → schema piu' stretta). Compound-aware: per query
         multi-azione (>=2 verbi canonici) il filtro mono-verbo escluderebbe i
         tool degli altri sotto-intenti (find+write+send) → SKIP sui compound
         (segnale primario = intent.actions LLM; fallback lessicale). Infine
-        toglie exclude_tools (es. guard get_inputs misroute) da prompt+grammar.
+        toglie exclude_tools (es. guard get_inputs misroute) da prompt+schema.
 
         Puo' ritornare lista VUOTA (il caller fa None onesto §2.8)."""
         import os
@@ -631,14 +630,14 @@ class SimpleProposer:
             "METNOS_PROPOSER_FAST_CONFIDENCE", "0.70"))
         use_fast = intent.confidence >= threshold
 
-        # §7.3 GBNF grammar — DEFAULT ON. Se attiva seleziona il workload
+        # §7.3 Schema JSON — DEFAULT ON. Se attivo seleziona il workload
         # ``planner.grammar`` (→ wise), il cui profilo e' compatibile col
         # vincolo strutturale. Disattiva: METNOS_PROPOSER_GRAMMAR=0.
-        use_grammar = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
-        if use_grammar:
+        use_schema = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
+        if use_schema:
             use_fast = True  # conserva il budget d'output compatto
 
-        # Pool effettivo per prompt+grammar: verb-filter (skip compound) +
+        # Pool effettivo per prompt+schema: verb-filter (skip compound) +
         # exclude_tools. Estratto in _effective_pool (override-point §7.3):
         # engine v3 (SimpleProposerV3) lo specializza col provider-gating ANCHE
         # sui compound (GAP-B redesign). v2: comportamento invariato.
@@ -647,18 +646,18 @@ class SimpleProposer:
             catalog=catalog, exclude_tools=exclude_tools)
 
         # Non-action routing deliberately supplies no operational tools. Keep
-        # its grammar closed while allowing the virtual response step. Never
+        # its schema closed while allowing the virtual response step. Never
         # give an empty action pool this exception.
         response_only = intent.kind in {"conversation", "metnos_help"}
         if response_only:
             if "final_answer" in exclude_tools:
                 return None
             effective_pool = ["final_answer"]
-            use_grammar = True
+            use_schema = True
 
         # B10 — pool effettivo VUOTO (verb-filter/exclude_tools hanno tolto
-        # tutto, o pool vuoto dal caller): la grammar GBNF degraderebbe a
-        # `tool ::= string` (allucinazione libera) e il prompt non offrirebbe
+        # tutto, o pool vuoto dal caller): lo schema degraderebbe a
+        # `tool: string` (allucinazione libera) e il prompt non offrirebbe
         # alcuna scelta valida → None onesto (§2.8) invece di proporre alla
         # cieca.
         if not effective_pool:
@@ -706,11 +705,11 @@ class SimpleProposer:
             return None
         if not system:
             return None
-        # The workload chooses one complete logical tier.  Grammar and the
+        # The workload chooses one complete logical tier. The schema and the
         # output ceiling remain operation contracts; decoding parameters do
         # not live at this call site.
         from llm_workloads import tier_for
-        if use_grammar:
+        if use_schema:
             selected_tier = tier_for("planner.grammar")
         elif use_fast:
             selected_tier = tier_for("planner.routine")
@@ -723,77 +722,41 @@ class SimpleProposer:
             "max_tokens": output_budget,
             "tier_override": selected_tier,
         }
-        if use_grammar:
-            try:
-                from .grammar_framework import (build_framework_grammar,
-                                                build_framework_grammar_typed)
-                # Vincola `tool` ai nomi del pool effettivo: l'LLM non puo'
-                # piu' allucinare nomi inesistenti (es. get_issues) ne' uscire
-                # dal pool. Bug 2/6/2026: grammar vincolava solo la FORMA JSON,
-                # non i nomi tool → find_urls/get_issues invece di
-                # find_issues_github (in pool).
-                # CP5 (ADR 0177 T2/M4): METNOS_PROPOSER_GRAMMAR_ARGS=1 vincola
-                # ANCHE gli args allo schema (enum→alternation). Default OFF
-                # (spike A/B). Fallback interno a build_framework_grammar se il
-                # catalog manca o nessuno schema è tipizzabile.
-                if os.environ.get("METNOS_PROPOSER_GRAMMAR_ARGS", "0") == "1":
-                    llm_kwargs["grammar"] = build_framework_grammar_typed(
-                        effective_pool, catalog)
-                else:
-                    llm_kwargs["grammar"] = build_framework_grammar(effective_pool)
-            except Exception as ex:
-                log.warning("GBNF grammar load fallita: %r — fallback no-grammar", ex)
+        from llm_invocation import SchemaResponseError
+        if use_schema:
+            from .grammar_framework import build_framework_schema
+            llm_kwargs["schema"] = build_framework_schema(effective_pool)
+
         recovery = getattr(intent, "_recovery_signal", None)
         single = isinstance(recovery, dict) and recovery.get("single") is True
-
-        def _call_model(call_kwargs):
-            call_kwargs = dict(call_kwargs)
+        for attempt in range(2):
             try:
-                return llm_call(system, user, **call_kwargs)
-            except TypeError:
-                if single:
-                    raise
-                # A test/legacy injected callable may not support the runtime
-                # tier selector or grammar.  Production adapters support both.
-                if "grammar" in call_kwargs:
-                    # B7 — §2.8 no silent failure: il drop della GBNF toglie il
-                    # vincolo sui nomi tool → generazione NON vincolata.
-                    log.warning(
-                        "SimpleProposer: llm_call non supporta 'grammar' — "
-                        "GBNF droppata, generazione non vincolata (§2.8)")
-                call_kwargs.pop("grammar", None)
-                call_kwargs.pop("tier_override", None)
-                return llm_call(system, user, **call_kwargs)
+                reply = llm_call(system, user, **llm_kwargs)
+                if use_schema:
+                    # Only the provider reads and validates the serialized answer.
+                    parsed = reply if isinstance(reply, dict) else None
+                    break
+                parsed = _parse_framework_json(reply or "")
+                if parsed or not _looks_like_truncated_framework(reply or ""):
+                    break
+            except SchemaResponseError as error:
+                log.info("SimpleProposer: %s", error.code)
+                if error.code != "json_truncated":
+                    return None
+            except Exception as ex:
+                log.warning("SimpleProposer LLM call failed: %r", ex)
+                return None
 
-        try:
-            raw = _call_model(llm_kwargs)
-        except Exception as ex:
-            log.warning("SimpleProposer LLM call failed: %r", ex)
-            return None
-        parsed = _parse_framework_json(raw or "")
-        if not parsed and not single and _looks_like_truncated_framework(raw or ""):
             try:
-                retry_limit = max(output_budget, min(
-                    8192, int(os.environ.get(
-                        "METNOS_PROPOSER_MAX_TOKENS_RETRY", "4096"))))
-            except (TypeError, ValueError):
-                retry_limit = max(output_budget, 4096)
-            if retry_limit > output_budget:
-                retry_kwargs = dict(llm_kwargs)
-                retry_kwargs["max_tokens"] = retry_limit
-                log.info(
-                    "SimpleProposer: framework JSON troncato al budget %d; "
-                    "retry fail-closed con budget %d",
-                    output_budget, retry_limit)
-                try:
-                    raw = _call_model(retry_kwargs)
-                    parsed = _parse_framework_json(raw or "")
-                except Exception as ex:
-                    log.warning(
-                        "SimpleProposer LLM truncation retry failed: %r", ex)
-                    parsed = None
+                retry_limit = min(8192, int(os.environ.get("METNOS_PROPOSER_MAX_TOKENS_RETRY", "4096")))
+            except ValueError:
+                retry_limit = 4096
+            if attempt or single or retry_limit <= output_budget:
+                return None
+            log.info("SimpleProposer: truncated plan, increasing budget from %d to %d",
+                     output_budget, retry_limit)
+            llm_kwargs["max_tokens"] = retry_limit
         if not parsed:
-            log.info("SimpleProposer parse fail. Raw head: %r", (raw or "")[:200])
             return None
         if response_only:
             # Validate before tolerant decoding: malformed fields must not

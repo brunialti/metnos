@@ -85,7 +85,7 @@
           ["architecture", "Mappa dell'architettura"], ["agent_runtime", "Runtime dell'agente"], ["executor_catalog", "Catalogo degli executor"], ["remote_executors", "Executor remoti"], ["pairing", "Associazione dei dispositivi"], ["channel", "Canali di conversazione"], ["http_api", "Chat web e API HTTP"], ["mail_accounts", "Account di posta"],
         ]],
         ["Ragionamento, memoria e pianificazione", "Dal significato della richiesta alle conoscenze usate per rispondere.", [
-          ["telos", "Telos: fini e priorità"], ["telos_flow", "Telos: radar e proposte"], ["synt", "Synt: composizione del piano"], ["grammar", "Grammatica del linguaggio"], ["fast_path", "Fast path"], ["mnest", "Mnest: memoria operativa"], ["mnestoma", "Mnestoma: memoria consolidata"], ["tutor", "Tutor"], ["intelligent_executors", "Executor intelligenti"],
+          ["telos", "Telos: fini e priorità"], ["telos_flow", "Telos: radar e proposte"], ["synt", "Synt: composizione del piano"], ["grammar", "Il piano in JSON"], ["fast_path", "Fast path"], ["mnest", "Mnest: memoria operativa"], ["mnestoma", "Mnestoma: memoria consolidata"], ["tutor", "Tutor"], ["intelligent_executors", "Executor intelligenti"],
         ]],
         ["Operatività e piattaforma", "Osservare, verificare e far funzionare l'istanza.", [
           ["observability", "Osservabilità"], ["praxis_engine", "Motore Praxis"], ["scratchpad", "Scratchpad"], ["vaglio", "Vaglio"], ["virtualization", "Virtualizzazione"], ["multilang", "Lingue e traduzioni"],
@@ -130,7 +130,7 @@
           ["architecture", "Architecture map"], ["agent_runtime", "Agent runtime"], ["executor_catalog", "Executor catalog"], ["remote_executors", "Remote executors"], ["pairing", "Device pairing"], ["channel", "Conversation channels"], ["http_api", "Web chat and HTTP API"], ["mail_accounts", "Mail accounts"],
         ]],
         ["Reasoning, memory, and learning", "From the meaning of a request to the knowledge used to answer it.", [
-          ["telos", "Telos: goals and priorities"], ["telos_flow", "Telos: radars and proposals"], ["synt", "Synt: composing a plan"], ["grammar", "Language grammar"], ["fast_path", "Fast path"], ["mnest", "Mnest: working memory"], ["mnestoma", "Mnestome: consolidated memory"], ["tutor", "Tutor"], ["intelligent_executors", "Intelligent executors"],
+          ["telos", "Telos: goals and priorities"], ["telos_flow", "Telos: radars and proposals"], ["synt", "Synt: composing a plan"], ["grammar", "The plan in JSON"], ["fast_path", "Fast path"], ["mnest", "Mnest: working memory"], ["mnestoma", "Mnestome: consolidated memory"], ["tutor", "Tutor"], ["intelligent_executors", "Intelligent executors"],
         ]],
         ["Operating the platform", "Observing, verifying, and running an instance.", [
           ["observability", "Observability"], ["praxis_engine", "Praxis engine"], ["scratchpad", "Scratchpad"], ["vaglio", "Vaglio"], ["virtualization", "Virtualisation"], ["multilang", "Languages and translations"],

@@ -3,9 +3,9 @@
 <head>
  <meta charset="UTF-8">
  <meta name="viewport" content="width=device-width, initial-scale=1.0">
- <title>Metnos &mdash; planner grammar</title>
- <meta name="description" content="How Metnos constrains model-generated plans: Framework JSON, admitted executor names, typed arguments, semantic filters, and validation.">
- <meta name="keywords" content="Metnos, GBNF, grammar, planner, Framework, executor, constrained generation">
+ <title>Metnos &mdash; the plan in JSON</title>
+ <meta name="description" content="How Metnos checks tool names, step structure and repairs before running a plan.">
+ <meta name="keywords" content="Metnos, JSON Schema, planner, tools, validation">
  <meta name="author" content="the owner">
  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
  <link rel="canonical" href="https://metnos.com/en/architecture/grammar">
@@ -14,8 +14,8 @@
  <link rel="alternate" hreflang="x-default" href="https://metnos.com/en/architecture/grammar">
  <meta property="og:type" content="article">
  <meta property="og:url" content="https://metnos.com/en/architecture/grammar">
- <meta property="og:title" content="Metnos &mdash; planner grammar">
- <meta property="og:description" content="The constrained-generation contract that binds a plan to admitted executors.">
+ <meta property="og:title" content="Metnos &mdash; the plan in JSON">
+ <meta property="og:description" content="How Metnos checks tool names, step structure and repairs before running a plan.">
  <meta property="og:locale" content="en_US">
  <meta property="og:locale:alternate" content="it_IT">
  <meta property="og:site_name" content="Metnos">
@@ -23,8 +23,8 @@
 {
  "@context": "https://schema.org",
  "@type": "TechArticle",
- "headline": "Metnos — planner grammar",
- "description": "Framework JSON, admitted executor names, typed arguments, semantic filters, and validation.",
+ "headline": "Metnos — the plan in JSON",
+ "description": "How Metnos checks tool names, step structure and repairs before running a plan.",
  "url": "https://metnos.com/en/architecture/grammar.html",
  "inLanguage": "en",
  "isPartOf": {"@type": "WebSite", "name": "Metnos", "url": "https://metnos.com/"},
@@ -74,194 +74,133 @@ li { margin-bottom:4px; }
 <div style="background:#fff;border-bottom:1px solid #d0d7de;padding:10px 0;font-size:14px;position:sticky;top:0;z-index:10;margin-bottom:20px;">
  <div style="max-width:960px;margin:0 auto;padding:0 20px;display:flex;justify-content:space-between;">
  <a href="../index.html" style="color:#1a477a;text-decoration:none;font-weight:500;">&larr; Documentation index</a>
- <span style="color:#8e8e93;">Architecture guide &rsaquo; <strong style="color:#1a1a1a;">grammar</strong></span>
+ <span style="color:#8e8e93;">Architecture guide &rsaquo; <strong style="color:#1a1a1a;">The plan in JSON</strong></span>
  </div>
 </div>
 
 <div class="title-page">
  <h1>Metnos</h1>
- <div class="subtitle">The planner grammar</div>
- <div class="meta">How probabilistic output is brought back to an executable contract.</div>
+ <div class="subtitle">The plan in JSON</div>
+ <div class="meta">How Metnos checks a model’s proposal before running it.</div>
 </div>
 
-<p class="lead">The model proposes a plan, but it does not freely choose the
-command shape. Metnos gives it a restricted executor pool and, when the model
-service supports GBNF, constrains decoding to the Framework structure and
-admitted names. Parsing, validation, and Vaglio then inspect the result before
-anything runs.</p>
-
-<p>Here, <em>grammar</em> does not mean the rules of English or Italian. It is a
-formal schema that defines which character sequences the model may produce
-while building a plan.</p>
+<p class="lead">When you ask “Find the PDFs in the Projects folder”, the
+planner proposes which tools to use and in what order. Metnos tells the
+model which tools are available, checks the JSON it receives, and verifies
+that the proposed steps fit your request.</p>
 
 <div class="toc">
 <h2>Contents</h2>
 <ol>
- <li><a href="#cap1">An example</a></li>
- <li><a href="#cap2">The two grammar levels</a></li>
- <li><a href="#cap3">From executor pool to plan</a></li>
- <li><a href="#cap4">Guarantees and boundaries</a></li>
- <li><a href="#cap5">Compatibility constraints</a></li>
- <li><a href="#cap6">Determinism and cost</a></li>
- <li><a href="#cap7">Verification</a></li>
- <li><a href="#cap8">Relationship with model services</a></li>
- <li><a href="#cap9">Canonical sources</a></li>
+ <li><a href="#cap1">A file search</a></li>
+ <li><a href="#cap2">The structure of a plan</a></li>
+ <li><a href="#cap3">Allowed tool names</a></li>
+ <li><a href="#cap4">Limits of the schema</a></li>
+ <li><a href="#cap5">The two repairs</a></li>
+ <li><a href="#cap6">When the model retries</a></li>
+ <li><a href="#cap7">Errors in the Monitor</a></li>
+ <li><a href="#cap8">The request to the model service</a></li>
+ <li><a href="#cap9">Source files</a></li>
 </ol>
 </div>
 
-<h1 id="cap1">1. An example</h1>
+<h1 id="cap1">1. A file search</h1>
 
-<p>Ask Metnos with a request such as:</p>
-
-<pre>Find the PDF files in the Projects folder, read them, and show me
-the path and SHA-256 digest of each file.</pre>
-
-<p>The planner must not answer with a vague explanation. It must produce a
-structure like this, restricted to names in the pool computed for the turn:</p>
+<p>If <code>find_files</code> is among the available tools, the planner
+might propose this search.</p>
 
 <pre>{
   "steps": [
     {"tool": "find_files", "args": {"base_path": "~/Projects", "patterns": ["*.pdf"]}},
-    {"tool": "read_files", "args": {"from_step": 1, "parse": "auto"}},
     {"tool": "final_answer", "args": {}}
   ]
 }</pre>
 
-<p>This example illustrates shape; it neither authorises paths nor replaces
-argument resolution. References between steps, paths, and filesystem scope are
-resolved and checked by later layers. <code>read_files</code> actually computes
-the content's SHA-256 digest; <code>compute_signatures</code>, by contrast,
-handles command safety signatures and would be the wrong executor here.</p>
+<p>The first step specifies where to search and which names to match.
+The second calls for a reply to the person. Before accessing the folder,
+Metnos still has to resolve the path and check that access is allowed.</p>
 
-<h1 id="cap2">2. The two grammar levels</h1>
+<h1 id="cap2">2. The structure of a plan</h1>
 
 <table>
-<tr><th>Level</th><th>Status and role</th></tr>
-<tr><td><code>build_framework_grammar</code></td><td>This is the ordinary path when <code>METNOS_PROPOSER_GRAMMAR=1</code>, which is the default. It constrains Framework shape and the <code>tool</code> field to the effective pool; <code>final_answer</code> is included as a valid terminal.</td></tr>
-<tr><td><code>build_framework_grammar_typed</code></td><td>With <code>METNOS_PROPOSER_GRAMMAR_ARGS=1</code>, it also binds each name to its argument schema. Arguments marked <code>runtime_resolved</code> are excluded because they belong to the runtime. This mode is not the default.</td></tr>
+<thead><tr><th>Field</th><th>Contents</th></tr></thead>
+<tbody>
+<tr><td><code>steps</code></td><td>At least one step. Each step contains only a <code>tool</code> name and an <code>args</code> object, even when that object is empty.</td></tr>
+<tr><td><code>fillers</code></td><td>Optional. Each entry requires a <code>prompt</code> string and can include two other strings, <code>default</code> and <code>tier</code>.</td></tr>
+<tr><td><code>final_message</code></td><td>Optional text for the final reply.</td></tr>
+</tbody>
 </table>
 
-<p><code>runtime/tool_grammar.py</code> contains the JSON Schema-to-GBNF
-translator, call validation, and semantic filters reused by the engine. The
-<code>generate_tool_grammar</code> API generates a single
-<code>tool_call</code>; the planner instead uses the Framework grammar, which
-may contain several steps.</p>
+<h1 id="cap3">3. Allowed tool names</h1>
 
-<h1 id="cap3">3. From executor pool to plan</h1>
+<p>The planner selects the tools available for the current request. The schema
+allows the valid names in this set, without duplicates, plus
+<code>final_answer</code>. If no tools remain for a task that requires action,
+the planner stops before calling the model.</p>
 
-<ol>
-<li>The engine extracts intent, object, and semantic signals from the request.</li>
-<li>Prefiltering reduces the catalog to executors relevant and available to that user.</li>
-<li>Deterministic filters retain required producers, exclude special escape routes that were not requested, and select a provider variant only when the request names that provider.</li>
-<li>The generator builds GBNF from exactly the names that remain.</li>
-<li>The model service decodes a Framework compatible with that grammar.</li>
-<li>The parser reconstructs the plan; validators, argument filling, policy, and Vaglio check what grammar cannot decide.</li>
-</ol>
+<p>For conversation and help with Metnos, the check requires exactly one
+<code>final_answer</code> step with empty arguments, no values to fill in,
+and a <code>final_message</code> containing text.</p>
 
-<p>Natural-language signals—such as undo, recurrence, proximity, skills, and
-provider names—come from the translatable detection lexicon. A new language
-requires lexical data for that language, not conditions hard-coded for
-individual phrases.</p>
+<h1 id="cap4">4. Limits of the schema</h1>
 
-<h2>3.1 Discriminated argument unions</h2>
+<p>If the model names a tool outside the list, the reader rejects the reply.
+If the model proposes <code>find_files</code> with the wrong path, the plan
+can still have a valid structure. The schema only requires <code>args</code>
+to be an object. Metnos then applies the <a href="executor.html">tool
+contract</a>, plan checks and the <a href="vaglio.html#request-authority">Vaglio</a>.
+A well-formed proposal does not grant permission to act.</p>
 
-<p>When argument constraints are enabled, every step has its own branch: the
-name <code>compute_signatures</code> can only be followed by arguments derived
-from its schema. Closed enums become GBNF alternatives; strings, numbers,
-booleans, arrays, and nested objects become their corresponding primitives. If
-a schema cannot be typed, that branch uses free JSON arguments and leaves
-validation to the executor.</p>
+<h1 id="cap5">5. The two repairs</h1>
 
-<p>Metnos-specific constraints that are not part of JSON Schema, such as
-<code>requires_one_of</code>, and automatic wiring between step results remain
-the responsibility of validators and the runtime. Typed grammar does not claim
-to replace them.</p>
+<p>To repair a value used to split a job into parts, the model returns
+a single field, <code>value</code>, up to 4,096 characters long. Metnos
+rejects an empty string, a new step reference or a value that violates
+the destination field’s constraints.</p>
 
-<h1 id="cap4">4. Guarantees and boundaries</h1>
+<p>To review rejected arguments, the model returns <code>decisions</code>
+with one decision per argument in the original order. For example,
+<code>{"decisions":["requested","added"]}</code> keeps the first argument
+and removes the second from the proposal. Metnos removes only arguments
+that the model marks as its own additions (<code>added</code>). In cases of
+doubt (<code>unclear</code>), the usual checks still apply to the value.
+If no argument is marked <code>added</code>, there is no revised proposal.</p>
 
-<table>
-<tr><th>Grammar guarantees</th><th>Grammar does not guarantee</th></tr>
-<tr><td>A JSON structure admitted by the generated profile.</td><td>That the plan truly satisfies the user's request.</td></tr>
-<tr><td>On the ordinary path, executor names that belong to the turn's pool.</td><td>That the user authorised the action or named path.</td></tr>
-<tr><td>In typed mode, name-to-argument-schema correspondence for translatable branches.</td><td>Postconditions, real effects, service availability, or data correctness.</td></tr>
-<tr><td>Output that is easier to parse and reject explicitly.</td><td>Absolute reproducibility of language reasoning or free-form content.</td></tr>
-</table>
+<h1 id="cap6">6. When the model retries</h1>
 
-<p>Schema translation has a depth limit. Beyond it, or for complex constructs,
-the generator falls back to generic JSON. Post-decoding validation checks the
-top-level shape, name, required arguments, and synthetic terminals; deep
-validation remains the responsibility of the executor and the common
-contract.</p>
+<p>If the reply reaches the token limit, Metnos discards the plan even
+when the JSON looks complete. It may retry once with the same messages
+and schema, only if it can raise the limit, up to 8,192 tokens. If the
+second reply is also truncated, the proposal ends without a plan.
+Each repair gets one attempt. On failure the original refusal stands
+or the arguments remain unchanged.</p>
 
-<h1 id="cap5">5. Compatibility constraints</h1>
+<h1 id="cap7">7. Errors in the Monitor</h1>
 
-<p>Grammar construction observes several requirements of the current local
-model service:</p>
-
+<p>The Monitor records results under <code>planner.grammar</code>.</p>
 <ul>
-<li>generated GBNF rule names contain no underscores;</li>
-<li>only primitives reachable from the root rule are emitted;</li>
-<li>a rule is not defined twice when Framework and typed-argument grammars are combined;</li>
-<li>in GBNF mode, the request does not also send the service's native <code>tools</code> field.</li>
+<li><code>json_truncated</code> means the model reached the token limit.</li>
+<li><code>json_invalid</code> means unreadable JSON or a duplicate key, even within <code>args</code>.</li>
+<li><code>json_schema_mismatch</code> means readable JSON that violates the schema, such as a step missing its arguments or naming an excluded tool.</li>
 </ul>
+<p>A format error stops the proposal. A timeout indicates that the service
+did not respond in time.</p>
 
-<p>If a service does not accept the <code>grammar</code> parameter, the switch
-to grammar-free mode is logged. The plan must still pass parsing and
-validation, but no longer benefits from the decoding-time constraint.</p>
+<h1 id="cap8">8. The request to the model service</h1>
 
-<p>The proposer uses the <code>planner.grammar</code> logical workload, currently
-mapped to the <code>wise</code> tier. The model, provider, extended reasoning,
-and generation budgets belong to the central tier configuration, not to the
-grammar.</p>
+<p>The planner uses the <a href="virtualization.html">logical role</a>
+<code>wise</code>. The local provider sends the schema separately from the
+messages in <code>response_format.json_schema</code>. The common reader
+checks the reply and passes the validated object to the planner. A failed
+call never triggers an unconstrained text generation attempt.</p>
 
-<h1 id="cap6">6. Determinism and cost</h1>
-
-<p>Given the same ordered pool and schemas, the generated GBNF string is
-deterministic. This makes the model-visible surface comparable and prevents an
-absent name from appearing on the constrained path. It does not make the
-model's whole response deterministic: free text, semantic values, and new
-plans still come from probabilistic inference.</p>
-
-<p>The grammar is built in memory and makes no network call. Its main cost is
-during decoding, when the service removes inadmissible tokens at each step.
-Metnos limits that cost by building grammar for the turn's pool rather than the
-whole catalog, and gives the proposer an output budget derived from request
-complexity.</p>
-
-<h1 id="cap7">7. Verification</h1>
-
-<p>The documentation does not freeze a test count that would quickly become
-obsolete. The main suites are:</p>
-
-<pre>tests/runtime/engine/test_tool_grammar.py
-tests/runtime/engine/test_grammar_args_typed.py
-tests/runtime/engine/test_routing_pool.py
-tests/runtime/engine/test_tool_call_parser.py</pre>
-
-<p>They cover deterministic generation, name-to-argument unions, nested
-schemas, closed enums, intent and provider filters, synthetic terminals,
-duplicate-rule removal, and truncated-output recovery. Engine tests also
-verify that a plan cannot name executors excluded from the pool.</p>
-
-<h1 id="cap8">8. Relationship with model services</h1>
-
-<p>GBNF is the mechanism used by the llama.cpp-compatible local service. Other
-services may offer constrained JSON Schema or native tool calling. The Metnos
-contract does not depend on a provider's commercial name: an adapter is
-suitable only if it states precisely which constraint level it enforces and
-returns data that the common parser and validators can inspect.</p>
-
-<p><a href="virtualization.html">Model virtualization</a> explains how logical
-roles map to configured services. Changing a service must not change the
-executor vocabulary, user authority, or Vaglio rules.</p>
-
-<h1 id="cap9">9. Canonical sources</h1>
+<h1 id="cap9">9. Source files</h1>
 
 <ul>
-<li><code>runtime/engine/grammar_framework.py</code> &mdash; Framework grammar and its typed-argument variant;</li>
-<li><code>runtime/tool_grammar.py</code> &mdash; schema translation, validation, and deterministic filters;</li>
-<li><code>runtime/engine/proposer.py</code> &mdash; mode selection and model invocation;</li>
-<li><code>runtime/llm_provider.py</code> &mdash; grammar transport and model-service response parsing.</li>
+<li><code>runtime/engine/grammar_framework.py</code> defines the plan schema.</li>
+<li><code>runtime/engine/proposer.py</code> selects tools and checks the proposal.</li>
+<li><code>runtime/engine/planning_repair.py</code> defines the two repairs.</li>
+<li><code>runtime/llm_provider.py</code> sends the request and checks the reply.</li>
 </ul>
 
 </body>

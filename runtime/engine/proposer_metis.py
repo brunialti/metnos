@@ -2,20 +2,20 @@
 
 Differenze vs SimpleProposer:
   1. Genera 2-3 framework ALTERNATIVI (LLM 1 chiamata con array, oppure
-     N call single-shot quando GBNF grammar attivo).
+     N call single-shot quando schema JSON attivo).
   2. Rank candidati via euristica telos-aware (ADR 0157 weights, no LLM).
   3. Sceglie candidato con score migliore non in excluded_hashes.
 
 Trade-off vs simple:
   + +3-5% coverage (alternative coperta)
-  - 2-3× latency Proposer call (3× su grammar path)
+  - 2-3× latency Proposer call (3× su schema path)
 
 §7.3: ranking deterministico, niente LLM dentro _rank_by_telos.
 
 Shared base and fallback for the v3 proposer. Tuning via:
   METNOS_METIS_N_CANDIDATES=3
   METNOS_METIS_CACHE_MAX=200
-  METNOS_PROPOSER_GRAMMAR=1 (default) → single-shot grammar (perde multi-candidate)
+  METNOS_PROPOSER_GRAMMAR=1 (default) → un piano per chiamata con schema
 
 NOTA 28/5/2026: file ricostruito da `.pyc` cache + 7 fix issue trovate
 durante rebuild. Vedi git log per detail dei fix.
@@ -81,7 +81,7 @@ def _has_explicit_target(query: str) -> bool:
 def _n_candidates(intent=None) -> int:
     """N candidati ADATTIVO (deterministico, no ML — §7.9).
 
-    Il proposer metis genera N piani-candidato (N chiamate LLM grammar-constrained
+    Il proposer metis genera N piani-candidato (N chiamate LLM schema-constrained
     sulla GPU SINGOLA → costo dominante del turno) e ne sceglie uno via telos-rank
     euristico. Su query ad ALTA confidenza e NON-compound la prima proposta è
     affidabile → N=1 (niente spreco, ~3-5x più veloce). Budget hedge N=ceiling su:
@@ -89,7 +89,7 @@ def _n_candidates(intent=None) -> int:
       - verbo d'AZIONE side-effecting (anti producer-bias, 9/6/2026): il
         gating-confidence era MORTO (B2, vedi _is_action_verb) → il segnale
         reale e' il verbo stesso. La spesa EFFETTIVA del budget la decide
-        _generate_grammar_multi (early-stop se il primo candidato e' gia'
+        _generate_schema_multi (early-stop se il primo candidato e' gia'
         azione-first → nessuna latenza extra nel caso sano);
       - BASSA confidenza (gate legacy, torna utile se l'extractor la emettera').
     Nessun ranker ML ([[no_training_amplify_reality]]). Env: ceiling
@@ -136,7 +136,7 @@ class MetisProposer:
     """Multi-strategy proposer con cache LRU + telos rank."""
 
     def __init__(self, *, prompt_loader: Optional[Callable] = None):
-        # Seam swappable (§7.3): il core di generazione (pool→grammar→LLM) e'
+        # Seam swappable (§7.3): il core di generazione (pool→schema→LLM) e'
         # delegato a self._simple. _make_simple lo costruisce → la sottoclasse
         # v3 (MetisV3Proposer) ritorna SimpleProposerV3 senza riscrivere il
         # wrapper multi-candidate/rank/cache. v2: ritorna SimpleProposer.
@@ -240,7 +240,7 @@ class MetisProposer:
                 lang=lang, catalog=catalog, exclude_tools=exclude_tools,
                 prior_steps=prior_steps))
         # exclude_tools (guard get_inputs-misroute in dispatch): rimuovi dal
-        # pool PRIMA del render/grammar e propaga a SimpleProposer (i tool
+        # pool PRIMA del render/schema e propaga a SimpleProposer (i tool
         # esclusi possono rientrare come universal-helper → SimpleProposer li
         # toglie DOPO la re-iniezione). Senza questo param MetisProposer.propose
         # crashava con TypeError sulla chiamata-guard di dispatch (bug 4/6).
@@ -282,7 +282,9 @@ class MetisProposer:
             prior_steps=prior_steps)
 
         if not candidates:
-            # Fallback a SimpleProposer (preserva produzione anche su LLM fail).
+            # A schema call already ran through SimpleProposer and its retry budget.
+            if os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1":
+                return selected(None)
             return selected(self._simple.propose(
                 query=query, intent=intent, pool=pool,
                 excluded_hashes=excluded_hashes, llm_call=llm_call,
@@ -314,31 +316,17 @@ class MetisProposer:
     def _generate_candidates(self, *, query, intent, pool,
                               excluded_hashes, llm_call, lang, catalog,
                               exclude_tools=(), prior_steps=()):
-        """Genera N candidati. Fix #1: gestisce grammar+metis path.
-
-        Due modi:
-          (a) Default: 1 LLM call, prompt richiede JSON array di N framework.
-          (b) METNOS_PROPOSER_GRAMMAR=1: N LLM call single-shot ciascuna con
-              GBNF grammar (single framework per call). Triplica latency
-              ma garantisce 100% parse rate (ADR 0133).
-
-        Senza fix #1: grammar+metis attivi nello stesso service = grammar
-        ignorata dal metis path → parse rate degrada vs claim hardening.
-        """
-        # B6 — default "1", allineato a proposer.py e alla produzione (drop-in
-        # proposer-hardening.conf): prima era "0" e con env non settata il
-        # path metis ignorava la grammar che il path simple applicava
-        # (determinismo §7.9 e parse rate degradati in silenzio).
-        use_grammar = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
+        """Use one plan per schema call, or a batch in unconstrained mode."""
+        use_schema = os.environ.get("METNOS_PROPOSER_GRAMMAR", "1") == "1"
         n_cands = _n_candidates(intent)
-        if use_grammar:
-            return self._generate_grammar_multi(
+        if use_schema:
+            return self._generate_schema_multi(
                 query=query, intent=intent, pool=pool,
                 excluded_hashes=excluded_hashes, llm_call=llm_call,
                 lang=lang, catalog=catalog, n=n_cands,
                 exclude_tools=exclude_tools, prior_steps=prior_steps)
         # Default: 1 call, array output. Il render del pool serve SOLO a
-        # questo path (perf 10/6/2026): sul path grammar SimpleProposer
+        # questo path (perf 10/6/2026): sul path schema SimpleProposer
         # renderizza il SUO pool effettivo (post verb-filter) — renderlo in
         # propose() prima del branch era lavoro morto in produzione.
         tools_inline = _render_tool_pool(pool, catalog)
@@ -373,10 +361,10 @@ class MetisProposer:
             return []
         return _parse_candidates(raw or "")
 
-    def _generate_grammar_multi(self, *, query, intent, pool,
+    def _generate_schema_multi(self, *, query, intent, pool,
                                   excluded_hashes, llm_call, lang, catalog, n,
                                   exclude_tools=(), prior_steps=()):
-        """Fix #1: N single-shot via SimpleProposer (riusa grammar+verb-filter
+        """Fix #1: N single-shot via SimpleProposer (riusa schema+verb-filter
         path). Ogni call esclude i framework_hash già generati per forzare
         diversità. Costo: N× LLM call vs 1× del default path.
 
@@ -403,7 +391,7 @@ class MetisProposer:
             if excluded_hashes:
                 previous = self._cache_get(
                     self._cache_key(query, intent, lang, catalog)) or []
-        # Pool hedge = SOLI tool del verbo d'azione (la GBNF aggiunge sempre
+        # Pool hedge = SOLI tool del verbo d'azione (lo schema aggiunge sempre
         # `final_answer`). None = hedge non applicabile.
         hedge_pool = None
         if (not is_compound and _is_action_verb(verb)
@@ -427,7 +415,7 @@ class MetisProposer:
                 # B15 — challenger COMPOUND: diversita' STRUTTURALE per
                 # COSTRUZIONE (§7.9), non per speranza. Il primo tool dei
                 # candidati gia' generati esce dal pool del challenger
-                # (prompt + grammar GBNF): col contratto exact e seed fisso il
+                # (prompt + schema JSON): col contratto exact e seed fisso il
                 # solo segnale testuale non basta (misura 10/6: 3/3 stessa
                 # sequenza) e una seconda call full-pool e' un quasi-
                 # duplicato → spreco. Cosi' l'alternativa parte da un tool
@@ -448,9 +436,9 @@ class MetisProposer:
                     exclude_tools=cur_excl, prior_steps=prior_steps)
             except Exception as ex:
                 log.warning(
-                    "MetisProposer grammar-multi call %d/%d failed: %r",
+                    "MetisProposer schema-multi call %d/%d failed: %r",
                     i + 1, n, ex)
-                continue
+                break
             if not fw:
                 break  # nessun framework piu' generabile
             if hard_excluded:

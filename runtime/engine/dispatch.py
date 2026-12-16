@@ -9877,7 +9877,7 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
                      "re-propose senza get_inputs")
         _failed_hash = compute_framework_hash(framework)
         # exclude_tools agisce a VALLE della costruzione del pool (prompt +
-        # grammar GBNF), qualunque sia la fonte che ha portato get_inputs nel
+        # schema JSON), qualunque sia la fonte che ha portato get_inputs nel
         # pool (object=inputs, affinity, full-catalog): rimuoverlo solo dal
         # pool del caller non basterebbe.
         _turn_measure("proposal", "get_inputs_misroute")

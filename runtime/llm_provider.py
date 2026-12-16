@@ -272,6 +272,16 @@ def _strip_thought(s):
     return _LOCAL_THOUGHT_RE.sub('', s).strip()
 
 
+def unique_json_object(pairs):
+    """Reject duplicate keys in every object, before applying a schema."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def _read_schema_response(content, finish_reason, validator):
     if finish_reason == "length":
         raise _monitor.SchemaResponseError("json_truncated")
@@ -280,7 +290,7 @@ def _read_schema_response(content, finish_reason, validator):
         raise _monitor.SchemaResponseError("json_invalid")
 
     try:
-        value = json.loads(content, parse_constant=reject_constant)
+        value = json.loads(content, parse_constant=reject_constant, object_pairs_hook=unique_json_object)
     except (TypeError, ValueError):
         raise _monitor.SchemaResponseError("json_invalid") from None
     if not validator.is_valid(value):
@@ -522,7 +532,15 @@ class LlamaCppProvider:
         reasoning_content = msg.get("reasoning_content") or ""
         if schema_validator is not None:
             text = msg.get("content")
-            value = _read_schema_response(text, choice.get("finish_reason"), schema_validator)
+            try:
+                value = _read_schema_response(text, choice.get("finish_reason"), schema_validator)
+            except _monitor.SchemaResponseError as error:
+                if measure is not None:
+                    from planning_measure import CURRENT
+                    state = CURRENT.get()
+                    if state and state.model_calls:
+                        state.model_calls[-1]["error"] = error.code
+                raise
             thinking = reasoning_content
         else:
             raw_content = msg.get("content") or ""

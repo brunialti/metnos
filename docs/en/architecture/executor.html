@@ -603,9 +603,10 @@ override their respective file settings; only the exact environment value
 <code>1</code> enables nightly Telos activity.</p>
 
 <p>For requests with multiple actions, the planner generates one plan first.
-If that plan is rejected, it generates the alternative with the first tool
-excluded from the grammar. Measurements count each call in the proposal or
-reproposal that makes it; scores and acceptance checks remain unchanged.</p>
+If that plan is rejected, the planner excludes the first tool from the
+<a href="grammar.html#cap3">names allowed by the JSON schema</a> for the
+alternative proposal. Measurements attribute each call to the proposal
+or revision that made it.</p>
 
 <p>The SMTP account is resolved when a request needs to send mail, not when HTTP
 starts. An explicit account still takes precedence; the selected name and the

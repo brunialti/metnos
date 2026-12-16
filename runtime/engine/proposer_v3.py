@@ -3,7 +3,7 @@
 OBIETTIVO (blueprint project_proposer_compound_redesign, 18/6/2026): comporre in
 modo UNIVERSALE query di complessita' pari a FASE 3 issue-flow — 4+ clausole con
 PROVIDER corretto, ORDINE corretto, ARGS corretti. Su 1-2 clausole v2 (metis)
-basta; su 4+ i tre layer LLM-liberi (GBNF solo-nomi + skeleton non-vincolante +
+basta; su 4+ i tre layer LLM-liberi (schema con soli nomi + skeleton non-vincolante +
 args ~100% LLM) collassano. v3 INVERTE l'architettura: scheletro VINCOLANTE per
 struttura+ordine+provider+tipi, LLM solo per gli args testuali liberi.
 
@@ -15,7 +15,6 @@ Roadmap a fasi bench-gated (routing_subset 29/29 + intent gold 25/25 + suite 273
   - Phase 0 (questo commit): skeleton swappable, v3 ≡ v2 (zero override sostanziali).
   - P1: provider-gating del pool (GAP-B) — override _effective_pool.
   - P2: scheletro vincolante + reorder deterministico (GAP-C ordine).
-  - P3: args tipizzati nella GBNF + operation-defaults (GAP-C args) — override _build_grammar.
   - P4: tool-graph tipizzato + validatori deterministici + repair.
 
 §7.9: il dispatcher (get_proposer) e i guard restano deterministici; l'LLM vive
@@ -32,7 +31,7 @@ log = logging.getLogger(__name__)
 
 
 class SimpleProposerV3(SimpleProposer):
-    """Core di generazione v3 (pool→grammar→LLM→parse).
+    """Core di generazione v3 (pool→schema→LLM→parse).
 
     P1 (GAP-B): override _effective_pool col provider-gating ANCHE sui compound.
     Le fasi successive sovrascrivono altri seam (_build_grammar per P3, ecc.).
@@ -68,7 +67,7 @@ class MetisV3Proposer(MetisProposer):
 
     Inherit propose, candidate generation, ranking and caching from
     MetisProposer; replace only the generation core through _make_simple.
-    Each generation uses SimpleProposerV3, retaining grammar and verb_filter.
+    Each generation uses SimpleProposerV3, retaining schema and verb_filter.
     """
 
     def _make_simple(self, prompt_loader):

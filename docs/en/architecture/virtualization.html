@@ -426,8 +426,10 @@ credentials, or additional capabilities by itself.</p>
 <code>intent.extract</code> or <code>translation.i18n</code>. The central registry
 maps that name to a tier and, for <code>fast</code>, to one of its three levels.
 An unknown name is rejected. A component may set limits for the individual
-operation, such as <code>max_tokens</code>, a time limit, or an output grammar;
-it does not select a provider, model, or endpoint.</p>
+operation, such as <code>max_tokens</code>, a time limit or an output
+constraint. The <a href="grammar.html#cap8">planner</a> requests a plan
+and repairs using JSON schemas. Configuration determines the provider,
+model and endpoint.</p>
 
 <table>
 <thead><tr><th>Tier</th><th>Current use</th><th>Why</th></tr></thead>

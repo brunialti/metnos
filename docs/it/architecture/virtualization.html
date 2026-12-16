@@ -442,8 +442,10 @@ canonico, per esempio <code>intent.extract</code> o
 <code>translation.i18n</code>. Il registro centrale associa quel nome a un tier
 e, nel caso di <code>fast</code>, a uno dei suoi tre livelli. Un nome sconosciuto
 viene rifiutato. Il componente pu&ograve; fissare i limiti della singola operazione,
-come <code>max_tokens</code>, un tempo massimo o una grammatica di output; non
-sceglie fornitore, modello o endpoint.</p>
+come <code>max_tokens</code>, un tempo massimo o un vincolo sulla risposta.
+Il <a href="grammar.html#cap8">pianificatore</a> chiede il piano e le
+correzioni con uno schema JSON. La configurazione determina fornitore, modello
+e punto di accesso.</p>
 
 <table>
 <thead><tr><th>Tier</th><th>Uso corrente</th><th>Perch&eacute;</th></tr></thead>

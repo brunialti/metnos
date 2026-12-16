@@ -232,8 +232,8 @@ l'esecuzione.</p>
 <p>Il componente che propone il piano &egrave; intercambiabile tramite configurazione.
 Le varianti supportate condividono il contratto <code>Proposer</code>: alcune
 producono un solo candidato, altre confrontano pi&ugrave; alternative e ne restituiscono
-una. La grammatica, quando &egrave; attiva, limita la forma dell'output ma non rende
-deterministica la scelta semantica del modello.</p>
+una. Lo <a href="grammar.html#cap2">schema JSON</a> definisce la forma della
+proposta. Il modello può scegliere piani diversi per la stessa richiesta.</p>
 
 <p>Di ogni strumento del gruppo scelto per la richiesta il componente riceve il
 nome, la testa della descrizione, gli argomenti obbligatori e i nomi di tutti gli
@@ -305,8 +305,8 @@ sostituisce le sonde non distruttive sui confini reali.</p>
 <ul>
  <li>Un riuso valido della cache riprende lo stesso piano, ma non garantisce lo stesso
  risultato di un fornitore esterno.</li>
- <li>Una nuova proposta pu&ograve; variare anche con la stessa query. Insieme dei candidati, grammatica e
- validatore ne delimitano la forma, non ne provano la correttezza.</li>
+ <li>Un piano può rispettare lo schema e scegliere una cartella sbagliata.
+ Il controllo dei percorsi resta necessario.</li>
  <li>I punteggi di ranking aiutano a scegliere fra candidati; non sono una prova
  oggettiva di qualit&agrave;.</li>
  <li>L'osservazione del turno e la sorgente originaria restano l'evidenza utile;

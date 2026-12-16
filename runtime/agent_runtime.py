@@ -6014,28 +6014,27 @@ def _run_engine(
     def _llm_call_wise(sys_msg, user_msg, *, max_tokens=2048, **kw):
         if _llm_state["failure_kind"]:
             return ""
+        from llm_invocation import SchemaResponseError
         try:
             from llm_router import LLMRouter
             from llm_workloads import tier_for
             tier = kw.get("tier_override") or tier_for("planner.deliberate")
-            # Inoltra la GBNF al provider: è un vincolo di output, non una
-            # policy di generazione. Thinking e sampling appartengono al tier.
-            # Senza la grammar il Proposer girerebbe non vincolato anche con
-            # METNOS_PROPOSER_GRAMMAR=1 → nomi tool allucinati (es. get_issues)
-            # fuori dal pool (bug 2/6/2026). chat() supporta grammar →
-            # payload['grammar'] a llama-server.
             provider = LLMRouter().provider(tier)
             ck = {
                 "max_tokens": max_tokens,
                 "request_timeout_s": _call_timeout(provider, ENGINE_WISE_LLM_TIMEOUT_S),
             }
-            if kw.get("grammar") is not None:
-                ck["grammar"] = kw["grammar"]
+            if kw.get("schema") is not None:
+                ck["schema"] = kw["schema"]
             if _site_invocation_url:
                 # The address is planner context, never part of the request.
                 sys_msg += "\n\n" + json.dumps({"site_invocation_url": _site_invocation_url})
             res = provider.chat(sys_msg, user_msg, **ck)
+            if "schema" in ck:
+                return res.value
             return (getattr(res, "text", res) or "").strip()
+        except SchemaResponseError:
+            raise
         except Exception as ex:
             log.warning("engine v2 _llm_call_wise: %r", ex)
             failure_kind = _llm_dependency_failure_kind(ex)
@@ -7142,7 +7141,7 @@ def _strato3_routing_changed(user_query: str, *, lang: str) -> bool:
 
     Decisione ESATTA, non un proxy: ricostruiamo la pipeline che il sistema
     proporrebbe ORA con le STESSE funzioni di produzione — `build_routing_pool`
-    + `get_proposer().propose()` (Mētis, grammar, verb_filter) — SENZA
+    + `get_proposer().propose()` (Mētis, schema, verb_filter) — SENZA
     eseguirla (propose() non ha effetti). Se la firma della pipeline proposta
     non e' fra quelle rifiutate, il routing e' cambiato → niente escalation.
     Determinismo §7.9: seed pinnato + affinity boost (§11) rendono il routing
@@ -7179,12 +7178,12 @@ def _strato3_routing_changed(user_query: str, *, lang: str) -> bool:
         def _wise(sys_msg, user_msg, *, max_tokens=2048, **kw):
             from llm_router import LLMRouter
             from llm_workloads import tier_for
-            ck = {"max_tokens": max_tokens}
-            if kw.get("grammar") is not None:
-                ck["grammar"] = kw["grammar"]
+            schema = kw.get("schema")
             res = LLMRouter().provider(
                 kw.get("tier_override") or tier_for("planner.deliberate")).chat(
-                sys_msg, user_msg, **ck)
+                sys_msg, user_msg, max_tokens=max_tokens, schema=schema)
+            if schema is not None:
+                return res.value
             return (getattr(res, "text", res) or "").strip()
 
         # La stessa superficie del proposer in dispatch, inclusi i builtin.
