@@ -19,8 +19,6 @@ from __future__ import annotations
 import os
 import shutil
 import sys
-import termios
-import tty
 from contextlib import contextmanager
 from typing import Iterable
 
@@ -212,6 +210,10 @@ def _select(question: str, options: list[str], default: str, label: str = "") ->
     escape = ""
     reply = None
     try:
+        # Only the arrow-key menu needs a POSIX terminal.
+        import termios
+        import tty
+
         fd = sys.stdin.fileno()
         original = termios.tcgetattr(fd)
         try:
