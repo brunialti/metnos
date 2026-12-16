@@ -895,6 +895,12 @@ def _ensure_registered() -> None:
         _registered_target, register_all, _all_seed_rows_ready)
 
 
+def catalog_revision() -> tuple | None:
+    """Take the first revision after any lazy registration of the parsers."""
+    _ensure_registered()
+    return _dl.catalog_revision()
+
+
 def surface_to_canonical(mapping: dict) -> dict[str, str]:
     return {
         str(surface).casefold(): str(canonical)

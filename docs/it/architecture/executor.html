@@ -984,6 +984,9 @@ contrario a richiesta (<code>keep</code>); ogni riga riporta le due date.
 l’ordinamento, il raggruppamento e la descrizione cercano il campo di quel ruolo.
 Se manca, la risposta indica il campo disponibile.</p>
 
+<p>Per leggere le date di un elenco, il server riusa i nomi dei mesi
+finché la lingua e il catalogo restano gli stessi. Se uno dei due cambia,
+la lettura successiva consulta di nuovo il catalogo.</p>
 <p>Nel filtro per data e nell'ordinamento, un campo dichiarato come data di un
 fatto gi&agrave; avvenuto si confronta con l'istante d'inizio della richiesta. La
 risposta indica in una riga quante date future o illeggibili sono rimaste

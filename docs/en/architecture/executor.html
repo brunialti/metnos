@@ -914,6 +914,9 @@ way round on request (<code>keep</code>); every row reports both dates.
 grouping and descriptions look for the field with that role. If it is absent,
 the response names the available field.</p>
 
+<p>When reading dates in a list, the server reuses the month names while
+the language and catalog stay the same. If either changes, the next read
+loads the month names from the catalog again.</p>
 <p>Date filters and sorting compare fields declared as dates of past events
 with the request's start time. A single line in the answer counts excluded
 future or unreadable dates and gives an example. Appointments and deadlines

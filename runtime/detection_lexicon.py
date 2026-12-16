@@ -269,6 +269,18 @@ def _sync_cache_data_version() -> int | None:
         return version
 
 
+@_synchronized
+def catalog_revision() -> tuple | None:
+    """Identify a reader's active catalog, including local and external writes."""
+    version = _sync_cache_data_version()
+    if version is None:
+        return None
+    connection = _open()
+    if connection.in_transaction:
+        return None  # A rollback need not move either counter.
+    return current_lang(), connection, version, connection.total_changes
+
+
 # --------------------------------------------------------------------------
 # Seed / registrazione
 # --------------------------------------------------------------------------

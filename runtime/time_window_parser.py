@@ -11,6 +11,7 @@ from __future__ import annotations
 import calendar
 import re
 from datetime import date, datetime, time, timedelta, timezone
+from threading import local
 from zoneinfo import ZoneInfo
 
 from dateutil.relativedelta import relativedelta
@@ -46,12 +47,24 @@ def calendar_date_bounds(year: int, month: int | None = None, day: int | None = 
     return date(year, 1, 1), date(year, 12, 31)
 
 
+_observed_months = local()
+
+
 def observed_month_names() -> dict[str, int]:
-    """Month names of the active catalog, for many normalizations at once."""
+    """Reuse the active months across rows, never across catalog revisions."""
+    revision = _parser_lex.catalog_revision()
+    cached = getattr(_observed_months, "snapshot", None)
+    if cached is not None and cached[0] == revision:
+        return cached[1].copy()
     lexicon = _parser_lex.load_family("time_resolver")
-    return ({str(form).casefold(): int(number)
+    if not lexicon:
+        return {}
+    names = {str(form).casefold(): int(number)
              for number, forms in lexicon["parser.time.month"].items()
-             for form in forms} if lexicon else {})
+             for form in forms}
+    if revision is not None and revision == _parser_lex.catalog_revision():
+        _observed_months.snapshot = revision, names
+    return names.copy()
 
 
 def first_observed_date(text, *, month_names: dict[str, int] | None = None) -> str | None:
