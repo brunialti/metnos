@@ -319,8 +319,8 @@ def _wait_for_http(port: int, *, timeout_s: int = 20) -> bool:
     deadline = time.time() + timeout_s
     url = f"http://127.0.0.1:{port}/agent/health"
     last_err = ""
-    with ui.progress() as p:
-        task = p.add_task(f"Probing {url}", total=timeout_s)
+    with ui.progress(download=False) as p:
+        task = p.add_task(i18n.t("p5_wait", seconds=timeout_s), total=None)
         while time.time() < deadline:
             try:
                 r = httpx.get(url, timeout=2.0)
@@ -343,7 +343,7 @@ def _wait_for_http(port: int, *, timeout_s: int = 20) -> bool:
 
 def _verify_managed(args: Any) -> dict[str, Any]:
     """The parent activated the signed topology; this phase only verifies it."""
-    ui.banner("Phase 5 — Systemd services", i18n.t("managed_health"))
+    ui.banner(i18n.t("p5_banner_title"), i18n.t("managed_health"), phase=5)
     profile = services.load()
     services.validate_choices(profile, args)
     phase2, phase4 = state.load(2), state.load(4)

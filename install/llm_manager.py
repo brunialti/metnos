@@ -190,9 +190,9 @@ def recommend(hw: dict) -> Plan:
     if chosen is None:
         plan.feasible = False
         plan.warnings.append(
-            f"Memoria insufficiente per un LLM locale (budget ~{budget} GB; "
-            f"il modello piu' piccolo richiede {CATALOG[-1]['min_budget_gb']} GB). "
-            "Usa il tier `frontier` (API cloud) o aggiungi RAM/VRAM.")
+            f"Insufficient memory for a local model. The budget is ~{budget} GB and "
+            f"the smallest model needs {CATALOG[-1]['min_budget_gb']} GB. "
+            "Add memory or configure an existing model server in services.toml.")
         return plan
 
     plan.model_key = chosen["key"]
@@ -207,16 +207,16 @@ def recommend(hw: dict) -> Plan:
 
     if accel == "cpu":
         plan.warnings.append(
-            "Nessun acceleratore GPU rilevato: l'inferenza girera' su CPU "
-            "(lenta). Per un assistente usabile e' raccomandata una GPU/APU.")
+            "No GPU detected. Running on the CPU can be slow. "
+            "Consider using an existing model server.")
     if not chosen["wise_capable"]:
         plan.warnings.append(
-            f"{chosen['label']} non supera il quality-floor del tier `wise`: "
-            "la pianificazione complessa sara' meno affidabile. Aggiungi memoria "
-            "per un modello >=32B, o usa `frontier` per workload deliberativi.")
+            f"{chosen['label']} falls below the quality threshold for complex planning. "
+            "For better results, use a larger model "
+            "(32B or above) on a machine with more memory.")
     if budget < 8:
         plan.warnings.append(
-            f"Budget memoria molto basso (~{budget} GB): qualita'/contesto ridotti.")
+            f"Low memory budget (~{budget} GB). Expect reduced quality and context.")
     return plan
 
 
@@ -353,7 +353,7 @@ def _safe_extract(arc: Path, dest: Path) -> bool:
                 for n in z.namelist():
                     tgt = (dest / n).resolve()
                     if not str(tgt).startswith(str(dest) + os.sep) and tgt != dest:
-                        print(f"    ✗ membro zip ostile: {n}"); return False
+                        print(f"    ✗ unsafe ZIP entry: {n}"); return False
                 z.extractall(dest)
         else:
             import tarfile
@@ -371,15 +371,15 @@ def _safe_extract(arc: Path, dest: Path) -> bool:
                     for m in t.getmembers():
                         tgt = (dest / m.name).resolve()
                         if not str(tgt).startswith(str(dest) + os.sep) and tgt != dest:
-                            print(f"    ✗ membro tar ostile: {m.name}"); return False
+                            print(f"    ✗ unsafe tar entry: {m.name}"); return False
                         if m.issym() or m.islnk():
                             lt = ((dest / m.name).parent / m.linkname).resolve()
                             if not str(lt).startswith(str(dest) + os.sep):
-                                print(f"    ✗ link tar ostile: {m.name}"); return False
+                                print(f"    ✗ unsafe tar link: {m.name}"); return False
                     t.extractall(dest)
         return True
     except Exception as e:  # noqa: BLE001
-        print(f"    estrazione fallita: {e}")
+        print(f"    extraction failed: {e}")
         return False
 
 
@@ -407,8 +407,8 @@ def _pick_llama_asset(assets: list, backend: str) -> dict | None:
     incompleto (rocminfo presente ma librocblas assente) → si preferisce
     l'asset Vulkan, che accelera davvero sulle stesse GPU AMD."""
     if backend == "rocm" and not _rocm_runtime_complete():
-        print("    ! runtime ROCm incompleto (rocminfo c'e', librocblas no): "
-              "il build HIP ricadrebbe su CPU in silenzio → uso l'asset Vulkan.")
+        print("    ! Incomplete ROCm runtime (missing librocblas). "
+              "Using Vulkan to avoid silently falling back to the CPU.")
         backend = "vulkan"
     cand = [a for a in assets
             if _re.search(r"(ubuntu|linux)", a["name"], _re.I)
@@ -464,8 +464,8 @@ def _ensure_completion_bin(root: Path) -> Path | None:
         comp.chmod(0o755)
         print(f"    llama-completion: {comp}")
         return comp
-    print("    ! llama-completion assente dall'archivio (release vecchia?): "
-          "il describe deterministico usera' il fallback HTTP "
+    print("    ! llama-completion is missing from the archive. "
+          "Image descriptions will use HTTP "
           "(meta.deterministic=false).")
     return None
 
@@ -478,7 +478,7 @@ def acquire_llama(backend: str, dest: Path) -> Path | None:
     """
     existing = _find_llama_server(dest)
     if existing:
-        print(f"    llama-server già presente: {existing}")
+        print(f"    Reusing llama-server: {existing}")
         _ensure_completion_bin(dest)   # idempotente: chmod su re-run
         return existing
     # Pin del tag release (riproducibilità + verificabilità). Default = tag
@@ -487,21 +487,21 @@ def acquire_llama(backend: str, dest: Path) -> Path | None:
     tag = os.environ.get("METNOS_LLAMA_TAG", "").strip() or _LLAMA_TAG_DEFAULT
     if tag.lower() == "latest":
         api = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-        print("    ! release NON pinnata (latest, opt-out esplicito): "
-              "build non riproducibile.")
+        print("    ! Unpinned release (latest). "
+              "The build is not reproducible.")
     else:
         api = f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{tag}"
         _src = "env" if os.environ.get("METNOS_LLAMA_TAG", "").strip() else "default"
-        print(f"    release pinnata: {tag} ({_src})")
+        print(f"    Pinned release: {tag} ({_src})")
     try:
         rel = _http_json(api)
     except Exception as e:  # noqa: BLE001
-        print(f"    release API fallita: {e}")
+        print(f"    Release API failed: {e}")
         return None
     asset = _pick_llama_asset(rel.get("assets", []), backend)
     if not asset:
-        print(f"    nessun asset prebuilt per backend '{backend}' "
-              "(fallback: build da sorgente con cmake — non automatizzato qui).")
+        print(f"    No prebuilt package for '{backend}'. "
+              "A manual build with CMake is required.")
         return None
     print(f"    asset: {asset['name']} ({asset.get('size',0)//(1024*1024)} MB)")
     dest.mkdir(parents=True, exist_ok=True)
@@ -537,17 +537,17 @@ def download_model(hf_repo: str, hf_file: str, dest: Path,
         # Verifica-on-reuse per hash, non per dimensione (L5): un file corrotto
         # della stessa dimensione NON deve essere accettato.
         if exp and _sha256_file(dest).lower() != exp.lower():
-            print("    modello esistente con hash errato → ri-scarico")
+            print("    Model checksum mismatch. Downloading again.")
             dest.unlink(missing_ok=True)
         else:
-            print(f"    modello già presente{' (sha verificato)' if exp else ''}: {dest}")
+            print(f"    Reusing model{' (checksum verified)' if exp else ''}: {dest}")
             return True
     if revision in (None, "", "main"):
-        print("    ! GGUF NON pinnato (revision=main): ref mobile, build non "
-              "riproducibile (pin hf_revision al commit-sha).")
+        print("    ! Unpinned GGUF file (revision=main). For reproducible builds, "
+              "set hf_revision to a commit hash.")
     _rev = revision if revision not in (None, "") else "main"
     url = f"https://huggingface.co/{hf_repo}/resolve/{_rev}/{hf_file}?download=true"
-    print(f"    scarico {hf_repo}/{hf_file} @ {_rev[:12]} …")
+    print(f"    Downloading {hf_repo}/{hf_file} @ {_rev[:12]} …")
     return _download(url, dest, attempts=6, expected_sha256=exp)
 
 
@@ -600,8 +600,8 @@ def install_user_unit(unit_src: Path, *, endpoint: str,
     out = {"installed": False, "enabled": False, "started": False,
            "healthy": False, "reason": ""}
     if not shutil.which("systemctl"):
-        out["reason"] = ("systemctl assente (no systemd): avvia il server a "
-                         f"mano (ExecStart in {unit_src})")
+        out["reason"] = ("No systemctl. Start the server manually "
+                         f"(ExecStart in {unit_src})")
         return out
     dest = _user_unit_dir() / unit_src.name
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -609,8 +609,8 @@ def install_user_unit(unit_src: Path, *, endpoint: str,
     out["installed"] = True
     if _endpoint_health(endpoint):
         out["healthy"] = True
-        out["reason"] = (f"endpoint gia' attivo su {endpoint}: non avvio un "
-                         "secondo server (unit installata per i prossimi boot)")
+        out["reason"] = (f"Already running at {endpoint}. No second server started. "
+                         "Service installed for future boots.")
         return out
     try:
         subprocess.run(["systemctl", "--user", "daemon-reload"],
@@ -619,10 +619,10 @@ def install_user_unit(unit_src: Path, *, endpoint: str,
             ["systemctl", "--user", "enable", "--now", dest.name],
             capture_output=True, text=True, timeout=60)
     except (subprocess.SubprocessError, OSError) as e:
-        out["reason"] = f"systemctl --user fallito: {e}"
+        out["reason"] = f"systemctl --user failed: {e}"
         return out
     if r.returncode != 0:
-        out["reason"] = ("enable --now fallito: "
+        out["reason"] = ("enable --now failed: "
                          + (r.stderr or "").strip()[:200])
         return out
     out["enabled"] = True
@@ -635,9 +635,9 @@ def install_user_unit(unit_src: Path, *, endpoint: str,
             out["healthy"] = True
             return out
         _t.sleep(3)
-    out["reason"] = (f"servizio avviato ma {endpoint}/health non risponde "
-                     f"entro {wait_s}s (modello in caricamento? "
-                     "`systemctl --user status metnos-llm`)")
+    out["reason"] = (f"Service started. No response from {endpoint}/health "
+                     f"after {wait_s}s. The model may still be loading. Check "
+                     "`systemctl --user status metnos-llm`.")
     return out
 
 
@@ -679,7 +679,7 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
         print(("  [dry-run] " if dry_run else "  ") + msg)
 
     if not plan.feasible:
-        print("Piano NON fattibile su questo hardware:")
+        print("This hardware cannot run the selected model.")
         for w in plan.warnings:
             print("  ! " + w)
         out["feasible"] = False
@@ -690,7 +690,7 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
     model_file = models / plan.hf_file
     tiers = _tiers_toml_path()
 
-    print(f"\nPiano: {plan.model_label}  (backend: {plan.backend}, "
+    print(f"\nModel: {plan.model_label}  (backend: {plan.backend}, "
           f"budget ~{plan.budget_gb} GB, wise-capable: {plan.wise_ok})")
     for w in plan.warnings:
         print("  ! " + w)
@@ -698,22 +698,22 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
 
     # 1) llama.cpp (prebuilt preferito; build come fallback)
     _ltag = os.environ.get("METNOS_LLAMA_TAG", "").strip() or _LLAMA_TAG_DEFAULT
-    emit(f"Procurare llama-server per backend '{plan.backend}' in {llama} "
-         f"(prebuilt ggml-org/llama.cpp release {_ltag}; fallback: build con cmake)")
+    emit(f"Get llama-server for '{plan.backend}' in {llama} "
+         f"(prebuilt ggml-org/llama.cpp release {_ltag}; manual fallback with CMake)")
     # 2) modello GGUF
     _pin = ("pin " + plan.hf_revision[:12]
-            if plan.hf_revision not in (None, "", "main") else "main MOBILE")
-    emit(f"Scaricare {plan.hf_repo}/{plan.hf_file} (~{_q4_gb(plan)} GB, {_pin}) "
+            if plan.hf_revision not in (None, "", "main") else "unpinned main")
+    emit(f"Download {plan.hf_repo}/{plan.hf_file} (~{_q4_gb(plan)} GB, {_pin}) "
          f"in {model_file}  [huggingface]")
     # 3) tiers config
-    emit(f"Scrivere {tiers} (tier locali → llamacpp {model_file.name} "
+    emit(f"Write {tiers} (local tiers → llamacpp {model_file.name} "
          f"@ {plan.endpoint})")
     # 4) servizio
-    emit(f"{'Installare+abilitare+avviare' if activate else 'Predisporre'} "
-         f"llama-server su {plan.endpoint}")
+    emit(f"{'Install, enable and start' if activate else 'Prepare'} "
+         f"llama-server at {plan.endpoint}")
     # 5) verifica
     if activate:
-        emit(f"Health-ping {plan.endpoint}/health + completion di prova")
+        emit(f"Health-ping {plan.endpoint}/health + test completion")
 
     if dry_run:
         out["feasible"] = True
@@ -721,7 +721,7 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
 
     # --- esecuzione reale (best-effort; richiede rete + spazio) ---
     if not assume_yes:
-        print("\n(usa --yes per eseguire davvero; senza, mi fermo qui)")
+        print("\n(Use --yes to run this plan.)")
         out["executed"] = False
         return out
 
@@ -735,17 +735,17 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
     comp = find_completion_bin()
     out["llama_completion"] = str(comp) if comp else None
     if not binp:
-        print("  ✗ llama-server non acquisito (fallback build da sorgente, "
-              "fuori scope). Mi fermo prima del modello.")
+        print("  ✗ Could not obtain llama-server. "
+              "Stopping before the model download.")
         out["ok"] = False
         return out
     print(f"  ✓ {binp}")
 
     # 2) modello GGUF
-    print("[2/5] modello")
+    print("[2/5] Model")
     if not download_model(plan.hf_repo, plan.hf_file, model_file,
                           revision=plan.hf_revision):
-        print("  ✗ download modello fallito.")
+        print("  ✗ Model download failed.")
         out["ok"] = False
         return out
     print(f"  ✓ {model_file} ({model_file.stat().st_size // (1024*1024)} MB)")
@@ -759,7 +759,7 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
 
     # 4) systemd USER unit: installata+abilitata+AVVIATA (managed install =
     #    server in esercizio al 1° turno, non solo file scritto).
-    print("[4/5] servizio (systemd user unit)")
+    print("[4/5] Preparing the service configuration")
     ngl = 0 if plan.backend == "cpu" else 999
     unit = llama.parent / "metnos-llm.service"
     _write_systemd_unit(binp, model_file, plan.endpoint, ngl, unit)
@@ -779,28 +779,28 @@ def provision(plan: Plan, *, dry_run: bool = True, assume_yes: bool = False,
     svc = install_user_unit(unit, endpoint=plan.endpoint, wait_s=wait_s)
     out["service"] = svc
     if svc["healthy"]:
-        print(f"  ✓ llama-server in salute su {plan.endpoint}"
+        print(f"  ✓ llama-server is ready at {plan.endpoint}"
               + (f" ({svc['reason']})" if svc["reason"] else ""))
     else:
-        print(f"  ! servizio NON in salute: {svc['reason']}")
-        print("    riprova: systemctl --user enable --now metnos-llm")
+        print(f"  ! Service health check failed: {svc['reason']}")
+        print("    Retry: systemctl --user enable --now metnos-llm")
 
     # 5) verifica
-    print("[5/5] verifica")
+    print("[5/5] Checking the server")
     if svc["healthy"]:
         out["health"] = True
-        print("  ✓ /health risponde sull'endpoint dei tier")
+        print("  ✓ Model endpoint responded to /health")
     else:
         # Fallback: il MECCANISMO viene comunque verificato con un processo
         # breve su porta di prova CPU (non contende la GPU); esito onesto,
         # distinto dallo stato del servizio (out["service"]).
-        print("  health-check di meccanismo (CPU, porta 8084)")
+        print("  Testing on CPU, port 8084")
         healthy = health_check(binp, model_file, port=8084, ngl=0,
                                timeout_s=90)
         out["health"] = healthy
-        print("  ✓ llama-server risponde a /health (porta di prova)" if healthy
-              else "  ! health-check non superato in tempo (modello grande su "
-                   "CPU? il servizio reale usa la GPU).")
+        print("  ✓ llama-server responded to /health on the test port" if healthy
+              else "  ! Health check timed out. A large model can take "
+                   "longer to load on the test CPU.")
     out["ok"] = bool(binp) and model_file.exists()
     return out
 
@@ -816,7 +816,7 @@ def _q4_gb(plan: Plan) -> int:
 # CLI
 # ---------------------------------------------------------------------------
 def main() -> int:
-    p = argparse.ArgumentParser(description="Smart managed LLM install per Metnos")
+    p = argparse.ArgumentParser(description="Set up a language model for Metnos")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("detect")
     pr = sub.add_parser("recommend")
@@ -828,8 +828,8 @@ def main() -> int:
     pp.add_argument("--dry-run", action="store_true")
     pp.add_argument("--yes", action="store_true")
     pp.add_argument("--test", action="store_true",
-                    help="verifica il meccanismo con un modello TINY su CPU "
-                         "(non scarica il modello grande, non tocca la GPU)")
+                    help="Test a tiny model on the CPU "
+                         "without downloading the full model or using the GPU.")
     args = p.parse_args()
 
     if args.cmd == "detect":

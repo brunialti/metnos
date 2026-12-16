@@ -4,7 +4,7 @@ The working reference of the installer. Read it before changing anything under `
 update it in the same change when a contract changes. It says what is true now, not how we got
 here.
 
-- To install: [INSTALL.md](INSTALL.md).
+- To install: [Installation guide](README.md).
 - To reuse services you already run: [SERVICES.md](SERVICES.md).
 - Packages, models, units and files: [`manifest.toml`](manifest.toml).
 
@@ -25,7 +25,9 @@ It builds a complete working instance: service account, signed release, fresh si
 authorities, models, companions, system services and a first-access link.
 
 ```bash
-bash install/bootstrap.sh --check   # prerequisites only
+bash install/bootstrap.sh --help    # no setup
+bash install/bootstrap.sh --packages  # Ubuntu all-local list, no changes
+bash install/bootstrap.sh --check   # prerequisites only, may prepare .venv
 bash install/bootstrap.sh           # install, or resume an interrupted install
 ```
 
@@ -35,7 +37,7 @@ What happens, in order:
 
 1. `bootstrap.sh` finds the source tree, creates or reuses `.venv` in it and installs the
    dependencies of `requirements-linux-x86_64.lock`.
-2. `python -m install` reads the optional service profile, asks the language, shows the safety
+2. `python -m install` reads the optional service profile, asks for the app language, shows the safety
    notice and asks for confirmation.
 3. `managed_install.py` asks for administrator access. As root it copies the source to a
    temporary read-only place and builds the managed Python.
@@ -50,8 +52,8 @@ What happens, in order:
 | Option | Effect |
 |---|---|
 | `--check` | Pre-flight only. Through `bootstrap.sh` it may still create or update `.venv`. The read-only form is `./.venv/bin/python -m install --check`: it creates no data, configuration, credentials, state or markers. |
-| `--yes` | Accepts later non-sensitive defaults. It never accepts the safety notice, never invents or copies credentials, never opts into a paid model. |
-| `--force` | Continues past non-fatal warnings. It cannot bypass the platform, the lock or a failed import. |
+| `--yes` | Accepts later non-sensitive defaults. It never accepts the safety notice, never invents or copies credentials, never opts into a paid model. An existing explicit choice in services.toml still applies. |
+| `--force` | Allows some phase 1 errors. Fix them before proceeding. It cannot bypass the platform, the lock or a failed import. |
 | `--force-phase N` | Repeats phase N (0 shows the safety notice again). |
 | `--only-phase N` | Runs phase N alone. Earlier phases must be complete. |
 | `--skip` | Refused. Declare an existing service in `services.toml` instead. |
@@ -64,10 +66,11 @@ Run the orchestrator directly only with the installation environment:
 - Internet access, Git, at least 8 GB free besides the chosen models. A GPU is optional.
 - The system packages of `manifest.toml`, table `[system_packages]`: `debian` always,
   `ubuntu_24_04_all_local` when every companion is local. Ubuntu 24.04 is the reference;
-  INSTALL.md has the install command.
+  README.md has the install command.
 - `polkitd`, even when every companion is remote.
 - systemd in one of the exact versions of `SUPPORTED_SYSTEMD_VERSIONS`
-  (`runtime/executor_birth_admin_preflight.py`): today `255.4-1ubuntu8.17` and `255.4-1ubuntu8.18`.
+  in [the runtime allowlist](../runtime/executor_birth_admin_preflight.py). The check reads
+  the running manager’s version and uses the same parser as the administrative step.
 - Browser binaries and native libraries: separate prerequisites, not brought by the Python lock.
 
 The administrative step stops if one of these programs is missing:
@@ -86,9 +89,14 @@ The administrative step stops if one of these programs is missing:
 | 1 | Bootstrap | Verifies the installed dependency lock, the required imports and the service-account directories. |
 | 2 | Infrastructure | Downloads and verifies BGE-M3. Prepares every local companion that `services.toml` does not replace. Starts no service. |
 | 3 | Metnos source | Verifies the installed initial catalog through the ordinary loader. Seeds stores and translations, signs the language request, compiles and verifies Tutor. |
-| 4 | Sensitive data | Creates the administrator key. Collects optional credentials into the encrypted store. |
+| 4 | Sensitive data | Creates the administrator key. Offers encrypted account setup as an opt-in group. A selected paid provider gets its own question. |
 | 5 | System services | Root has run the transition; the phase checks HTTP and the selected services. |
-| 6 | First boot | Selects capabilities, prints a one-use first-access link (15 minutes) and the detected addresses, saves the summary. |
+| 6 | First boot | Offers suggested capabilities or individual review before printing a one-use first-access link (15 minutes) and the detected addresses. Saves a summary without phase notes or sign-in tokens. |
+
+The installed service keeps one empty receipt under `$METNOS_USER_STATE/onboard/`
+for each successful first sign-in. It stores a digest as the filename, never the
+link. Keep the directory private and intact across service restarts. If a valid
+new link fails, check that the service account can write its private state.
 
 - Phase markers under `$METNOS_USER_STATE/install/` allow a resume. They are **not** security
   evidence: every continuation authenticates source, release and transition again. A failed
@@ -152,7 +160,7 @@ The administrative step stops if one of these programs is missing:
 
 ### 5.2 Consent and language
 
-- The safety notice always needs interactive acceptance.
+- The installer and safety notice are in English for every app language. The notice always needs interactive acceptance.
 - The accepted choice records the instance language, an optional requested language and the
   localization state. Phase 3 signs them with the installation author key and writes the file
   atomically. The same choice and corpus version leave it byte for byte unchanged.
@@ -337,7 +345,7 @@ The root-owned launcher `metnos-synth-review` signs generated executors. It runs
   the same location. Changing code does not move models.
 - The reCAPTCHA tile classifier (`captcha_grid_classifier`) is optional. Phase 2 asks, default
   no; `--yes` leaves it out; the release never ships it. Without it only the automatic answer
-  to 3x3 image grids is off: they go to the person. Source and license are in INSTALL.md.
+  to 3x3 image grids is off: they go to the person. Source and license are in README.md.
 
 Local vision on a signed installation reads its paths from `/etc/metnos/vlm-startup.toml`. The
 installer writes it from the verified asset paths; an administrator may also place it:
@@ -490,7 +498,13 @@ nightly_enabled = false
 
 - The managed listener is `0.0.0.0:8770`: the server itself and the trusted private LAN. HTTP
   is unencrypted. Never describe it as safe for router port forwarding or Internet exposure.
-- The public installer installs, owns and documents no remote-access service.
+- Use arrow keys or typed answers in the public menus. Use line prompts for the
+  notice, secrets and free text. NO_COLOR and TERM=dumb select the static display.
+  Redirected output must contain no animation. Verify the menu at 48 columns.
+- Setup needs only an interactive terminal. Do not start a graphical browser or require a
+  display. Keep each one-time link on one logical line, including in a narrow SSH session.
+  The [SSH example](README.md#first-access-over-ssh) uses an existing SSH connection.
+  The installer does not install or configure a remote-access service.
 
 ## 6. Administrative commands after installation
 
@@ -579,7 +593,9 @@ Frozen plans, transaction receipts and unknown history entries still stop the hi
 installation is complete only when a harmless natural-language request goes through the chat
 and returns a normal answer.
 
-Quick checks, always with the Metnos environment:
+From a public clone, use `bash install/bootstrap.sh --check` and follow the
+[portable verification instructions](../tests/portable/README.md). The following
+maintainer checks use the development checkout and its Metnos environment:
 
 ```bash
 ./.venv/bin/python -m pytest \

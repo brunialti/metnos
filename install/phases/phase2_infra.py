@@ -144,17 +144,6 @@ def _offer_captcha_grid(args: Any) -> str:
 
 # ─── LLM tier configuration (tier-based; provisioning via llm_manager) ──
 
-def _print_tuning_warning() -> None:
-    ui.console().print()
-    ui.console().print(
-        "  [bold yellow]Tuning notice[/bold yellow]\n"
-        "  [yellow]The default tier configuration has been tested end-to-end.[/yellow]\n"
-        "  [yellow]Alternative models work — but their effects are not predicted.[/yellow]\n"
-        "  [dim]Use the defaults first. Swap one tier at a time afterwards via[/dim]\n"
-        "  [dim]~/.config/metnos/llm_tiers.toml. Canonical defaults: runtime/llm_router.py::DEFAULT_TIERS.[/dim]"
-    )
-
-
 def _endpoint_alive(endpoint: str, *, timeout: float = 2.0) -> bool:
     """True only if a REAL OpenAI-compatible LLM server answers there.
 
@@ -200,15 +189,7 @@ def _write_tiers_toml(*, local_endpoint: str, local_model: str | None,
 
 def _configure_llm_tiers(args: Any) -> dict[str, Any]:
     """Configure the local logical tiers. Returns notes for the phase sentinel."""
-    _print_tuning_warning()
     endpoint = os.environ.get("METNOS_LLM_ENDPOINT", llm_manager.DEFAULT_ENDPOINT)
-
-    ui.console().print()
-    ui.console().print(
-        "  [bold]Local tiers[/bold] · fast / middle / wise / creative")
-    ui.console().print(
-        "  [dim]One llama-server may serve all three; fast has micro, procedural and fidelity defaults.[/dim]")
-    ui.console().print("  [dim]Concrete bindings and defaults: runtime/llm_router.py::DEFAULT_TIERS.[/dim]")
 
     # Reuse is explicit in services.toml, never inferred from an open port.
     if _endpoint_alive(endpoint):
@@ -218,14 +199,13 @@ def _configure_llm_tiers(args: Any) -> dict[str, Any]:
     hw = llm_manager.detect_hardware()
     plan = llm_manager.recommend(hw)
     plan.endpoint = endpoint
-    ui.console().print()
-    ui.console().print(f"  [bold]Recommended local model[/bold]: {plan.model_label or '(none feasible)'} "
-                       f"[dim](backend {plan.backend}, memory budget ~{plan.budget_gb} GB, "
-                       f"wise-capable: {plan.wise_ok})[/dim]")
-    for w in plan.warnings:
-        ui.warn(w)
-
-    if not plan.feasible:
+    if plan.feasible:
+        ui.step(i18n.t("p2_model", model=plan.model_label, backend=plan.backend,
+                       budget=plan.budget_gb))
+        ui.info(i18n.t("p2_model_tip"))
+    else:
+        for warning in plan.warnings:
+            ui.warn(warning)
         raise ValueError(i18n.t("services_local_llm_failed"))
 
     res = llm_manager.provision(plan, dry_run=False, assume_yes=True, activate=False)
@@ -233,7 +213,7 @@ def _configure_llm_tiers(args: Any) -> dict[str, Any]:
         svc = res.get("service") or {}
         if not svc.get("prepared"):
             raise ValueError(i18n.t("services_local_llm_failed"))
-        ui.ok("local LLM prepared — activation and health verification deferred")
+        ui.ok(i18n.t("p2_prepared"))
         return {"llm_local": "prepared", "llm_endpoint": endpoint,
                 "llm_model": plan.model_label,
                 "llm_service_healthy": False,
@@ -290,17 +270,15 @@ def run(args: Any) -> dict[str, Any]:
     services.validate_units(profile)
     models = services.probe(profile)
     notes: dict[str, Any] = {"services_profile": services.fingerprint(profile)}
-    ui.banner("Phase 2 — Infrastructure", "Embedder + LLM tier configuration + optional services")
+    ui.banner(i18n.t("p2_banner_title"), i18n.t("p2_banner_subtitle"), phase=2)
 
     # 1. BGE-M3 — mandatory. A failure here ABORTS the phase (§2.8: no
     #    silent half-install — the runtime cannot embed without it).
-    ui.step("Installing BGE-M3 ONNX embedder (mandatory, ~560 MB)")
+    ui.step(i18n.t("p2_step_bge"))
     bge = _bge_m3()
     failed = [a.name for a in bge.assets if not fetch(a)]
     if failed:
-        ui.fail("BGE-M3 install failed (" + ", ".join(failed) + "). Metnos cannot "
-                "function without the embedder. Fix the network and re-run "
-                "`python -m install --force-phase 2`.", exit_code=2)
+        ui.fail(i18n.t("p2_bge_failed", failed=", ".join(failed)), exit_code=2)
     notes["bge_m3"] = "installed"
 
     # 2. LLM tiers (tier-based; provisioning delegated to llm_manager)

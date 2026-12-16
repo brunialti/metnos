@@ -369,6 +369,11 @@ own management and receive no local units. After phase 2 the profile remains
 unchanged during resumption; changing it on an installed instance requires
 an administrative update and a restart window. Completed-phase records do
 not replace authority checks. This path does not support <code>--skip</code>.</p>
+<p>The installer stays in English when you choose the app language. Before
+sudo, review which services will be reused. <code>bash install/bootstrap.sh --check</code>
+tests the running systemd version and the configured services. The progress bar
+counts saved phases. Repeating phase 6 renews the first sign-in link without
+changing your choice of skills.</p>
 <p>The service catalog also covers the managed installer entrypoint. On
 first preparation, the store owner creates missing directories after checking
 their path; symbolic links are not accepted as store directories.</p>

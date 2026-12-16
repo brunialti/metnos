@@ -40,11 +40,12 @@ for arg in "$@"; do
         --dry-run) DRY_RUN=1 ;;
         siglip|face|captcha-grid) TARGETS+=("$arg") ;;
         -h|--help)
-            sed -n '2,30p' "$0"
+            echo "Usage: bash install/download_models.sh [--dry-run] [siglip|face|captcha-grid ...]"
+            echo "Defaults to siglip and face. The image-grid classifier is optional."
             exit 0
             ;;
         *)
-            echo "Argomento sconosciuto: $arg" >&2
+            echo "Unknown argument: $arg" >&2
             exit 1
             ;;
     esac
@@ -96,15 +97,15 @@ fetch() {
                 log "skip $dest (sha256 ok)"
                 return 0
             else
-                log "sha256 mismatch su $dest, ridownload"
+                log "SHA-256 mismatch for $dest, retrying download"
                 run_or_print rm -f "$dest"
             fi
         else
-            log "skip $dest (gia' presente, sha256 TBD)"
+            log "skip $dest (already present, SHA-256 pending)"
             local actual
             [[ $DRY_RUN -eq 0 ]] && {
                 actual=$(sha256sum "$dest" | awk '{print $1}')
-                log "  sha256 osservato = $actual  (incolla nel manifest)"
+                log "  Computed SHA-256 = $actual"
             }
             return 0
         fi
@@ -114,10 +115,10 @@ fetch() {
     # questi blob vengono eseguiti/firmati, un MITM su http sarebbe RCE.
     case "$url" in
         https://*) : ;;
-        *) err "URL non-https rifiutato (integrità non garantibile): $url"; return 1 ;;
+        *) err "HTTPS is required: $url"; return 1 ;;
     esac
     if [[ -z "$expected_sha" || "$expected_sha" == "<TBD-on-download>" || "$expected_sha" == "<TBD-on-extract>" ]]; then
-        log "  ! nessun sha256 atteso per $dest — integrità NON verificata (TOFU)"
+        log "  ! No expected SHA-256 for $dest. Integrity NOT verified (TOFU)."
     fi
     log "GET $url → $dest"
     run_or_print curl -fL --proto '=https' --proto-redir '=https' \
@@ -129,9 +130,9 @@ fetch() {
         actual=$(sha256sum "$dest" | awk '{print $1}')
         log "  sha256 = $actual"
         if [[ -n "$expected_sha" && "$expected_sha" != "<TBD-on-download>" && "$actual" != "$expected_sha" ]]; then
-            err "sha256 mismatch su $dest"
-            err "  atteso : $expected_sha"
-            err "  ottenuto: $actual"
+            err "SHA-256 mismatch for $dest"
+            err "  expected: $expected_sha"
+            err "  received: $actual"
             return 1
         fi
     fi
@@ -169,12 +170,12 @@ download_face() {
     fetch "$zip_url" "$zip_dest" "<TBD-on-download>"
 
     if [[ ! -f "$FACE_DIR/det_10g.onnx" || ! -f "$FACE_DIR/w600k_r50.onnx" ]]; then
-        log "unzip $zip_dest → $FACE_DIR (selettivo: det_10g, w600k_r50)"
+        log "unzip $zip_dest → $FACE_DIR (only det_10g, w600k_r50)"
         # Estrazione selettiva per NOME esatto (basename) in -d FACE_DIR:
         # niente path-traversal possibile (entry arbitrarie ignorate).
         run_or_print unzip -o -j "$zip_dest" det_10g.onnx w600k_r50.onnx -d "$FACE_DIR"
     else
-        log "skip unzip (det_10g.onnx + w600k_r50.onnx gia' presenti)"
+        log "skip unzip (det_10g.onnx + w600k_r50.onnx already present)"
     fi
 
     if [[ $DRY_RUN -eq 0 ]]; then
@@ -213,4 +214,4 @@ for t in "${TARGETS[@]}"; do
     esac
 done
 
-log "DONE. Aggiorna /opt/metnos/install/manifest.toml con gli sha256 stampati."
+log "Done."

@@ -21,7 +21,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ui
+from . import i18n, ui
 
 
 @dataclass
@@ -161,7 +161,7 @@ def check_vram(min_free_gb: int = 4) -> CheckResult:
                     label = ", ".join(names) or "NVIDIA GPU"
                     hint = "" if free_gb >= min_free_gb else (
                         f" — below ~{min_free_gb} GB, a local GPU LLM may not fit "
-                        "(CPU or frontier API will be used instead)")
+                        "(consider a smaller local model or an existing model server)")
                     return CheckResult(
                         "VRAM", True,
                         f"{free_gb} GB free on {label}{hint}",
@@ -185,7 +185,7 @@ def check_vram(min_free_gb: int = 4) -> CheckResult:
                         free_gb = max(nums) // (1024 ** 3)
                         hint = "" if free_gb >= min_free_gb else (
                             f" — below ~{min_free_gb} GB, a local GPU LLM may not fit "
-                            "(CPU or frontier API will be used instead)")
+                            "(consider a smaller local model or an existing model server)")
                         return CheckResult(
                             "VRAM", True,
                             f"{free_gb} GB free on AMD GPU{hint}",
@@ -208,7 +208,7 @@ def check_vram(min_free_gb: int = 4) -> CheckResult:
 
     return CheckResult(
         "VRAM", True,
-        "no GPU detected — Metnos will use CPU or the frontier API (a local GPU is optional)",
+        "no GPU detected — consider an existing model server in services.toml",
         fatal=False,
     )
 
@@ -266,7 +266,38 @@ def check_git() -> CheckResult:
     )
 
 
-def run_all(min_disk_gb: int = 8, min_ram_gb: int = 8, min_vram_gb: int = 4) -> bool:
+def missing_programs(profile: dict) -> list[str]:
+    """The same paths are checked again by the administrator before setup."""
+    required = ["/usr/bin/python3.12", "/usr/bin/openssl", "/usr/bin/systemctl",
+                "/usr/bin/systemd-analyze", "/usr/lib/polkit-1/polkitd"]
+    if "playwright" not in profile:
+        required.append("/usr/bin/Xvfb")
+    if "searxng" not in profile:
+        required.append("/usr/bin/git")
+    if "photon" not in profile:
+        required.extend(("/usr/bin/java", "/usr/bin/unzstd"))
+    return [path for path in required if not Path(path).is_file()]
+
+
+def check_systemd() -> CheckResult:
+    """Query the running manager using the signed release's version contract."""
+    from runtime import executor_birth_admin_preflight as contract
+    command = contract.systemctl_show_argv_v1("/usr/bin/systemctl", None, ("Version",))
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return CheckResult("systemd", False, i18n.t("systemd_missing"))
+    try:
+        version = contract.parse_systemd_manager_version_v1(result.stdout)
+    except contract.PreflightError:
+        detected = result.stdout.decode(errors="replace").strip().removeprefix("Version=")
+        return CheckResult("systemd", False, i18n.t(
+            "systemd_version", detected=detected, versions=", ".join(contract.SUPPORTED_SYSTEMD_VERSIONS)))
+    return CheckResult("systemd", True, version)
+
+
+def run_all(min_disk_gb: int = 8, min_ram_gb: int = 8, min_vram_gb: int = 4,
+            *, profile: dict | None = None) -> bool:
     """Run all pre-flight checks. Print results. Return True if all fatal pass."""
     checks = [
         check_python(),
@@ -277,14 +308,11 @@ def run_all(min_disk_gb: int = 8, min_ram_gb: int = 8, min_vram_gb: int = 4) -> 
         check_network(),
         check_git(),
     ]
-    any_fatal_fail = False
-    for c in checks:
-        if c.ok:
-            ui.ok(f"{c.name}: {c.detail}")
-        else:
-            if c.fatal:
-                ui.warn(f"{c.name}: {c.detail} [fatal]")
-                any_fatal_fail = True
-            else:
-                ui.warn(f"{c.name}: {c.detail} [non-fatal, continuing]")
-    return not any_fatal_fail
+    if profile is not None:
+        missing = missing_programs(profile)
+        checks.append(CheckResult(i18n.t("programs"), not missing,
+                                  i18n.t("managed_prerequisites", paths=", ".join(missing))
+                                  if missing else "OK"))
+        checks.append(check_systemd())
+    ui.checks(checks)
+    return not any(c.fatal and not c.ok for c in checks)

@@ -10,8 +10,7 @@ Final phase. After all the moving parts are in place, this:
 - writes a Markdown summary at
   ``$METNOS_HOME/install_summary.md`` so the user has a single doc
   recording every choice they made
-- opens the browser to the dashboard if ``$DISPLAY`` / ``$WAYLAND_DISPLAY``
-  is set and the user agrees
+- prints connection instructions in the terminal, including over SSH
 
 After this phase finishes, Metnos is fully installed.
 """
@@ -144,13 +143,15 @@ def _write_summary(
         "",
         "## Phases",
         "",
-        "| # | Name | Status | Notes |",
-        "|--:|------|:------:|-------|",
+        "| # | Name | Status |",
+        "|--:|------|:------:|",
     ]
     for r in rows:
         status = "✓ done" if r["done"] else "⋯ pending"
-        notes = ", ".join(f"`{k}={v}`" for k, v in (r.get("notes") or {}).items()) or "—"
-        lines.append(f"| {r['phase']} | {r['name']} | {status} | {notes} |")
+        name = r["name"]
+        if r["phase"] == 6 and not r["done"]:
+            name, status = "First access", "Writing this summary"
+        lines.append(f"| {r['phase']} | {name} | {status} |")
 
     local_url, detected_lan_urls = _connection_urls(port, bind_host)
     resolved_lan_urls = detected_lan_urls if lan_urls is None else tuple(lan_urls)
@@ -189,7 +190,8 @@ def _write_summary(
             "systemctl --failed",
             "systemctl list-units 'metnos*'",
             "sudo journalctl --since today",
-            "python -m install --force-phase 4   # re-run secrets dialog from the clone",
+            "bash install/bootstrap.sh --force-phase 4   # optional accounts, from the clone",
+            "bash install/bootstrap.sh --force-phase 6   # new first-access link",
         ]
         components = [
             "Services are selected before installation in `services.toml`.",
@@ -206,7 +208,7 @@ def _write_summary(
         "- `~/.local/share/metnos/install_summary.md` — this file",
         f"- `{os.environ.get('METNOS_VENV', '<METNOS_INSTALL_ROOT>/.venv')}` — Python environment",
         f"- Service account home: `{Path.home()}` (the `~` paths here refer to this account)",
-        "- `~/.local/state/metnos/install/phase*.done` — phase sentinels (delete to re-run)",
+        "- `~/.local/state/metnos/install/phase*.done` — saved progress (use --force-phase N to repeat a phase)",
         "",
         "## Day-2 commands",
         "",
@@ -229,13 +231,13 @@ def _write_summary(
         "directly to the Internet.",
         "",
         "The first connection needs the one-shot onboarding URL printed during",
-        "installation (valid for 15 minutes). Re-run `python -m install",
+        "installation (valid for 15 minutes). Re-run `bash install/bootstrap.sh",
         "--force-phase 6` to issue a fresh URL.",
         "",
         "### Telegram",
         "",
         "If configured, open your BotFather bot, send `/start`, and paste the pairing",
-        "code from the Web UI. To configure it later, run `python -m install",
+        "code from the Web UI. To configure it later, run `bash install/bootstrap.sh",
         "--force-phase 4`.",
         "",
         "## Next steps",
@@ -265,23 +267,26 @@ def _select_skills(args: Any) -> dict[str, bool]:
         return {}
     ui.step(i18n.t("p6_step_skills"))
     ui.info(i18n.t("p6_skills_info"))
+    suggested = ", ".join(sk["name"] for sk in FIRST_PARTY_SKILLS if sk.get("auto_enable", True))
+    ui.info(i18n.t("p6_suggested", names=suggested or i18n.t("p6_skills_core_only")))
+    review = not getattr(args, "yes", False) and not ui.confirm(i18n.t("p6_defaults"), default=False)
     decisions: dict[str, bool] = {}
-    for sk in FIRST_PARTY_SKILLS:
+    for number, sk in enumerate(FIRST_PARTY_SKILLS, 1):
         name = sk["name"]
         default_on = bool(sk.get("auto_enable", True))
-        if getattr(args, "yes", False):
+        if not review:
             enabled = default_on
         else:
             enabled = ui.confirm(i18n.t(
                 "p6_skill_confirm",
                 name=name,
-                desc=sk.get("desc", ""),
                 requires=sk.get("requires", "—"),
-            ), default=default_on)
+            ), default=default_on, label=f"Skill {number}/{len(FIRST_PARTY_SKILLS)} · {name}")
         try:
             set_skill_enabled(name, enabled)
         except Exception as e:  # pragma: no cover
             ui.warn(i18n.t("p6_skill_persist_failed", name=name, err=e))
+            continue
         decisions[name] = enabled
     on = [k for k, v in decisions.items() if v]
     skills = ", ".join(on) if on else i18n.t("p6_skills_core_only")
@@ -291,7 +296,7 @@ def _select_skills(args: Any) -> dict[str, bool]:
 
 def run(args: Any) -> dict[str, Any]:
     notes: dict[str, Any] = {}
-    ui.banner(i18n.t("p6_banner_title"), i18n.t("p6_banner_subtitle"))
+    ui.banner(i18n.t("p6_banner_title"), i18n.t("p6_banner_subtitle"), phase=6)
 
     # Pull port + telegram + service state from phase 4/5
     phase4 = state.load(4)
@@ -320,27 +325,11 @@ def run(args: Any) -> dict[str, Any]:
     elif not http_healthy:
         ui.warn(i18n.t("p6_http_unhealthy"))
 
-    # 1. Onboarding URL (only meaningful once the service is up)
-    admin_key = _read_admin_key()
-    if admin_key and http_enabled:
-        token = _onboard_token(admin_key)
-        bases = (local_url, *lan_urls)
-        urls = tuple(f"{base}admin/onboard?t={token}" for base in bases)
-        ui.console().print()
-        ui.console().print(i18n.t("p6_onboard_head_many"))
-        for url in urls:
-            ui.console().print(f"    [link={url}]{url}[/link]")
-        ui.console().print()
-        notes["onboard_url_emitted"] = True
-    elif not admin_key:
-        ui.warn(i18n.t("p6_onboard_no_key"))
-        notes["onboard_url_emitted"] = False
-    else:
-        # admin.key present but the service is down — URL deferred, not emitted.
-        ui.info(i18n.t("p6_onboard_deferred"))
-        notes["onboard_url_emitted"] = False
+    # Finish the dialog before starting the short-lived first-access timer.
+    if getattr(args, "force_phase", None) != 6:
+        notes["skills"] = _select_skills(args)
 
-    # 2. How to connect — Web UI (needs the admin key on first connect)
+    # 1. How to connect — Web UI (needs the admin key on first connect)
     ui.console().print(i18n.t("p6_webui_head"))
     ui.console().print(i18n.t("p6_webui_local_url", url=local_url))
     for url in lan_urls:
@@ -353,21 +342,13 @@ def run(args: Any) -> dict[str, Any]:
     ui.console().print(i18n.t("p6_webui_keynote"))
     ui.console().print()
 
-    # 3. How to connect — Telegram
+    # 2. How to connect — Telegram
     if telegram_on:
         ui.console().print(i18n.t("p6_tg_connect_head"))
         ui.console().print(i18n.t("p6_tg_connect_1"))
         ui.console().print(i18n.t("p6_tg_connect_2"))
         ui.console().print(i18n.t("p6_tg_connect_3"))
-    else:
-        ui.console().print(i18n.t("p6_tg_disabled_head"))
-        ui.console().print(i18n.t("p6_tg_disabled_1"))
-        ui.console().print(i18n.t("p6_tg_disabled_2"))
-        ui.console().print(i18n.t("p6_tg_disabled_3"))
-    ui.console().print()
-
-    # 2b. Skill selection (modular capabilities)
-    notes["skills"] = _select_skills(args)
+        ui.console().print()
 
     # 3. Write the summary
     ui.step(i18n.t("p6_step_summary"))
@@ -378,15 +359,39 @@ def run(args: Any) -> dict[str, Any]:
     ui.ok(i18n.t("p6_summary_at", path=summary_path))
     notes["summary_path"] = str(summary_path)
 
-    # 4. Final note — honest about whether the service is actually up.
+    # 4. Onboarding URL (only meaningful once the service is up)
+    admin_key = _read_admin_key()
+    if admin_key and http_enabled:
+        token = _onboard_token(admin_key)
+        bases = (local_url, *lan_urls)
+        urls = tuple(f"{base}admin/onboard?t={token}" for base in bases)
+        ui.console().print()
+        ui.console().print(i18n.t("p6_onboard_head_many"))
+        ui.info("Using SSH? See install/README.md for access from your own computer.")
+        for url in urls:
+            # Let the terminal wrap visually. A newline would break a copied link.
+            ui.console().print(f"    [link={url}]{url}[/link]", soft_wrap=True)
+        ui.console().print()
+        notes["onboard_url_emitted"] = True
+    elif not admin_key:
+        ui.warn(i18n.t("p6_onboard_no_key"))
+        notes["onboard_url_emitted"] = False
+    else:
+        # admin.key present but the service is down — URL deferred, not emitted.
+        ui.info(i18n.t("p6_onboard_deferred"))
+        notes["onboard_url_emitted"] = False
+
+    # 5. Final note — honest about whether the service is actually up.
     ui.console().print()
     if http_enabled and http_healthy:
-        ui.console().print(i18n.t("p6_final_done"))
+        if not getattr(args, "only_phase", None):
+            ui.console().print(i18n.t("p6_final_done"))
     elif http_enabled:
         ui.console().print(i18n.t("p6_final_started"))
     else:
         ui.console().print(i18n.t("p6_final_not_running"))
-    ui.console().print(i18n.t("p6_final_anytime"))
+    if http_healthy:
+        ui.info(i18n.t("p6_try"))
     notes["http_host"] = http_host
     notes["web_ui_urls"] = [local_url, *lan_urls]
 

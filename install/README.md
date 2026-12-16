@@ -1,75 +1,118 @@
 # Install Metnos
 
-English · [Italiano](INSTALL.md)
-
 One guided installer sets up a complete Metnos server on Linux: a dedicated service account,
 the verified code, models, helper services and a first-access link.
 
-## In short
+## 1. Prepare Ubuntu
+
+Use a regular account with sudo on Ubuntu 24.04 x86-64 with systemd and Internet
+access. Allow **8 GB free plus the models** and preferably at least 8 GB RAM.
+A GPU is optional. For an all-local setup allow about 6.4 GB of downloads
+(embeddings, vision, search, one country for geocoding and a browser) plus the
+text model selected for your hardware. Keep the terminal open during long steps.
+An interactive terminal is enough, including over SSH. No desktop, display or
+X11 forwarding is required. The browser service runs in the background.
+
+Use a trusted private network. The server listens on all interfaces on port 8770
+over plain HTTP. Keep that port inaccessible from the Internet.
 
 ```bash
-git clone https://github.com/brunialti/metnos.git
-cd metnos
 sudo apt-get update
-sudo apt-get install -y $(python3 -c 'import tomllib; p=tomllib.load(open("install/manifest.toml","rb"))["system_packages"]; print(" ".join(p["debian"]+p["debian_optional"]+p["ubuntu_24_04_all_local"]))')
+sudo apt-get install git python3.12 python3.12-venv
+git clone --depth 1 https://github.com/brunialti/metnos.git
+cd metnos
+bash install/bootstrap.sh --help
+```
+
+If you already cloned the repository, use that folder. Skip the clone command.
+
+## 2. Choose local or existing services
+
+- **First installation** — use the local defaults. No account or API key is needed.
+- **Already running a compatible service?** Follow [SERVICES.md](SERVICES.md)
+  before the check. Declare only what you want to reuse. Metnos prepares the rest
+  locally. If a declared service fails, setup stops so you can fix it.
+
+The following command asks apt to show and install the full local package set from
+[the manifest](manifest.toml). With existing services you can instead select
+[only their prerequisites](INSTALL_NOTES.md#2-prerequisites). Keep `polkitd`.
+
+```bash
+packages=$(bash install/bootstrap.sh --packages) && sudo apt-get install $packages
 bash install/bootstrap.sh --check
+```
+
+`--check` can set up the Python environment in the clone. It checks disk, system
+programs, the running systemd version and declared endpoints. It never starts
+the six phases. Resolve required failures and repeat the check before continuing.
+
+## 3. Install or resume
+
+Run this as your regular user. The installer asks for sudo when it needs it.
+
+```bash
 bash install/bootstrap.sh
 ```
 
-Then open the link printed at the end and send one real request in the chat.
+Setup always runs in English. Use **←** and **→** to move the pointer and
+**Enter** to choose, or type the answer shown. The first choice sets the
+language of the installed app. To use simple text prompts over a limited SSH
+connection, start with `NO_COLOR=1 bash install/bootstrap.sh`.
+Text mode also works on terminals with `TERM=dumb`.
 
-## Before you start
+Read the safety notice and enter the exact words shown **only
+if you agree**. An empty answer stops here. At the next prompt, review the plan.
+Answer no to stop before sudo. For later choices, Enter selects the displayed
+default. The installer creates a separate `metnos` service account and fresh signing
+keys. Never copy another instance’s keys.
 
-- **System:** Linux x86-64 with systemd and Python 3.12. Ubuntu 24.04 is the reference; the
-  installer accepts only the systemd versions listed in [INSTALL_NOTES.md](INSTALL_NOTES.md).
-- **Access:** an account that can use `sudo`. The installer asks for it after your consent.
-- **Resources:** Internet, Git, 8 GB of free disk besides the models, 8 GB of RAM
-  recommended. A GPU helps local models but is not required.
-- **Packages:** the ones in [`manifest.toml`](manifest.toml), installed by the `apt-get`
-  command above. `polkitd` is needed even when you reuse remote services.
-- **Existing services (optional):** to reuse a model server, search, geocoder or browser you
-  already run, prepare `~/.config/metnos/services.toml` first. See [SERVICES.md](SERVICES.md).
-
-Approximate downloads when everything is local: embeddings 560 MB, vision 1.9 GB, search
-200 MB, geocoder 3 GB for one country, browser 700 MB, plus the text model you choose.
-
-## What the installer does
-
-It asks the language, shows the safety notice and asks for confirmation. Then it asks for
-administrator access, creates the `metnos` service account and runs six phases. Your answers
-are collected under that account; only preparation and activation run as administrator.
-
-| Phase | Result |
+| Phase | What to expect |
 |---:|---|
-| 1 | Prerequisites and exact dependencies checked; service-account directories |
-| 2 | Local BGE-M3, models, and helper services prepared or linked |
-| 3 | Verified source and initial catalog; databases, translations, Tutor |
-| 4 | Administrator key and optional encrypted credentials |
-| 5 | Signed system services activated and checked |
-| 6 | Capability selection, one-use first-access link, summary |
+| 1 | Check dependencies and prepare the service account’s folders. |
+| 2 | Download and verify models and companions. Leave paid AI and the optional image classifier off unless you need them. |
+| 3 | Verify the catalog and build the Tutor help index. On a CPU this can take several minutes. The timer shows elapsed time, not an estimate. |
+| 4 | Create the admin key. Press Enter to skip optional accounts. To add them later, run `bash install/bootstrap.sh --force-phase 4`. |
+| 5 | Activate signed system services and wait for the web interface to respond. |
+| 6 | Choose the suggested skills or review each. Open one private link within 15 minutes. |
 
-- The installer creates new signing keys for this installation. You run no separate command
-  and copy no keys from another instance. Administrative keys stay readable by root only.
-- Phase 3 builds Tutor, the built-in help. On a CPU the first build can take several
-  minutes; later builds reuse what did not change.
-- Phase 4 can store credentials for Telegram, mail, GitHub and cloud model providers. All
-  are optional. Google Workspace is connected after installation through its OAuth flow.
+Google Workspace is connected after installation. Skip optional accounts now if
+you just want to try the local chat.
 
-## Options
+The bar counts **saved phases out of six**. Individual downloads have their own
+progress. After an interruption, repeat the same command in the same folder with
+the same `services.toml`. Completed phases are kept and integrity checks run again.
+
+### First access over SSH
+
+If you already use SSH, open a second terminal **on your computer**. Replace
+`user@server` with your usual SSH destination. Leave this command running.
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18770:127.0.0.1:8770 user@server
+```
+
+Copy the private link that starts with `http://127.0.0.1:8770/` from phase 6.
+In your own browser's address bar, change **only the port** to `18770` before
+opening it. Keep the rest of the address intact. Use it once within 15 minutes.
+Keep the link private. If it expires, run `bash install/bootstrap.sh --force-phase 6`
+in the server's clone. Close the tunnel with Ctrl+C when finished.
+
+This tunnel does not change the server's listening address. Still restrict
+access to port 8770. If local port 18770 is busy, choose another free local
+port in both the command and your browser.
+
+### Options
 
 | Option | Effect |
 |---|---|
-| `--check` | Checks prerequisites and runs no phase. Through `bootstrap.sh` it may create or update `.venv`; `./.venv/bin/python -m install --check` writes nothing. |
-| `--yes` | Accepts non-sensitive defaults. It does not replace the initial consent and never enables a paid model. |
-| `--force` | Continues past non-fatal warnings. |
-| `--force-phase N` | Repeats phase N. |
-| `--only-phase N` | Runs phase N alone; earlier phases must be complete. |
+| `--help` or `--packages` | Show help or the Ubuntu package list without preparing Python. |
+| `--check` | Check before setup. With a prepared environment, `./.venv/bin/python -B -m install --check` skips the bootstrap. |
+| `--yes` | Use defaults after interactive consent. Skip optional accounts. Explicit paid settings in the profile still apply. sudo can still ask for a password. |
+| `--force` | Ignore some phase 1 errors. Fix them first. Platform and integrity checks still apply. |
+| `--force-phase N` | Repeat phase N and continue. Use 0 for consent, 4 for accounts or 6 for another private link. |
+| `--only-phase N` | Run just one phase (1–6) with required preparation. Earlier phases must be complete. |
 
-`--skip` is not accepted: every service is either installed locally or declared in
-`services.toml`.
-
-**To resume** an interrupted installation, run `bash install/bootstrap.sh` again with the
-same `services.toml`. Completed phases are kept, and the verification is repeated every time.
+Use `services.toml` for existing services. `--skip` is unavailable.
 
 ## Where things are
 
@@ -114,11 +157,11 @@ curl http://127.0.0.1:8770/agent/health
 ```
 
 Phase 6 prints the address for this server and for each private-LAN address, with a
-first-access link that lasts 15 minutes and works once. The same addresses are saved in
+first-access link that lasts 15 minutes and works once. The addresses, without the private token, are saved in
 `/var/lib/metnos-service/.local/share/metnos/install_summary.md`.
 
 Metnos listens on port 8770 and accepts the private LAN. The connection is plain HTTP: use a
-trusted network, and never forward the port or expose it to the Internet.
+trusted network or the [private SSH tunnel](#first-access-over-ssh). Never expose port 8770 to the Internet.
 
 A health answer only proves that the server started. To finish the check, send a harmless
 real request in the chat, such as “What time is it, and which time zone are you using?”, then
@@ -129,10 +172,10 @@ try Tutor and the services you chose.
 | What you see | What to do |
 |---|---|
 | The installation was interrupted | Run `bash install/bootstrap.sh` again. |
-| “Required system programs are missing” | Install the packages of “In short” and run again. |
+| “Required system programs are missing” | Install the packages in step 2 and run again. |
 | “The service profile differs from the prepared installation” | Restore the `services.toml` you started with. |
 | A declared service does not answer | Fix the address or the service; nothing replaces it automatically. |
-| The first-access link expired | Run `bash install/bootstrap.sh --force-phase 6`, or open `/admin/login` with the administrator key of the instance. Do not share that key. |
+| The first-access link expired | Run `bash install/bootstrap.sh --force-phase 6` from the same clone. Do not share the link. |
 
 More cases are in the troubleshooting table of [INSTALL_NOTES.md](INSTALL_NOTES.md).
 

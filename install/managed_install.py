@@ -49,6 +49,7 @@ def launch(args, profile: dict) -> int:
     owner_uid, owner_gid = installer_identity()
     request = {
         "args": asdict(args), "profile": validate_profile(profile),
+        "plain_output": not ui.interactive(),
         "consent": json.loads(disclaimer._sentinel().read_text()),
         "filesystem_owner": {"uid": owner_uid, "gid": owner_gid},
     }
@@ -91,15 +92,8 @@ def _prepare_python(source: Path, profile: dict):
         PRODUCT_ENVIRONMENT_STORE_V1, ensure_python_environment_v1,
     )
 
-    required = ["/usr/bin/python3.12", "/usr/bin/openssl", "/usr/bin/systemctl",
-                "/usr/bin/systemd-analyze", "/usr/lib/polkit-1/polkitd"]
-    if "playwright" not in profile:
-        required.append("/usr/bin/Xvfb")
-    if "searxng" not in profile:
-        required.append("/usr/bin/git")
-    if "photon" not in profile:
-        required.extend(("/usr/bin/java", "/usr/bin/unzstd"))
-    missing = [path for path in required if not Path(path).is_file()]
+    from install.preflight import missing_programs
+    missing = missing_programs(profile)
     if missing:
         ui.fail(i18n.t("managed_prerequisites", paths=", ".join(missing)))
     wheelhouse = _PYTHON_WHEELHOUSE_V1
@@ -138,8 +132,11 @@ def _prepare(request: dict) -> int:
     # This is a temporary read-only source projection, not another installation.
     with tempfile.TemporaryDirectory(prefix="metnos-installer-", dir="/var/tmp") as temporary:
         source = Path(temporary)
+        ui.step(i18n.t("managed_copy"))
         _copy_source(ROOT, source)
-        environment = _prepare_python(source, profile)
+        ui.step(i18n.t("managed_deps"))
+        with ui.activity("Preparing Python dependencies"):
+            environment = _prepare_python(source, profile)
         command = [str(environment.python_executable), "-I", "-B",
                    str(source / "install/managed_install.py"), "run", _encode(request)]
         return subprocess.run(command, cwd=source, check=False).returncode
@@ -195,7 +192,7 @@ def _run(request: dict) -> int:
     def worker(phase: int) -> None:
         env = transition._install_environment_v1(runtime_root, environment)
         env.update(METNOS_VENV=str(Path(python).parent.parent),
-                   METNOS_LOCALE=request["consent"]["lang"], PYTHONDONTWRITEBYTECODE="1")
+                   PYTHONDONTWRITEBYTECODE="1")
         command = [python, "-I", "-B", str(runtime_root / "install/managed_install.py"),
                    "worker", _encode({**request, "phase": phase})]
         subprocess.run(command, cwd=runtime_root, env=env, check=True,
@@ -210,6 +207,7 @@ def _run(request: dict) -> int:
     if only in (1, 2):
         return 0
     from install.managed_infrastructure import prepare
+    ui.step(i18n.t('managed_prepare'))
     prepare(request['profile'], environment)
     # Phase state is not authority. Every continuation authenticates the same
     # received source, catalog, distribution and durable transition again.
@@ -236,7 +234,9 @@ def _run(request: dict) -> int:
     for phase in (5, 6):
         if only is None or only == phase:
             worker(phase)
-    ui.banner(i18n.t("managed_complete"), i18n.t("managed_inspect"))
+    if only is None:
+        ui.ok(i18n.t("managed_complete"))
+        ui.info(i18n.t("managed_inspect"))
     return 0
 
 
@@ -246,7 +246,16 @@ def main() -> int:
         if len(sys.argv) != 3 or sys.argv[1] not in {"prepare", "run", "worker"}:
             raise ValueError("installer operation")
         request = _decode(sys.argv[2])
+        if request.get("plain_output"):
+            ui.use_plain_output()
         return {"prepare": _prepare, "run": _run, "worker": _worker}[sys.argv[1]](request)
+    except subprocess.CalledProcessError as exc:
+        # Worker command arguments contain the encoded installation request.
+        ui.warn(i18n.t("managed_exit", code=exc.returncode))
+        return 2
+    except (KeyboardInterrupt, EOFError):
+        ui.warn(i18n.t("stopped"))
+        return 2
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         ui.warn(i18n.t("managed_failed", reason=str(exc)))
         return 2

@@ -84,20 +84,20 @@ def _install_deps() -> int:
 def run(args: Any) -> dict[str, Any]:
     notes: dict[str, Any] = {}
 
-    ui.banner("Phase 1 — Bootstrap", "Pre-flight checks + Python dependencies + runtime directories")
+    ui.banner(i18n.t("p1_banner_title"), i18n.t("p1_banner_subtitle"), phase=1)
 
     # 1. Pre-flight
-    ui.step("Running pre-flight checks")
+    ui.step(i18n.t("p1_step_preflight"))
     supported = preflight.check_python()
     if not supported.ok:
         ui.fail(supported.detail)
     ok = preflight.run_all(min_disk_gb=8)
     if not ok and not getattr(args, "force", False):
-        ui.fail("Pre-flight failed. Re-run with --force to ignore (not recommended) or fix the issues above.")
+        ui.fail(i18n.t("check_failed"))
     notes["preflight_ok"] = ok
 
     # 2. Create runtime directories
-    ui.step("Creating runtime directory layout")
+    ui.step(i18n.t("p1_step_dirs"))
     for d in _runtime_dirs():
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Every XDG root belongs to one Metnos account.  Public artifacts are
@@ -107,7 +107,7 @@ def run(args: Any) -> dict[str, Any]:
             d.chmod(0o700)
         except OSError:
             pass
-    ui.ok(f"{len(_runtime_dirs())} directories ready")
+    ui.ok(i18n.t("p1_dirs_ready", count=len(_runtime_dirs())))
     notes["dirs_created"] = len(_runtime_dirs())
 
     # 3. Use the same hashed closure as the signed runtime.
@@ -121,7 +121,7 @@ def run(args: Any) -> dict[str, Any]:
     ui.ok(i18n.t("p1_deps_verified", count=notes["dependencies_verified"]))
 
     # 4. Sanity import
-    ui.step("Verifying core imports")
+    ui.step(i18n.t("p1_step_imports"))
     try:
         import aiohttp  # noqa: F401
         import cryptography.fernet  # noqa: F401
@@ -130,7 +130,7 @@ def run(args: Any) -> dict[str, Any]:
         import onnxruntime  # noqa: F401
         import PIL  # noqa: F401
         import tomlkit  # noqa: F401
-        ui.ok("Core modules importable")
+        ui.ok(i18n.t("p1_imports_ok"))
         notes["import_ok"] = True
     except ImportError as e:
         ui.fail(i18n.t("p1_import_failure", err=e))

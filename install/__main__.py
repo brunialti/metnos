@@ -9,9 +9,9 @@ The supported flow has six resumable phases::
   1 bootstrap   pre-flight + python deps + runtime dirs
   2 infra       BGE-M3 model + optional services (llama.cpp, VLM, photon, …)
   3 code        source verification + initial stores + executor signing
-  4 secrets     interactive dialog for admin / Telegram / IMAP / API keys
+  4 secrets     admin key and optional accounts
   5 systemd     signed services + reachability tests
-  6 firstboot   admin onboarding link + optional sample index
+  6 firstboot   first access link and skills
 
 Each phase runs at most once unless its sentinel is missing or
 ``--force-phase N`` is passed.
@@ -54,17 +54,17 @@ def _parse() -> Args:
         description="Install Metnos on this machine. Idempotent — safe to re-run.",
     )
     p.add_argument("--check", action="store_true",
-                   help="Pre-flight only: run system checks and exit, writing nothing.")
+                   help="Check requirements and configured services without running install phases.")
     p.add_argument("--resume", action="store_true",
                    help="Skip phases whose sentinel exists (default behaviour).")
     p.add_argument("--force", action="store_true",
-                   help="Continue past non-fatal pre-flight warnings.")
+                   help="Continue despite some phase 1 failures. Does not bypass platform or release checks.")
     p.add_argument("--force-phase", type=int, choices=range(0, 7), metavar="N",
                    help="Re-run phase N (0 = disclaimer) by clearing its sentinel first.")
     p.add_argument("--only-phase", type=int, choices=range(1, 7), metavar="N",
                    help="Run only phase N and stop. Other phases unchanged.")
     p.add_argument("--yes", "-y", action="store_true",
-                   help="Auto-confirm every yes/no prompt (non-interactive).")
+                   help="Use defaults after prior consent. Skip optional accounts. Explicit paid settings in the profile still apply. sudo may still prompt.")
     p.add_argument("--skip", action="append", default=[], metavar="COMPONENT",
                    help="Unsupported for signed installations; use services.toml for existing services.")
     ns = p.parse_args()
@@ -79,9 +79,12 @@ def _parse() -> Args:
     )
 
 
-def _welcome() -> None:
-    ui.banner(i18n.t("main_welcome_title"), i18n.t("main_welcome_subtitle"))
-    ui.console().print(i18n.t("main_welcome_intro"))
+def _welcome(args: Args, profile: dict) -> None:
+    paid = bool(profile.get("llm", {}).get("frontier"))
+    ui.plan(
+        i18n.t("profile_existing", names=", ".join(sorted(profile))) if profile else i18n.t("profile_local"),
+        i18n.t("p4_frontier" if paid else "profile_tip"), warning=paid, only=args.only_phase,
+    )
 
 
 def _gate_language_and_disclaimer(args: Args) -> str:
@@ -143,6 +146,7 @@ def _phase_module(mod_name: str):
 
 
 def _run_phase(num: int, mod_name: str, human_name: str, args: Args) -> bool:
+    title = i18n.t(f"phase_{num}")
     if state.is_done(num) and args.force_phase != num:
         if num in {2, 5}:
             profile = services.load()
@@ -150,7 +154,7 @@ def _run_phase(num: int, mod_name: str, human_name: str, args: Args) -> bool:
             recorded = record.notes.get("services_profile") if record else None
             if (profile or recorded) and recorded != services.fingerprint(profile):
                 ui.fail(i18n.t("services_changed"))
-        ui.info(i18n.t("main_phase_already_done", num=num, human_name=human_name))
+        ui.info(i18n.t("main_phase_already_done", num=num, human_name=title))
         return True
     if args.force_phase == num:
         state.clear(num)
@@ -165,7 +169,7 @@ def _run_phase(num: int, mod_name: str, human_name: str, args: Args) -> bool:
 
     try:
         notes = mod.run(args) or {}
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         ui.warn(i18n.t("main_phase_interrupted", num=num))
         return False
     except Exception as e:
@@ -173,15 +177,24 @@ def _run_phase(num: int, mod_name: str, human_name: str, args: Args) -> bool:
         return False
 
     state.commit(rec, notes)
-    ui.ok(i18n.t("main_phase_complete", num=num, human_name=human_name))
+    ui.summary_panel(state.summary())
     return True
 
 
 def main() -> int:
-    args = _parse()
+    try:
+        return _install(_parse())
+    except (KeyboardInterrupt, EOFError):
+        ui.warn(i18n.t("stopped"))
+        return 2
+
+
+def _install(args: Args) -> int:
     try:
         profile = services.load()
         services.validate_choices(profile, args)
+        if args.skip:
+            ui.fail(i18n.t("managed_skip"))
     except ValueError as exc:
         ui.fail(str(exc))
 
@@ -190,18 +203,20 @@ def main() -> int:
     # before _welcome()/the disclaimer gate exactly so it stays read-only.
     if args.check:
         from . import preflight
-        ui.banner("Metnos installer · pre-flight", "system checks only — nothing is written")
-        ok = preflight.run_all(min_disk_gb=8)
+        ui.banner(i18n.t("check_title"), i18n.t("check_intro"))
+        ok = preflight.run_all(min_disk_gb=8, profile=profile)
         try:
+            if profile:
+                ui.step(i18n.t("profile_check", names=", ".join(sorted(profile))))
             services.probe(profile)
         except ValueError as exc:
             ui.warn(str(exc))
             ok = False
-        ui.ok("Pre-flight passed — system looks ready.") if ok else \
-            ui.warn("Pre-flight found issues (see above). Nothing was written.")
+        if ok:
+            ui.ok(i18n.t("check_passed"))
+        else:
+            ui.warn(i18n.t("check_failed"))
         return 0 if ok else 1
-
-    _welcome()
 
     # Disclaimer + language must be accepted before anything else.
     # On re-run, skipped via the disclaimer sentinel.
@@ -210,15 +225,21 @@ def main() -> int:
         from pathlib import Path
         Path(os.environ.get("METNOS_USER_STATE", str(Path.home() / ".local" / "state" / "metnos"))
              ).joinpath("install", "disclaimer.accepted").unlink(missing_ok=True)
-    locale = _gate_language_and_disclaimer(args)
-    os.environ["METNOS_LOCALE"] = locale
+    _gate_language_and_disclaimer(args)
+    _welcome(args, profile)
 
     if not _confirm_proceed(args):
         ui.info(i18n.t("main_aborted"))
         return 0
 
     from . import managed_install
-    return managed_install.launch(args, profile)
+    try:
+        result = managed_install.launch(args, profile)
+    except OSError as exc:
+        ui.fail(i18n.t("managed_failed", reason=str(exc)))
+    if result:
+        ui.warn(i18n.t("resume_hint"))
+    return result
 
 
 if __name__ == "__main__":

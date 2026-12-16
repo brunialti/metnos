@@ -10,8 +10,7 @@ software that executes code on the user's behalf and can produce
 unintended effects. Users accept the software as-is and agree to run
 it in an adequately protected environment.
 
-Bilingual (en/it). The user picks the language before the disclaimer
-is shown.
+The installer and notice use English. The language choice is for Metnos.
 """
 
 from __future__ import annotations
@@ -25,14 +24,10 @@ from pathlib import Path
 from . import ui
 
 
-_ACCEPT_TOKEN = {
-    "en": "i accept",
-    "it": "accetto",
-}
+_ACCEPT_TOKEN = "i accept"
 
 
-_TEXT = {
-    "en": """\
+_TEXT = """\
 [bold red]DISCLAIMER — please read carefully[/bold red]
 
 Metnos is [bold]proof-of-concept[/bold] software released under the
@@ -58,36 +53,7 @@ By proceeding with this installation, you agree that:
 
 Type [bold cyan]I accept[/bold cyan] exactly (case-insensitive) to
 confirm and continue. Anything else aborts the installation.
-""",
-    "it": """\
-[bold red]AVVERTENZA — leggere con attenzione[/bold red]
-
-Metnos è software in stato di [bold]proof-of-concept[/bold] rilasciato
-sotto licenza MIT. Viene fornito [bold]COSÌ COM'È[/bold], senza
-alcuna garanzia, esplicita o implicita.
-
-Nonostante l'impegno del manutentore, Metnos può comportarsi in modo
-inatteso. Trattandosi di un sistema agentico che esegue codice per
-tuo conto, può produrre effetti non voluti, distruttivi o comunque
-pericolosi: scrittura o eliminazione di file, invio di messaggi,
-chiamate ad API esterne, addebiti sui tuoi account.
-
-Procedendo con l'installazione accetti che:
-
-  • Installi e utilizzi Metnos a tuo rischio.
-  • Lo gestirai in un ambiente adeguatamente protetto (account
-    sandboxed, accesso limitato al filesystem, filtraggio di rete,
-    backup recenti, niente credenziali di produzione).
-  • Ti assumi la responsabilità di rivedere le azioni dell'agente
-    e le conseguenze di ogni operazione che eseguirà per tuo conto.
-  • Non riterrai il manutentore o i contributori responsabili per
-    danni, perdita di dati o effetti non voluti derivanti dall'uso.
-
-Scrivi [bold cyan]Accetto[/bold cyan] esattamente (case-insensitive)
-per confermare e proseguire. Qualunque altra risposta interrompe
-l'installazione.
-""",
-}
+"""
 
 
 def _sentinel() -> Path:
@@ -112,7 +78,7 @@ class LanguageSelection:
 
 
 def _localization_notice(code: str) -> None:
-    """Honest, bilingual notice for a NON-tested target language.
+    """Notice for a NON-tested target language.
 
     Auto-localization (translating every prompt, message and tool
     description) is EXPERIMENTAL and may not work. We never let it block
@@ -129,11 +95,6 @@ def _localization_notice(code: str) -> None:
         "      take [bold]~24 hours[/bold], and it may fail or be incomplete.\n"
         "    • Meanwhile (and if it fails) the interface stays in [bold]English[/bold].\n"
         "    • For a first install we [bold]recommend 'en' or 'it'[/bold] — both tested.")
-    ui.console().print(
-        f"  [dim]IT — La localizzazione automatica in '{code}' è SPERIMENTALE e non\n"
-        "  testata: può non funzionare, gira in background (~24h) e nel frattempo\n"
-        "  (o se fallisce) l'interfaccia resta in inglese. Per il primo install\n"
-        "  consigliamo 'en' o 'it' (testate).[/dim]")
 
 
 def ask_language() -> LanguageSelection:
@@ -142,11 +103,12 @@ def ask_language() -> LanguageSelection:
     en (default) / it are tested. ``other`` accepts a structural BCP-47 tag:
     the target is queued while the operational instance remains in English.
     """
-    ui.console().print()
+    ui.banner("Welcome to Metnos", "Setup stays in English. Choose your app language.")
     ui.console().print(
-        "  Language / Lingua: [cyan]en[/cyan] (default), [cyan]it[/cyan], "
-        "or [cyan]other[/cyan] (e.g. fr — experimental)")
-    pick = ui.choice("Choose / Scegli", ["en", "it", "other"], default="en")
+        "  [bold cyan]en[/]      English\n"
+        "  [bold cyan]it[/]      Italian\n"
+        "  [bold cyan]other[/]   Experimental · starts in English\n")
+    pick = ui.choice("App language", ["en", "it", "other"], default="en")
     if pick in _TESTED_LOCALES:
         return LanguageSelection(pick, None, "active")
 
@@ -175,8 +137,8 @@ def show_and_confirm(selection: LanguageSelection) -> bool:
     """
     lang = selection.instance_lang
     ui.console().print()
-    ui.console().print(_TEXT[lang], markup=True)
-    expected = _ACCEPT_TOKEN[lang]
+    ui.console().print(_TEXT, markup=True)
+    expected = _ACCEPT_TOKEN
 
     raw = ui.ask("→").strip().lower()
     if raw != expected:

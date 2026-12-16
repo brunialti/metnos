@@ -65,16 +65,16 @@ def _ensure_venv() -> bool:
     py = Path(_venv_python())
     if py.is_file():
         return True
-    ui.step(f"creazione venv Metnos: {py.parent.parent}")
+    ui.step(f"Creating the Metnos environment: {py.parent.parent}")
     py.parent.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         [sys.executable, "-m", "venv", str(py.parent.parent)],
         capture_output=True, text=True,
     )
     if result.returncode != 0 or not py.is_file():
-        ui.warn(f"creazione venv fallita: {(result.stderr or '').strip()[-300:]}")
+        ui.warn(f"Environment setup failed: {(result.stderr or '').strip()[-300:]}")
         return False
-    ui.ok("venv Metnos creato")
+    ui.ok("Metnos environment ready")
     return True
 
 
@@ -83,7 +83,7 @@ def _ensure_venv() -> bool:
 def _pip_install(py: str) -> bool:
     repo = Path(__file__).resolve().parent.parent
     requirements = repo / "requirements.txt"
-    ui.step("pip install dipendenze core Metnos + Playwright 1.61.0")
+    ui.step("Installing Metnos dependencies and Playwright 1.61.0")
     if requirements.is_file():
         core = subprocess.run(
             [py, "-m", "pip", "install", "--upgrade-strategy",
@@ -91,7 +91,7 @@ def _pip_install(py: str) -> bool:
             capture_output=True, text=True,
         )
         if core.returncode != 0:
-            ui.warn(f"pip core fallito: {core.stderr.strip()[-300:]}")
+            ui.warn(f"Core package installation failed: {core.stderr.strip()[-300:]}")
             return False
     packages = ["playwright==1.61.0", "playwright-captcha==0.1.5"]
     if browser_engine.selected() == "camoufox":
@@ -102,9 +102,9 @@ def _pip_install(py: str) -> bool:
         capture_output=True, text=True,
     )
     if r.returncode != 0:
-        ui.warn(f"pip Playwright fallito: {r.stderr.strip()[-300:]}")
+        ui.warn(f"Playwright installation failed: {r.stderr.strip()[-300:]}")
         return False
-    ui.ok("Playwright installato nel venv Metnos")
+    ui.ok("Playwright installed in the Metnos environment")
     return True
 
 
@@ -180,7 +180,7 @@ def _robust_fetch(url: str, dest: Path, *, chunk: int = 16_000_000) -> bool:
         want_md5 = _gcs_md5_hex(head.headers)
         final_url = str(head.url)
         if not total:
-            ui.warn("content-length assente — impossibile scaricare a blocchi")
+            ui.warn("Missing content length. Resumable download unavailable.")
             return False
 
         def _range(a: int, b: int) -> bytes | None:
@@ -209,17 +209,17 @@ def _robust_fetch(url: str, dest: Path, *, chunk: int = 16_000_000) -> bool:
                         good = a
                         break
                 if good is None:
-                    ui.warn(f"blocco {off}-{end} non verificabile dopo 40 tentativi")
+                    ui.warn(f"Could not verify bytes {off}-{end} after 40 attempts")
                     return False
                 f.write(good)
                 h.update(good)
                 off = end + 1
-                ui.info(f"  blocco {off // chunk}/{n} ok")
+                ui.info(f"  Chunk {off // chunk}/{n} verified")
         if want_md5 and h.hexdigest() != want_md5:
-            ui.warn(f"md5 totale {h.hexdigest()} != atteso {want_md5}")
+            ui.warn(f"MD5 mismatch. Got {h.hexdigest()}, expected {want_md5}")
             dest.unlink(missing_ok=True)
             return False
-    ui.ok(f"scaricato e verificato: {dest.name} ({total} byte)")
+    ui.ok(f"Downloaded and verified {dest.name} ({total} bytes)")
     return True
 
 
@@ -235,7 +235,7 @@ def _extract_into_rev(zip_path: Path, rev_dir: Path) -> bool:
             names = z.namelist()
             z.extractall(rev_dir)
     except Exception as e:
-        ui.warn(f"estrazione fallita: {e}")
+        ui.warn(f"Extraction failed: {e}")
         return False
     # rendi eseguibili i binari chrome*
     for n in names:
@@ -255,13 +255,13 @@ def _install_browsers(py: str) -> bool:
     for name in _BROWSERS:
         plan = _browser_plan(py, name)
         if plan and plan["complete"]:
-            ui.ok(f"{name}: presente")
+            ui.ok(f"{name} already installed")
             continue
         if not plan or not plan.get("url"):
-            ui.warn(f"{name}: URL non determinabile da playwright")
+            ui.warn(f"Playwright could not locate a download URL for {name}")
             all_ok = False
             continue
-        ui.step(f"{name}: download normale incompleto (linea?) → fallback robusto")
+        ui.step(f"{name} download incomplete. Retrying in chunks.")
         zip_path = Path("/tmp") / f"metnos-{name}.zip"
         if not _robust_fetch(plan["url"], zip_path):
             all_ok = False
@@ -270,7 +270,7 @@ def _install_browsers(py: str) -> bool:
             all_ok = False
             continue
         zip_path.unlink(missing_ok=True)
-        ui.ok(f"{name}: installato in {plan['rev_dir']}")
+        ui.ok(f"{name} installed in {plan['rev_dir']}")
     return all_ok
 
 
@@ -357,12 +357,12 @@ def _save_browser_configuration() -> None:
 def _install_unit() -> bool:
     import shutil
     if not shutil.which("systemctl"):
-        ui.warn("systemctl assente — salto l'installazione del service")
+        ui.warn("systemctl is missing. Skipping service setup.")
         return False
     repo = Path(__file__).resolve().parent.parent
     tmpl = repo / "install" / "units" / "metnos-playwright.service.tmpl"
     if not tmpl.exists():
-        ui.warn(f"template unit mancante: {tmpl}")
+        ui.warn(f"Missing service template: {tmpl}")
         return False
     venv = str(Path(_venv_python()).parent.parent)  # .../.venv
     data = Path(os.environ.get(
@@ -379,8 +379,8 @@ def _install_unit() -> bool:
     if shutil.which("Xvfb") and display_unit.exists():
         (dest_dir / "metnos-side-display.service").write_text(display_unit.read_text())
     else:
-        ui.warn("Xvfb non disponibile: il Side browser restera' non disponibile "
-                "finche' non viene installato il pacchetto xvfb")
+        ui.warn("The browser will be unavailable until you install "
+                "the xvfb package.")
     (dest_dir / "metnos-playwright.service").write_text(body)
     subprocess.run(["systemctl", "--user", "daemon-reload"])
     if shutil.which("Xvfb") and display_unit.exists():
@@ -390,9 +390,9 @@ def _install_unit() -> bool:
     r = subprocess.run(["systemctl", "--user", "enable", "--now",
                         "metnos-playwright.service"], capture_output=True, text=True)
     if r.returncode != 0:
-        ui.warn(f"enable metnos-playwright fallito: {(r.stderr or '').strip()[-200:]}")
+        ui.warn(f"Could not enable metnos-playwright: {(r.stderr or '').strip()[-200:]}")
         return False
-    ui.ok("metnos-playwright.service abilitato (:8771)")
+    ui.ok("metnos-playwright.service enabled (:8771)")
     return True
 
 
@@ -448,16 +448,16 @@ def install(*, yes: bool = False, activate: bool = True, managed: bool = False) 
     # §2.8: non dichiarare "avviato" senza verificare. Probe /health.
     healthy = _health_8771()
     if healthy:
-        ui.ok("metnos-playwright in salute su :8771")
+        ui.ok("metnos-playwright is ready on port 8771")
     else:
-        ui.warn("metnos-playwright non risponde a /health entro 20s — "
-                "controlla `systemctl --user status metnos-playwright`")
+        ui.warn("No response from metnos-playwright after 20 seconds. "
+                "Check `systemctl --user status metnos-playwright`")
     return {"playwright": "running" if healthy else "started_unhealthy"}
 
 
 def main() -> int:
     yes = "--yes" in sys.argv or "-y" in sys.argv
-    ui.step("JS-render sidecar (locale, nessun provider esterno)")
+    ui.step("Local browser for JavaScript pages")
     prepare = "--prepare" in sys.argv
     notes = install(yes=yes, activate=not prepare)
     print(notes)

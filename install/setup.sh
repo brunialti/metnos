@@ -13,8 +13,8 @@
 #
 # Passi:
 #  1. Verifica python_min (>= 3.12)
-#  2. Installa pacchetti di sistema (apt-get) — richiede sudo
-#  3. Crea directory dati/config/state
+#  2. Installa pacchetti di sistema (apt-get) — requires sudo
+#  3. Create data, configuration and state directories
 #  4. Genera secret rigenerabili (admin.key, signing keys)
 #  5. Installa systemd units (sudo cp + systemctl enable)
 #  6. (Opzionale) lancia install/download_models.sh per i blob ML
@@ -38,10 +38,11 @@ for arg in "$@"; do
         --no-sudo) NO_SUDO=1 ;;
         --skip-models) SKIP_MODELS=1 ;;
         -h|--help)
-            sed -n '2,30p' "$0"
+            echo "For a new installation use bash install/bootstrap.sh --help."
+            echo "Manual setup helper: bash install/setup.sh [--dry-run] [--no-sudo] [--skip-models]"
             exit 0
             ;;
-        *) echo "Argomento sconosciuto: $arg" >&2; exit 1 ;;
+        *) echo "Unknown argument: $arg" >&2; exit 1 ;;
     esac
 done
 
@@ -74,18 +75,18 @@ run_sudo() {
         printf '  [dry-run sudo] %s\n' "$*"
     else
         sudo "$@" || {
-            err "sudo $* fallito (skip o esegui manualmente)"
+            err "sudo $* failed. Skip this step or run it manually."
             return 1
         }
     fi
 }
 
-# ── 1. Verifica Python ────────────────────────────────────────────
+# ── 1. Check Python ────────────────────────────────────────────
 
 step_python() {
-    log "[1/7] Verifica Python >= 3.12"
+    log "[1/7] Check Python >= 3.12"
     if ! command -v python3 >/dev/null; then
-        err "python3 non trovato. Installa Python 3.12+ prima di proseguire."
+        err "python3 is missing. Install Python 3.12 or later to continue."
         return 1
     fi
     local ver
@@ -94,7 +95,7 @@ step_python() {
     if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,12) else 1)'; then
         log "  OK (>= 3.12)"
     else
-        err "Python $ver < 3.12. Aggiorna l'interprete."
+        err "Python $ver < 3.12. Update Python."
         return 1
     fi
 }
@@ -102,10 +103,10 @@ step_python() {
 # ── 2. System packages ─────────────────────────────────────────────
 
 step_system_packages() {
-    log "[2/7] Pacchetti di sistema (apt)"
+    log "[2/7] System packages (apt)"
     # Estraggo la lista da manifest.toml senza dipendenze esterne (grep + sed).
     if [[ ! -f "$MANIFEST" ]]; then
-        err "manifest non trovato: $MANIFEST"; return 1
+        err "Manifest missing: $MANIFEST"; return 1
     fi
     # Lista pacchetti debian = required (escludo *_optional)
     local pkgs
@@ -117,7 +118,7 @@ with open("$MANIFEST", "rb") as f:
 print(" ".join(m.get("system_packages", {}).get("debian", [])))
 EOF
 )
-    log "  pacchetti: $pkgs"
+    log "  Packages: $pkgs"
     if [[ -n "$pkgs" ]]; then
         run_sudo apt-get update -qq
         # shellcheck disable=SC2086
@@ -128,7 +129,7 @@ EOF
 # ── 3. Directories ─────────────────────────────────────────────────
 
 step_directories() {
-    log "[3/7] Crea directory dati/config/state"
+    log "[3/7] Create data, configuration and state directories"
     python3 - <<EOF
 import os
 import sys
@@ -146,14 +147,14 @@ for entry in m.get("directories", {}).get("entry", []):
         os.chmod(p, mode)
         print(f"  mkdir {p} (mode {oct(mode)})")
     else:
-        print(f"  skip {p} (esistente)")
+        print(f"  skip {p} (already exists)")
 EOF
 }
 
 # ── 4. Secrets ────────────────────────────────────────────────────
 
 step_secrets() {
-    log "[4/7] Secret rigenerabili"
+    log "[4/7] Generated secrets"
     python3 - <<EOF
 import os
 import secrets
@@ -167,7 +168,7 @@ home = os.path.expanduser("~")
 for entry in m.get("secrets", {}).get("entry", []):
     p = entry["path"].replace("~", home)
     if os.path.exists(p):
-        print(f"  skip {entry['name']} (esistente: {p})")
+        print(f"  skip {entry['name']} (already exists: {p})")
         continue
     gen = entry.get("generator", "")
     if gen == "secrets.token_hex(32)":
@@ -198,14 +199,14 @@ for entry in m.get("secrets", {}).get("entry", []):
             os.chmod(pub_path, 0o644)
         print(f"  GEN {entry['name']} → {p} + {pub_path}")
     else:
-        print(f"  WARN: generator '{gen}' non implementato per {entry['name']}")
+        print(f"  WARN: generator '{gen}' unavailable for {entry['name']}")
 EOF
 }
 
 # ── 4-ter. Runtime config (~/.config/metnos/runtime.toml) ──────────
 
 step_runtime_config() {
-    log "[4-ter] Runtime config (toml persistente)"
+    log "[4-ter] Runtime config (persistent TOML)"
     python3 - <<EOF
 import sys
 sys.path.insert(0, "$INSTALL_DIR/runtime")
@@ -213,11 +214,11 @@ try:
     from runtime_settings import ensure_default_config
     created = ensure_default_config()
     if created:
-        print(f"  GEN runtime.toml con default fast-path / multi_tool_fast_path")
+        print(f"  GEN runtime.toml with default fast-path / multi_tool_fast_path")
     else:
-        print(f"  skip runtime.toml (esistente, preservato)")
+        print(f"  skip runtime.toml (keeping existing file)")
 except Exception as ex:
-    print(f"  WARN: runtime_settings non disponibile: {ex!r}")
+    print(f"  WARN: runtime_settings unavailable: {ex!r}")
 EOF
 }
 
@@ -226,7 +227,7 @@ EOF
 step_scripts() {
     log "[4-bis] Script symlinks"
     if [[ $NO_SUDO -eq 1 ]]; then
-        log "  skip (no-sudo): symlink in /usr/local/bin richiede sudo"
+        log "  skip (no-sudo): symlink in /usr/local/bin requires sudo"
         return 0
     fi
     python3 - <<EOF
@@ -242,10 +243,10 @@ for entry in m.get("scripts", {}).get("entry", []):
     src = entry["src"]
     dest = entry["dest"]
     if not os.path.exists(src):
-        print(f"  WARN: {src} non esiste, salto {name}")
+        print(f"  WARN: {src} is missing. Skipping {name}")
         continue
     if not os.access(src, os.X_OK):
-        print(f"  WARN: {src} non e' eseguibile, salto {name}")
+        print(f"  WARN: {src} is not executable. Skipping {name}")
         continue
     print(f"  {name}: ln -sf {src} {dest}")
 EOF
@@ -261,7 +262,7 @@ for entry in m.get("scripts", {}).get("entry", []):
         continue
     rc = subprocess.call(["sudo", "ln", "-sf", src, dest])
     if rc != 0:
-        print(f"  WARN: ln -sf {src} {dest} ha fallito (rc={rc})")
+        print(f"  WARN: ln -sf {src} {dest} failed (rc={rc})")
 EOF
 }
 
@@ -291,21 +292,21 @@ for entry in m.get("services", {}).get("entry", []):
     src = entry.get("unit_file_local", "").replace("~", home)
     dst = entry.get("unit_file_dest", "").replace("~", home)
     if not src or not dst:
-        print(f"  skip {name} (manca path)")
+        print(f"  skip {name} (missing path)")
         continue
     if not os.path.exists(src):
-        print(f"  WARN: {src} non esiste, salto {name}")
+        print(f"  WARN: {src} is missing. Skipping {name}")
         continue
     print(f"  {name}: {src} → {dst} (type={typ})")
 EOF
-    log "  NB: ogni unit richiede 'sudo cp <src> <dst>' + 'sudo systemctl daemon-reload' + 'sudo systemctl enable <name>'."
-    log "  In setup automatico questo step e' interattivo: copia manuale richiesta per scelte di sicurezza."
+    log "  Each unit requires 'sudo cp <src> <dst>' + 'sudo systemctl daemon-reload' + 'sudo systemctl enable <name>'."
+    log "  Review and copy the units manually."
 }
 
 # ── 6. Modelli ─────────────────────────────────────────────────────
 
 step_models() {
-    log "[6/8] Modelli ML"
+    log "[6/8] Machine learning models"
     if [[ $SKIP_MODELS -eq 1 ]]; then
         log "  skip (--skip-models)"
         return 0
@@ -313,7 +314,7 @@ step_models() {
     if [[ -x "$INSTALL_DIR/download_models.sh" ]]; then
         run_or_print "$INSTALL_DIR/download_models.sh"
     else
-        err "download_models.sh non trovato/eseguibile"
+        err "download_models.sh missing or not executable"
     fi
 }
 
@@ -328,15 +329,15 @@ step_intent_classifier() {
 
     local data_dir="${DATA_DIR:-$HOME/.local/share/metnos}/intent_classifier"
     if [[ -d "$data_dir/v1" ]] && ls "$data_dir/v1"/*.safetensors >/dev/null 2>&1; then
-        log "  Già installato in $data_dir/v1 — skip."
+        log "  Already installed in $data_dir/v1 — skip."
         return 0
     fi
 
-    log "  AVVISO: Metnos installa un modello di intent classification (~1.2 GB)"
-    log "          + esegue un training locale iniziale (~5 min CPU)."
-    log "          Rimpiazza il vocabolario hardcoded con un classificatore"
-    log "          che si auto-migliora dal turn log via re-train weekly."
-    log "          Senza, Metnos cade in fallback hardcoded+affinity (~62% acc)."
+    log "  Metnos can install an intent classifier (~1.2 GB)"
+    log "          and train it locally (about five minutes on CPU)."
+    log "          It replaces fixed vocabulary rules. The scheduler"
+    log "          can retrain the classifier using the turn log."
+    log "          If you skip this, Metnos uses its built-in rules."
     log ""
     if [[ $DRY_RUN -eq 1 ]]; then
         log "  [dry-run] Would: hf download Qwen/Qwen3-Embedding-0.6B"
@@ -344,42 +345,42 @@ step_intent_classifier() {
         return 0
     fi
     if [[ -t 0 ]]; then
-        read -p "  Procedere con download + training iniziale? [Y/n] " resp
+        read -p "  Download and train the classifier? [Y/n] " resp
         if [[ "$resp" =~ ^[nN] ]]; then
-            log "  Skipped per scelta utente."
+            log "  Skipped at your request."
             return 0
         fi
     fi
 
-    log "  Download modello base Qwen3-Embedding-0.6B (~1.2 GB)..."
+    log "  Downloading the base model Qwen3-Embedding-0.6B (~1.2 GB)..."
     if ! python3 -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen3-Embedding-0.6B')" 2>&1 | tail -3; then
-        err "  Download fallito. Verificare connettività (vedi reference_mtu_fix se SSL bad record mac)."
+        err "  Download failed. Check your network connection."
         return 1
     fi
 
-    log "  Training iniziale (5 epoch su ~870 pair seed bundled, ~5 min CPU)..."
+    log "  Initial training (five epochs on bundled examples, about five minutes on CPU)..."
     if ! (cd "$INSTALL_DIR/.." && python3 -m runtime.intent_classifier.train --initial 2>&1 | tail -10); then
-        err "  Training fallito. Fallback automatico a hardcoded+affinity al boot."
+        err "  Training failed. Metnos will use built-in rules at startup."
         return 1
     fi
 
-    log "  ✓ Intent classifier pronto in $data_dir/v1/"
-    log "  Re-train automatico settimanale via scheduler v2 (daily@04:15)."
+    log "  ✓ Intent classifier ready in $data_dir/v1/"
+    log "  The scheduler handles retraining."
 }
 
-# ── 7. Pacchetti Python ────────────────────────────────────────────
+# ── 7. Python packages ────────────────────────────────────────────
 
 step_python_packages() {
-    log "[8/8] Pacchetti Python"
+    log "[8/8] Python packages"
     local req="${METNOS_REPO_DIR:-$(dirname "$MANIFEST")/..}/requirements.txt"
     if [ -f "$req" ]; then
-        log "  Le dipendenze runtime sono dichiarate in requirements.txt."
-        log "  Per il venv autonomo dell'installazione:"
+        log "  See requirements.txt for runtime dependencies."
+        log "  To create a virtual environment:"
         log "    python3 -m venv ${METNOS_INSTALL_ROOT:-/opt/metnos}/.venv"
         log "    ${METNOS_INSTALL_ROOT:-/opt/metnos}/.venv/bin/pip install -r $req"
-        log "  Opzionali (skill): aggiungi -r requirements-optional.txt"
+        log "  For optional skills, add -r requirements-optional.txt"
     else
-        log "  ATTENZIONE: requirements.txt non trovato — il runtime potrebbe non avviarsi."
+        log "  Warning: requirements.txt is missing. Metnos may fail to start."
         log "    python3 -m venv ${METNOS_INSTALL_ROOT:-/opt/metnos}/.venv && ${METNOS_INSTALL_ROOT:-/opt/metnos}/.venv/bin/pip install -r requirements.txt"
     fi
 }
@@ -406,9 +407,9 @@ step_models
 step_intent_classifier
 step_python_packages
 
-log "=== Setup completato ==="
-log "Prossimi passi manuali:"
-log "  1. Configurare ~/.config/metnos/owned_domains.json e trusted_origins.json"
-log "  2. Configurare ~/.config/metnos/mail/mail.env (IMAP/SMTP)"
-log "  3. Pairare Telegram via /pair-channel (se canale Telegram desiderato)"
-log "  4. Avviare il servizio: sudo systemctl start metnos-http"
+log "=== Setup helper finished ==="
+log "Next steps:"
+log "  1. Configure ~/.config/metnos/owned_domains.json and trusted_origins.json"
+log "  2. Configure ~/.config/metnos/mail/mail.env (IMAP/SMTP)"
+log "  3. To use Telegram, pair it with /pair-channel"
+log "  4. Start the service: sudo systemctl start metnos-http"

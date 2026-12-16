@@ -19,7 +19,6 @@ import hashlib
 import hmac
 import ipaddress
 import secrets
-import threading
 import time
 import urllib.parse
 
@@ -214,10 +213,6 @@ def verify_admin_cookie(value: str, admin_key: str) -> bool:
     return hmac.compare_digest(sig, expected)
 
 
-_CONSUMED_ONBOARD_TOKENS: dict[str, int] = {}
-_ONBOARD_TOKEN_LOCK = threading.Lock()
-
-
 def consume_admin_onboard_token(
         value: str, admin_key: str, *, now: int | None = None) -> bool:
     """Verify and atomically consume a short-lived installer onboarding token."""
@@ -236,16 +231,15 @@ def consume_admin_onboard_token(
     expected = hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()[:32]
     if not hmac.compare_digest(sig.lower(), expected):
         return False
-    fingerprint = hashlib.sha256(value.encode()).hexdigest()
-    with _ONBOARD_TOKEN_LOCK:
-        expired = [key for key, deadline in _CONSUMED_ONBOARD_TOKENS.items()
-                   if deadline < current]
-        for key in expired:
-            _CONSUMED_ONBOARD_TOKENS.pop(key, None)
-        if fingerprint in _CONSUMED_ONBOARD_TOKENS:
-            return False
-        _CONSUMED_ONBOARD_TOKENS[fingerprint] = exp
-    return True
+    # One private, empty receipt per successful first sign-in. Exclusive
+    # creation also covers concurrent workers and survives service restarts.
+    fingerprint = hashlib.sha256(expected.encode("ascii")).hexdigest()
+    receipt = _C.PATH_USER_STATE / "onboard" / fingerprint
+    try:
+        return _C.create_private_text(receipt, "")
+    except (OSError, ValueError):
+        log.warning("Cannot record first sign-in in private state")
+        return False
 
 
 def issue_user_cookie(admin_key: str, device_id: str,

@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .. import ui
+from .. import i18n, ui
 
 
 _EXPECTED_SOURCE_DIRS = (
@@ -80,18 +80,18 @@ def _data_dir() -> Path:
 
 def _init_sqlite(path: Path, schema: str | None) -> bool:
     if path.exists():
-        ui.info(f"{path.name}: exists, leaving in place")
+        ui.info(i18n.t("p3_sqlite_exists", name=path.name))
         return False
     if schema is None:
         path.write_text("{}\n")
         path.chmod(0o600)
-        ui.ok(f"created placeholder: {path}")
+        ui.ok(i18n.t("p3_sqlite_placeholder", path=path))
         return True
     with sqlite3.connect(str(path)) as conn:
         conn.executescript(schema)
         conn.commit()
     path.chmod(0o600)
-    ui.ok(f"initialised sqlite: {path}")
+    ui.ok(i18n.t("p3_sqlite_initialised", path=path))
     return True
 
 
@@ -124,7 +124,7 @@ def _init_i18n(data: Path) -> bool:
                 "SELECT count(DISTINCT key) FROM i18n").fetchone()[0]
         except sqlite3.Error:
             n = "?"
-        ui.ok(f"i18n.sqlite seeded from bundled catalog ({n} keys, en+it)")
+        ui.ok(i18n.t("p3_i18n_seeded", n=n))
         return True
     # Fallback: correct schema, empty — never the wrong `messages` table.
     with sqlite3.connect(str(p)) as conn:
@@ -153,7 +153,7 @@ def _verify_source() -> dict[str, Any]:
     if missing:
         ui.warn(f"source tree missing: {', '.join(missing)}")
     else:
-        ui.ok(f"source tree complete at {root}")
+        ui.ok(i18n.t("p3_source_complete", root=root))
     return {"source_ok": not missing, "repo_dir": str(root), "missing_dirs": missing}
 
 
@@ -807,7 +807,7 @@ def _compile_tutor_catalog() -> dict[str, Any]:
             "returncode": result.returncode,
             "elapsed_seconds": elapsed,
         }
-    ui.ok(f"Tutor catalog compiled and verified in {elapsed:.1f}s")
+    ui.ok(i18n.t("p3_tutor_ok", elapsed=elapsed))
     return {
         "compiled": True,
         "digest": digest,
@@ -839,15 +839,15 @@ def _ensure_birth_authorities_prepared() -> dict[str, Any]:
 
 def run(args: Any) -> dict[str, Any]:
     notes: dict[str, Any] = {}
-    ui.banner("Phase 3 — Metnos code & workspace", "Verify source, prepare empty databases")
+    ui.banner(i18n.t("p3_banner_title"), i18n.t("p3_banner_subtitle"), phase=3)
 
     # 1. Source tree verification
-    ui.step("Verifying source tree")
+    ui.step(i18n.t("p3_step_verify"))
     notes.update(_verify_source())
     _ensure_runtime_import_path()
 
     # 2. SQLite skeletons
-    ui.step("Initialising empty workspace databases")
+    ui.step(i18n.t("p3_step_sqlite"))
     data = _data_dir()
     data.mkdir(parents=True, exist_ok=True)
     created = 0
@@ -857,7 +857,7 @@ def run(args: Any) -> dict[str, Any]:
     notes["sqlite_created"] = created
 
     # 3. i18n bootstrap
-    ui.step("Bootstrapping i18n message store")
+    ui.step(i18n.t("p3_step_i18n"))
     _init_i18n(data)
 
     # 4. Birth authority inputs.  The read-only preflight names a missing or
@@ -868,7 +868,7 @@ def run(args: Any) -> dict[str, Any]:
     if getattr(args, "managed", False):
         # Initial adoption was completed by the authenticated administrative
         # transition. This process verifies it without publishing generations.
-        ui.step("Verifying the installed executor catalog")
+        ui.step(i18n.t("p3_verify_catalog"))
         notes["contracts"] = _verify_contract_store_for_installation()
     else:
         ui.step("Verifying the Birth authority inputs")
@@ -879,7 +879,7 @@ def run(args: Any) -> dict[str, Any]:
 
     # The language selection predates the signing key. Materialize its signed,
     # atomic authority now; repeating phase 3 is byte-idempotent.
-    ui.step("Signing the instance localization request")
+    ui.step(i18n.t("p3_step_locale"))
     notes["localization"] = _persist_localization_request()
     if not notes["localization"].get("persisted"):
         ui.warn(
@@ -890,9 +890,9 @@ def run(args: Any) -> dict[str, Any]:
     # 5. Tutor F2 catalog. Documentation and runtime manifests are compiler
     # inputs, so this step automatically rebuilds only when their content stamp
     # changes; unchanged vectors are reused by the catalog compiler.
-    ui.step("Compiling the Tutor catalog from public documentation "
-            "(the first build can take several minutes)")
-    notes["tutor_catalog"] = _compile_tutor_catalog()
+    ui.step(i18n.t("p3_step_tutor"))
+    with ui.activity("Indexing the Tutor guide"):
+        notes["tutor_catalog"] = _compile_tutor_catalog()
     if not notes["tutor_catalog"].get("compiled"):
         ui.fail("Tutor catalog compilation failed: "
                 f"{notes['tutor_catalog'].get('error', 'unknown error')}")

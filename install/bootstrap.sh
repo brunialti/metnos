@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Metnos installer — bootstrap entry point.
 #
-# Two invocation modes:
-#
-#   1) From a clone (recommended for review):
-#        git clone https://github.com/brunialti/metnos.git
-#        cd metnos
-#        bash install/bootstrap.sh
-#
-#   2) From the web (convenience):
-#        curl -fsSL https://metnos.com/install.sh | sh
+# From a checkout, run bash install/bootstrap.sh --help for options.
 #
 # This shell layer is intentionally minimal. It only does what cannot be
 # done in Python yet: find the supported Python 3.12, create a venv, install
@@ -17,9 +10,6 @@
 # off to `python -m install`. Everything else lives in Python so it can
 # be reviewed and stepped through.
 #
-# Safe to re-run: idempotent (skips venv creation if present, skips pip
-# install if packages already importable).
-
 set -euo pipefail
 
 # ─────── Config ───────────────────────────────────────────────────
@@ -36,13 +26,54 @@ PYTHON_MIN_MAJOR=3
 PYTHON_MIN_MINOR=12
 CHECK_ONLY=0
 for _argument in "$@"; do
-  if [ "$_argument" = "--check" ]; then
-    CHECK_ONLY=1
-  fi
+  case "$_argument" in
+    --help|-h)
+      cat <<'HELP'
+METNOS   /   SETUP                         Ubuntu 24.04 x86-64 · Python 3.12
+Use a regular account in the clone. Setup uses English and requires systemd.
+
+GET STARTED
+  bash install/bootstrap.sh --packages    List packages for local setup
+  bash install/bootstrap.sh --check       Check this host and its services
+  bash install/bootstrap.sh               Install or resume
+
+Help and --packages make no changes. Other commands can prepare .venv.
+Setup asks for consent before sudo. Optional accounts can wait.
+
+RESUME AND OPTIONS
+
+  --resume           Keep completed phases (default)
+  --force-phase N    Repeat one phase and continue (0 consent, 1–6 setup)
+  --only-phase N     Run just phase N (1–6), including required preparation
+  --yes, -y          Use defaults after prior consent. Skip optional accounts
+  --force            Continue past some phase 1 errors. Fix them first instead
+
+GUIDES   Installation · install/README.md    Services · install/SERVICES.md
+HELP
+      exit 0 ;;
+    --check) CHECK_ONLY=1 ;;
+    --packages)
+      if [ "$#" != 1 ]; then
+        printf '%s\n' "Use --packages alone." >&2
+        exit 2
+      fi
+      manifest="$(dirname "${BASH_SOURCE[0]}")/manifest.toml"
+      if [ ! -f "$manifest" ] || ! command -v python3.12 >/dev/null; then
+        printf '%s\n' "Run from a complete clone with Python 3.12 installed." >&2
+        exit 1
+      fi
+      exec python3.12 -I -B - "$manifest" <<'PYTHON'
+import sys, tomllib
+with open(sys.argv[1], 'rb') as source:
+    packages = tomllib.load(source)['system_packages']
+print(*dict.fromkeys(packages['debian'] + packages['ubuntu_24_04_all_local']))
+PYTHON
+      ;;
+  esac
 done
 
 # ─────── Pretty output (works without rich) ───────────────────────
-if [ -t 1 ] && [ "${NO_COLOR:-}" = "" ]; then
+if [ -t 1 ] && [ -z "${NO_COLOR+x}" ] && [ "${TERM:-}" != dumb ] && [ "${TERM:-}" != unknown ]; then
   BOLD=$'\033[1m'; DIM=$'\033[2m'; GREEN=$'\033[32m'
   YELLOW=$'\033[33m'; RED=$'\033[31m'; BLUE=$'\033[34m'; RESET=$'\033[0m'
 else
@@ -57,12 +88,8 @@ fail()   { printf "  %s✗%s %s\n" "$RED" "$RESET" "$1" >&2; exit 1; }
 info()   { printf "    %s%s%s\n" "$DIM" "$1" "$RESET"; }
 
 # ─────── 0. Welcome ───────────────────────────────────────────────
-banner "Metnos installer · bootstrap"
-printf "  %sA self-hosted architecture shaped by its installed executors.%s\n" "$DIM" "$RESET"
-printf "  %sMIT · metnos.com%s\n\n" "$DIM" "$RESET"
-
-# ─────── 1. Find a suitable python ────────────────────────────────
-step "Locating CPython ${PYTHON_MIN_MAJOR}.${PYTHON_MIN_MINOR} for Linux x86_64"
+banner "Metnos · Setup"
+step "1/3  Checking Linux x86_64 and Python 3.12"
 PY_BIN=""
 for candidate in python3.12 python3; do
   if command -v "$candidate" >/dev/null 2>&1; then
@@ -79,7 +106,7 @@ PY_VER=$("$PY_BIN" -c 'import sys; print(".".join(map(str, sys.version_info[:3])
 ok "Python ${PY_VER} at $(command -v "$PY_BIN")"
 
 # ─────── 2. Locate or fetch the repo ──────────────────────────────
-step "Locating Metnos source tree"
+step "2/3  Preparing the installer in your clone"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_DIR=""
 if [ -f "$SCRIPT_DIR/../install/manifest.toml" ]; then
@@ -107,14 +134,13 @@ fi
 METNOS_VENV="${METNOS_VENV:-$REPO_DIR/.venv}"
 
 # ─────── 3. Create / verify venv ──────────────────────────────────
-step "Setting up Python virtual environment"
 if [ -d "$METNOS_VENV" ] && [ -x "$METNOS_VENV/bin/python" ]; then
   "$METNOS_VENV/bin/python" -c "import sys; sys.exit(0 if sys.implementation.name == 'cpython' and sys.version_info[:2] == (${PYTHON_MIN_MAJOR}, ${PYTHON_MIN_MINOR}) else 1)" || fail "Existing virtual environment uses an unsupported Python; choose a Python 3.12 environment."
   EXISTING_VER=$("$METNOS_VENV/bin/python" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))')
   ok "Reusing existing venv ($METNOS_VENV, Python $EXISTING_VER)"
 else
   mkdir -p "$(dirname "$METNOS_VENV")"
-  "$PY_BIN" -m venv "$METNOS_VENV" || fail "venv creation failed"
+  "$PY_BIN" -m venv "$METNOS_VENV" || fail "Could not create .venv. On Ubuntu, install python3.12-venv and check write access to the clone."
   ok "Created venv at $METNOS_VENV"
 fi
 
@@ -123,17 +149,11 @@ VENV_PIP="$METNOS_VENV/bin/pip"
 
 # ─────── 4. Install the exact release dependencies ────────────────
 if [ -f "$REPO_DIR/requirements-linux-x86_64.lock" ]; then
-  step "Installing hash-verified release dependencies"
-  # Retry: alcune reti corrompono i transfer TLS grandi a tratti (bad record
-  # mac). Riprova l'intero install fino a 4 volte prima di arrendersi.
-  # Log su file (niente pipe) così l'exit status è quello di pip, non di tail.
-  if [ "$CHECK_ONLY" = 1 ]; then
-    _piplog=$(mktemp "${TMPDIR:-/tmp}/metnos-pip.XXXXXXXX") || fail "cannot create temporary pip log"
-    trap 'rm -f -- "$_piplog"' EXIT HUP INT TERM
-  else
-    _piplog="${METNOS_USER_STATE:-/tmp}/install/pip.log"
-    mkdir -p "$(dirname "$_piplog")" 2>/dev/null || _piplog="/tmp/metnos-pip.log"
-  fi
+  step "3/3  Checking and installing pinned Python packages in .venv"
+  info "The first download may take several minutes."
+  # Keep a private failure log even in check mode. Do not pipe pip's exit code.
+  _piplog=$(mktemp "${TMPDIR:-/tmp}/metnos-pip.XXXXXXXX") || fail "cannot create temporary pip log"
+  info "Follow this step in another terminal with tail -f $_piplog"
   _deps_ok=0
   for _a in 1 2 3 4; do
     if "$VENV_PIP" install --no-cache-dir --timeout 90 --retries 5 \
@@ -141,10 +161,15 @@ if [ -f "$REPO_DIR/requirements-linux-x86_64.lock" ]; then
          -r "$REPO_DIR/requirements-linux-x86_64.lock" >"$_piplog" 2>&1; then
       _deps_ok=1; break
     fi
-    warn "dependency install attempt $_a failed (network?), retrying…"
-    sleep 4
+    if [ "$_a" -lt 4 ]; then
+      warn "Package download or verification failed (attempt $_a/4). Retrying in 4 seconds…"
+      sleep 4
+    fi
   done
-  [ "$_deps_ok" = 1 ] || { tail -4 "$_piplog"; fail "runtime dependency install failed after retries (see $_piplog)"; }
+  if [ "$_deps_ok" != 1 ]; then
+    fail "Package setup failed after 4 attempts. Check your connection, disk space and the private log $_piplog, then retry."
+  fi
+  rm -f -- "$_piplog"
   ok "Runtime dependencies installed"
 else
   fail "Release dependency lock missing from $REPO_DIR; use a complete public release."
@@ -162,13 +187,6 @@ export METNOS_INSTALL_ROOT="$REPO_DIR"
 # flat runtime root from the selected checkout, ahead of inherited paths.
 export PYTHONPATH="$REPO_DIR:$REPO_DIR/runtime${PYTHONPATH:+:$PYTHONPATH}"
 
-if [ "$CHECK_ONLY" = 1 ]; then
-  rm -f -- "$_piplog"
-  trap - EXIT HUP INT TERM
-fi
-
-banner "Handing off to Python installer"
-# Run from REPO_DIR so `python -m install` resolves the installer package
-# from THIS source tree, never from the caller's current directory.
+export PYTHONDONTWRITEBYTECODE=1
 cd "$REPO_DIR"
 exec "$VENV_PY" -m install "$@"

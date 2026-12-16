@@ -224,36 +224,47 @@ shown as unavailable and nothing else breaks.
 
 ## Quick start
 
-Metnos installs on Linux x86-64 with systemd and Python 3.12.
+Use a regular account with sudo on **Ubuntu 24.04 x86-64** with systemd. Allow 8 GB
+free plus space for models. Start on a trusted network. The web interface uses plain
+HTTP on port 8770 on all interfaces. Keep this port off the public Internet.
+
+Setup works in an interactive terminal, including over SSH. No desktop or
+graphical browser is required on the server. Open the private link on your own
+computer as described in the [SSH instructions](install/README.md#first-access-over-ssh).
 
 ```bash
-git clone https://github.com/brunialti/metnos.git
+sudo apt-get update
+sudo apt-get install git python3.12 python3.12-venv
+git clone --depth 1 https://github.com/brunialti/metnos.git
 cd metnos
+bash install/bootstrap.sh --help
+```
+
+**Choose before setup.** For a first installation, keep the local defaults. To reuse
+a model server or other services, [prepare a service profile](install/SERVICES.md)
+first. Review the Ubuntu packages proposed by apt, then check your system.
+
+```bash
+packages=$(bash install/bootstrap.sh --packages) && sudo apt-get install $packages
 bash install/bootstrap.sh --check
+```
+
+The check may prepare `.venv` in the clone. If a requirement fails, fix it and
+repeat the check. Once it passes, run the installer as your regular user.
+
+```bash
 bash install/bootstrap.sh
 ```
 
-Install the system packages first: the [installer guide](install/README.md) has the
-command.
+Setup runs in English. Use the arrow keys and Enter, or type your answer.
+Choose the app language, read the notice and review the plan before sudo.
+The bar counts saved phases out of six. To resume, run the same command with the
+same profile. Optional accounts can wait.
 
-The installer asks for administrator access, creates a dedicated `metnos` service
-account and runs six phases that can be resumed: dependencies, models and companion
-services, verified source and Tutor catalog, encrypted credentials, system services,
-first access. At the end it prints the address of this server and a one-use first-access
-link.
-
-```bash
-systemctl list-units 'metnos*'
-curl http://127.0.0.1:8770/agent/health
-```
-
-Open the printed link on the server, or a printed address from another device on the
-same trusted private network. Then send one harmless real request, such as “What time is
-it, and which time zone are you using?” A health answer proves that the server started;
-the answer in the chat proves that planning and execution work together.
-
-Requirements, options, model endpoints and existing services are in the
-[installer guide](install/README.md), also in [Italian](install/INSTALL.md).
+Open **one** of the private first-access links within 15 minutes. Keep it secret.
+Ask “What time is it, and which time zone are you using?” in chat to check a real
+request. The [installation guide](install/README.md)
+covers downloads, troubleshooting and getting a fresh link.
 
 ## FAQ
 
