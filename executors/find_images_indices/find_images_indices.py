@@ -947,6 +947,11 @@ def _diagnostic_code(args: dict) -> str | None:
     return None
 
 
+def _has_time_filter(args: dict) -> bool:
+    window = args.get("time_window")
+    return isinstance(window, str) and window.strip() not in ("", "all")
+
+
 def _diagnostic_args_invalid(args: dict) -> bool:
     query = args.get("query_text")
     if not isinstance(query, str) or not query.strip().startswith(FAILURE_MARKER):
@@ -959,7 +964,7 @@ def _diagnostic_args_invalid(args: dict) -> bool:
             "near_lat", "near_lon", "min_face_pixels", "min_face_count", "max_face_count",
             "text_score_min",
         ))
-        or args.get("time_window", "all") not in (None, "", "all")
+        or _has_time_filter(args)
         or args.get("similarity_threshold", 0) not in (None, 0)
     )
 
@@ -1056,7 +1061,6 @@ def _filter_unified(
     near_lat = args.get("near_lat")
     near_lon = args.get("near_lon")
     radius_km = float(args.get("radius_km", 5.0))
-    time_window = args.get("time_window") or "all"
     similarity_threshold = float(args.get("similarity_threshold", 0.0))
     # text_score_min: soglia sul contributo testuale isolato (cosine BGE-M3
     # + BM25 boost). Default 0.25 quando `query_text` e' presente: la query
@@ -1088,8 +1092,6 @@ def _filter_unified(
     # quel criterio VINCE e match_all e' ignorato — l'utente vuole una ricerca
     # filtrata, non tutto il corpus. Bug 31/5: «fammi vedere foto di persone in
     # montagna» con match_all=true azzerava query_text → 31445 random. §2.4.
-    # match_all=true da solo non ha criteri da azzerare → passa _check_args e
-    # il downstream (nessun narrowing) ritorna tutto.
 
     applied_paths_filter = None
     if paths_filter:
@@ -1106,7 +1108,8 @@ def _filter_unified(
             }
 
     # Time window
-    if time_window != "all":
+    if _has_time_filter(args):
+        time_window = args["time_window"]
         win = _parse_time_window(time_window)
         if win is None:
             # §2.8 NO SILENT FAILURE: il filtro temporale e' stato richiesto ma il
@@ -1512,28 +1515,20 @@ def _filter_unified(
     return out_dict
 
 
-def _check_args(args: dict) -> str | None:
-    if bool(args.get("match_all")):
-        return None  # match_all=true e' un criterio valido: enumera tutto il corpus
-    has_query = bool(args.get("query_text"))
-    has_ref = bool(args.get("reference_images"))
-    _names = args.get("names")
-    has_name = bool(args.get("name")) or bool(
-        isinstance(_names, list) and _names
+def _has_search_criterion(args: dict) -> bool:
+    """Require a search term, a filter, or an explicit request for all photos."""
+    return (
+        args.get("match_all") is True
+        or _has_time_filter(args)
+        or any(isinstance(args.get(key), str) and args[key].strip() for key in ("query_text", "name"))
+        or any(isinstance(args.get(key), list) and any(str(x).strip() for x in args[key])
+               for key in ("names", "reference_images", "paths_filter"))
+        or (args.get("near_lat") is not None and args.get("near_lon") is not None)
+        or any(args.get(key) is not None
+               for key in ("min_face_pixels", "min_face_count", "max_face_count"))
+        or (isinstance(args.get("similarity_threshold"), (int, float))
+            and args["similarity_threshold"] > 0)
     )
-    has_gps = (args.get("near_lat") is not None and args.get("near_lon") is not None)
-    has_paths_filter = bool(args.get("paths_filter"))
-    has_face_filter = (
-        args.get("min_face_pixels") is not None
-        or args.get("min_face_count") is not None
-        or args.get("max_face_count") is not None
-    )
-    if not (has_query or has_ref or has_name or has_gps or has_paths_filter or has_face_filter):
-        return (
-            "missing search criterion: provide one of query_text|name|"
-            "reference_images|near_lat+near_lon|paths_filter|min_face_*"
-        )
-    return None
 
 
 def _index_missing_result(base_path: Path | None, *, diagnostic=False) -> dict:
@@ -1581,9 +1576,10 @@ def invoke(args):
             legacy_idx,
         )
 
-    err = _check_args(args)
-    if err:
-        return {"ok": False, "error": err}
+    if not _has_search_criterion(args):
+        return {"ok": False, "entries": [], "error_class": "invalid_input",
+                "error_code": "search_criterion_missing",
+                "error": _msg("ERR_IMAGE_SEARCH_CRITERION")}
 
     # §2.4: un anno/mese-anno in query_text è un filtro temporale, non
     # contenuto. Estrailo in time_window (se non già esplicito) prima dello
@@ -1596,9 +1592,7 @@ def invoke(args):
             if _residual:
                 args["query_text"] = _residual
             else:
-                # query SOLO temporale ("foto del 2016") → enumera la finestra
                 args.pop("query_text", None)
-                args["match_all"] = True
             log.info("find_images_indices: temporal split → time_window=%r, "
                      "query_text=%r", _tw, args.get("query_text"))
 
@@ -1622,7 +1616,6 @@ def invoke(args):
                 args["query_text"] = _resid
             else:
                 args.pop("query_text", None)  # solo persone → tutte le loro foto
-                args["match_all"] = True
             log.info("find_images_indices: persons split → names=%r op=%s query_text=%r",
                      _persons, _op, args.get("query_text"))
 

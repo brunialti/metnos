@@ -40,21 +40,18 @@ concurrency_key   = "none"
 equivalence_gate  = "unverified"
 
 [description]
-it = "SCOPO: cerca foto indicizzate per contenuto, persona o volto. PATTERN: find_images_indices(query_text=\"mare\"); name=\"nome\"; min_face_pixels=40000. NON: EXIF di path noti -> get_files; file di una cartella per path -> find_files. OUT: entries=[{path,score}] + metadata{total_count,total_size_gb}."
-en = "SCOPO: search indexed photos by content, person or face. PATTERN: find_images_indices(query_text=\"sea\"); name=\"name\"; min_face_pixels=40000. NON: EXIF of known paths -> get_files; files of a folder by path -> find_files. OUT: entries=[{path,score}] + metadata{total_count,total_size_gb}."
+it = "SCOPO: cerca foto indicizzate per periodo, contenuto, persona o volto. PATTERN: find_images_indices(time_window=\"2024-06\"); query_text=\"mare\"; name=\"nome\"; min_face_pixels=40000. NON: EXIF di file -> get_files; file per path -> find_files. OUT: entries=[{path,score}] + metadata{total_count,total_size_gb}."
+en = "SCOPO: search indexed photos by period, content, person or face. PATTERN: find_images_indices(time_window=\"2024-06\"); query_text=\"sea\"; name=\"name\"; min_face_pixels=40000. NON: EXIF of known paths -> get_files; files by path -> find_files. OUT: entries=[{path,score}] + metadata{total_count,total_size_gb}."
 
 [code]
 files  = ["find_images_indices.py"]
-digest = "sha256:8e81a07aab3d35de530cacca83c2eff734593a762596e8ce363d97b1b089bf9b"
+digest = "sha256:1640c1b9e6338ef486894c35a338e20930fee8756509cc45989517b8db968fa6"
 
 [args]
 type     = "object"
 required = []
-# Almeno UN criterio di ricerca (§7.3, convenzione requires_one_of): senza, lo
-# step e' incompleto → l'executor da' "missing search criterion" e il
-# compound-decomposer DEFERISCE al planner (gate _step_schema_coherent). Allinea
-# la validazione interna find_images_indices.py:1217-1230 allo schema.
-requires_one_of = [["query_text", "name", "names", "reference_images", "near_lat", "paths_filter", "min_face_pixels", "min_face_count", "max_face_count"]]
+# L2 checks presence. The executor checks the values and the GPS pair.
+requires_one_of = [["query_text", "name", "names", "reference_images", "near_lat", "paths_filter", "min_face_pixels", "min_face_count", "max_face_count", "time_window", "match_all", "similarity_threshold"]]
 
 [args.properties.base_path]
 type        = "string"
@@ -67,8 +64,8 @@ en = "Root directory of the collection. OPTIONAL: (a) ABSOLUTE/relative PATH = d
 type        = "boolean"
 
 [args.properties.match_all.description]
-it = "Se true, enumera TUTTE le foto indicizzate del corpus, senza criterio di ricerca. USO CORRETTO: \"quante foto in totale\" (final \"${stepN.@count} foto\"); \"quanti GB occupano le foto\" (final \"${stepN.metadata.total_size_gb} GB\"). Conteggio in metadata.total_count, spazio in metadata.total_size_gb / total_size_bytes. NON combinare con query_text/name/gps: match_all vince e azzera gli altri criteri. Default false."
-en = "If true, enumerate ALL indexed photos in the corpus, with no search criterion. CORRECT USE: \"how many photos in total\" (final \"${stepN.@count} photos\"); \"how many GB do photos take\" (final \"${stepN.metadata.total_size_gb} GB\"). Count in metadata.total_count, size in metadata.total_size_gb / total_size_bytes. Do NOT combine with query_text/name/gps: match_all wins and clears the other criteria. Default false."
+it = "Usa true solo per tutte le foto indicizzate. I filtri restano attivi. Per i totali usa ${stepN.@count} foto o ${stepN.metadata.total_size_gb} GB."
+en = "Use true only to list all indexed photos. Filters still apply. For totals use ${stepN.@count} photos or ${stepN.metadata.total_size_gb} GB."
 
 [args.properties.query_text]
 type        = "string"
@@ -169,8 +166,8 @@ format      = "time-window"
 default     = "all"
 
 [args.properties.time_window.description]
-it = "Periodo delle foto (data EXIF se disponibile, altrimenti modifica del file). 'all' non impone un limite temporale. Accetta date, anni, mesi, durate relative e intervalli tramite il sistema temporale comune. Conserva le espressioni relative: il runtime calcola le date nel fuso configurato. Le espressioni ambigue richiedono un chiarimento; un filtro non valido non viene ignorato."
-en = "Photo period (EXIF date when available, otherwise file modification time). 'all' imposes no time limit. Accepts dates, years, months, relative durations and intervals through the shared temporal system. Preserve relative expressions: the runtime calculates dates in the configured timezone. Ambiguous expressions require clarification; an invalid filter is not ignored."
+it = "Basta il periodo, anche senza testo o nome. Data EXIF o, se assente, data nel nome o nel percorso. Mantieni le durate relative. 'all' toglie il limite temporale."
+en = "A period alone is sufficient. Use the EXIF date or, if missing, the date in the filename or path. Keep relative durations. 'all' removes the time limit."
 
 [args.properties.top_k]
 type        = "integer"
@@ -295,12 +292,12 @@ hint = []
 [[tests]]
 name   = "criterio_mancante_fallisce"
 input  = { base_path = "/tmp/metnos_test_unified" }
-expect = { ok = false, error_contains = "criterion" }
+expect = { ok = false, field_eq = { error_code = "search_criterion_missing" } }
 
 [[tests]]
 name   = "base_path_inesistente_fallisce"
 input  = { base_path = "/tmp/metnos_does_not_exist_xyz_unified", query_text = "mare" }
-expect = { ok = false, error_contains = "non trovato" }
+expect = { ok = false, field_eq = { error_code = "ERR_PATH_NOT_FOUND" } }
 
 [[tests]]
 name   = "idx_arg_ignored_no_crash"
