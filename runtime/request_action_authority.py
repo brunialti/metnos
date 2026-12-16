@@ -11,7 +11,9 @@ from uuid import uuid4
 from detection_lexicon import native_ready_mapping, phrase_spans, polarity_state_at
 from frozen_plan_consent import executor_binding, fingerprint as imprint
 from prefilter import _ACTION_VALUES_RE, _action_text, canonical_verb_spans
-from request_action_contract import ACTIONS, FOLDER_CHECK, UnresolvedAction, folder_probe_arguments, rule_for
+from request_action_contract import (
+    ACTIONS, ACTION_MESSAGE_KEYS, FOLDER_CHECK, UnresolvedAction, folder_probe_arguments, rule_for,
+)
 from vocab import PRODUCER_VERBS, canonical_object, detect_implicit_actions
 
 
@@ -557,8 +559,7 @@ def refusal(rejection, context):
     if rejection.ask and not rejection.action:
         return {"ok": False, "error_class": REFUSED,
                 "error": get("MSG_REQUEST_ACTION_CLARIFY_SCOPE"), "ask": True}
-    action = get({"delete": "MSG_ACTION_DELETE", "move": "MSG_ACTION_MOVE",
-                  "send": "REQUEST_ACTION_SEND", "share": "REQUEST_ACTION_SHARE"}[rejection.action])
+    action = get(ACTION_MESSAGE_KEYS[rejection.action])
     if rejection.ask:
         text = get("MSG_REQUEST_ACTION_CLARIFY", action=action)
     else:

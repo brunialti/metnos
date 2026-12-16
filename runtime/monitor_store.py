@@ -40,6 +40,7 @@ MAX_SCAN_BYTES = 16 * 1024 * 1024
 VACUUM_PAGES = 128
 PRUNE_BATCH = 512
 MIGRATION_TIMEOUT = 120
+SUMMARY_STALL_ATTEMPTS = 3
 log = logging.getLogger(__name__)
 _SCHEMA = """
 CREATE TABLE meta (revision INTEGER NOT NULL, epoch TEXT NOT NULL);
@@ -566,17 +567,41 @@ class MonitorIndex:
     def _maintain_closed(self, *, now=None):
         now = now.astimezone(timezone.utc) if now else datetime.now(timezone.utc)
         deadline = time.monotonic() + 0.1
+        db = self.connection
+
+        def stop_step():
+            nonlocal expired
+            expired = time.monotonic() >= step_deadline
+            return expired
+
         try:
+            # Readers and collectors reopen the same index between retries.
+            db.execute("CREATE TABLE IF NOT EXISTS monitor_closed_status ("
+                       "id INTEGER PRIMARY KEY CHECK(id=1), interrupts INTEGER NOT NULL, streak INTEGER NOT NULL)")
             while time.monotonic() < deadline:
                 step_deadline = time.monotonic() + 0.5
-                self.connection.set_progress_handler(lambda: time.monotonic() >= step_deadline, 1000)
+                expired = False
+                db.set_progress_handler(stop_step, 1000)
                 try:
-                    with self.connection:
-                        self.connection.execute("BEGIN IMMEDIATE")
+                    with db:
+                        db.execute("BEGIN IMMEDIATE")
                         if self._pending_import_bytes(self.legacy_paths()) or not self._advance_closed(now):
-                            break
+                            return
+                        db.execute("UPDATE monitor_closed_status SET streak=0 WHERE streak>0")
+                except sqlite3.OperationalError as error:
+                    if not expired or getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT:
+                        raise
+                    break
                 finally:
-                    self.connection.set_progress_handler(None, 0)
+                    db.set_progress_handler(None, 0)
+            else:
+                return
+            with db:
+                streak = db.execute(
+                    "INSERT INTO monitor_closed_status VALUES (1,1,1) ON CONFLICT(id) DO UPDATE SET "
+                    "interrupts=interrupts+1, streak=streak+1 RETURNING streak").fetchone()[0]
+            if streak == SUMMARY_STALL_ATTEMPTS:
+                log.warning("Monitor closed summaries not advancing after %d interrupted steps", streak)
         except (OSError, ValueError, sqlite3.DatabaseError) as error:
             # A derived window can be retried. The event batch is already durable.
             if not index_busy(error):
@@ -947,7 +972,13 @@ class MonitorIndex:
         acquired = [item.get("latest_event_at") for item in collectors if item.get("latest_event_at")]
         active = [item for item in collectors if item["alive"] is True and not item.get("stopped")]
         history_truncated = len(paths) > 256
+        interrupts = None
+        if self.connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='monitor_closed_status'"
+        ).fetchone():
+            interrupts = self.connection.execute("SELECT interrupts FROM monitor_closed_status").fetchone()
         return {"invalid_lines": row[0], "truncations": row[1],
+                "summary_interrupts": interrupts[0] if interrupts else 0,
                 "latest_event_at": max(acquired) if acquired else latest,
                 "revision": self.connection.execute("SELECT revision FROM meta").fetchone()[0],
                 "collectors": collectors, "stale": any(item["stale"] for item in collectors),

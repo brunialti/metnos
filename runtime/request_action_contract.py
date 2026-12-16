@@ -4,7 +4,11 @@ from __future__ import annotations
 import re
 
 
-ACTIONS = frozenset({"delete", "move", "send", "share"})
+ACTION_MESSAGE_KEYS = {
+    "delete": "MSG_ACTION_DELETE", "move": "MSG_ACTION_MOVE",
+    "send": "REQUEST_ACTION_SEND", "share": "REQUEST_ACTION_SHARE",
+}
+ACTIONS = frozenset(ACTION_MESSAGE_KEYS)
 FOLDER_CHECK = "_request_action_folder"
 _SELECTOR = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 _SELECTOR_FIELDS = ("targets", "destinations", "scope")

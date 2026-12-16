@@ -19,6 +19,7 @@ from monitor_rollups import HOURLY_DAYS, RETENTION_DAYS
 from monitor_store import MonitorIndex
 from monitor_sql import StatisticalReader
 from monitor_views import MAX_BUCKETS, adapt_request, build_timeline, build_view
+from request_action_contract import ACTION_MESSAGE_KEYS
 
 log = logging.getLogger(__name__)
 HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -177,7 +178,7 @@ async def _serve(request, *, data=False, export=False):
     user_id = request.get("authenticated_user_id")
     storage_scope = hashlib.sha256(f"metnos-monitor:{user_id}".encode()).hexdigest()[:24] if user_id else None
     context = {"view": view, "monitor": payload, "filter_options": payload.pop("filter_options"),
-               "monitor_storage_scope": storage_scope}
+               "monitor_storage_scope": storage_scope, "action_message_keys": ACTION_MESSAGE_KEYS}
     if export:
         # Dettaglio e pagina esportano esattamente la vista consultata.
         exported = ({name: payload[name] for name in ("request", "calls", "segments", "timeline")}

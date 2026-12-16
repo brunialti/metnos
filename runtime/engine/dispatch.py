@@ -41,6 +41,7 @@ from . import (
     is_output_policy_enabled,
 )
 from executor_helpers import catalog_names
+from request_action_contract import ACTION_MESSAGE_KEYS
 from request_grounding import guards as _request_grounding_guards, preserve_named_file_folders
 import detection_lexicon_seed_reconciliation as _reconciliation_lex
 # SoT delle operazioni singolari ratificate (ADR 0002): il loro oggetto non
@@ -8465,7 +8466,7 @@ def _insert_outbound_data_gate(framework, query: str, runtime_ctx, catalog):
 # operazione di massa su questi merita conferma umana. write/create sono
 # additivi → fuori (primo taglio, bug live 1ba8e2c4 6/7 era una delete).
 _MASS_MUTATION_VERBS = ("delete", "move")
-_MASS_ACTION_KEY = {"delete": "MSG_ACTION_DELETE", "move": "MSG_ACTION_MOVE"}
+_MASS_ACTION_KEY = {verb: ACTION_MESSAGE_KEYS[verb] for verb in _MASS_MUTATION_VERBS}
 
 
 def _mass_mutation_threshold() -> int:

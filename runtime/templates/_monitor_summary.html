@@ -49,7 +49,7 @@
   </tr></thead>
   <tbody>{% for item in monitor.stopped_actions %}
     <tr>
-      <td>{{ msg('REQUEST_ACTION_' ~ item.action|upper) }}</td>
+      <td>{{ msg(action_message_keys[item.action]) if item.action in action_message_keys else item.action }}</td>
       <td>{{ item.code }}</td>
       <td>{{ item.source or '—' }}</td>
       <td>{{ m.number(item.count) }}</td>
