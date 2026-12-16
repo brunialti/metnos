@@ -1,0 +1,444 @@
+1
+00:00:01,100 --> 00:00:04,237
+How do I set up an email account in Metnos?
+
+2
+00:00:05,337 --> 00:00:08,048
+Can I ask before I connect my inbox?
+
+3
+00:00:09,148 --> 00:00:11,645
+Let's install Metnos and find out.
+
+4
+00:00:13,960 --> 00:00:18,121
+Sign in to Ubuntu as a regular user with
+sudo access.
+
+5
+00:00:19,271 --> 00:00:22,878
+A terminal is all you need, even over SSH.
+
+6
+00:00:24,028 --> 00:00:29,235
+The web interface uses plain HTTP, so keep
+it on a trusted network.
+
+7
+00:00:31,120 --> 00:00:33,683
+Start with the three packages shown here.
+
+8
+00:00:34,889 --> 00:00:39,477
+Then copy the project from GitHub, and step
+into the Metnos folder.
+
+9
+00:00:40,727 --> 00:00:45,664
+For this recording, I've unpacked the
+checked public build in that same folder.
+
+10
+00:00:47,400 --> 00:00:51,275
+Let's see what the installer offers before
+we change anything.
+
+11
+00:00:52,257 --> 00:00:55,257
+This first command just prints the
+instructions.
+
+12
+00:01:01,400 --> 00:01:05,519
+Here, we can ask the project for its own
+list of Ubuntu packages.
+
+13
+00:01:06,769 --> 00:01:10,759
+That long line comes from the same file the
+installer reads.
+
+14
+00:01:16,400 --> 00:01:19,644
+On a fresh machine, run these two lines
+together.
+
+15
+00:01:20,894 --> 00:01:23,842
+Check what Ubuntu wants to add before you
+confirm.
+
+16
+00:01:23,842 --> 00:01:26,677
+I've already installed those packages here.
+
+17
+00:01:28,560 --> 00:01:29,841
+Now, a choice.
+
+18
+00:01:30,891 --> 00:01:35,501
+On a new server, leave the settings alone.
+You'll get local services.
+
+19
+00:01:36,551 --> 00:01:41,651
+In this lab, I already have a language
+model, a search engine, and a map service.
+
+20
+00:01:42,701 --> 00:01:45,888
+I put their addresses in this file before
+starting.
+
+21
+00:01:47,560 --> 00:01:52,185
+Now run the check shown here. Notice the two
+dashes before the word check.
+
+22
+00:01:53,355 --> 00:01:55,869
+The first time you do this, the installer
+
+23
+00:01:55,869 --> 00:01:58,989
+builds a Python environment inside the
+folder.
+
+24
+00:02:00,239 --> 00:02:02,914
+See that log path? If you want more detail,
+
+25
+00:02:02,914 --> 00:02:05,765
+you can follow it from a second terminal.
+
+26
+00:02:12,660 --> 00:02:15,200
+Look for any required check that failed.
+
+27
+00:02:16,450 --> 00:02:20,888
+If a service can't be reached, fix its
+address and try the check again.
+
+28
+00:02:21,989 --> 00:02:26,599
+When everything is ready, run the same
+command without the extra option.
+
+29
+00:02:33,760 --> 00:02:36,023
+Use the arrow keys to choose a language
+
+30
+00:02:36,023 --> 00:02:38,817
+for the app. You can also type your answer.
+
+31
+00:02:40,067 --> 00:02:44,677
+I'll press Enter for English. The installer
+itself always speaks English.
+
+32
+00:02:50,310 --> 00:02:52,381
+Take a moment to read the notice.
+
+33
+00:02:54,281 --> 00:02:56,903
+Metnos can act on your behalf. A mistake
+
+34
+00:02:56,903 --> 00:02:59,957
+could change your files, or run up a bill.
+
+35
+00:03:01,857 --> 00:03:05,201
+Only enter the words on screen if you
+personally agree.
+
+36
+00:03:05,201 --> 00:03:07,447
+Pressing Enter alone stops here.
+
+37
+00:03:20,960 --> 00:03:25,648
+Before we give the installer permission to
+use sudo, let's review the plan.
+
+38
+00:03:27,119 --> 00:03:29,843
+Check the services and the network warning.
+
+39
+00:03:29,843 --> 00:03:33,563
+The web interface listens on every network
+connection.
+
+40
+00:03:35,113 --> 00:03:39,445
+If anything looks wrong, answer no.
+Otherwise, confirm the plan.
+
+41
+00:03:44,130 --> 00:03:48,505
+While the packages are being verified,
+notice the new service account.
+
+42
+00:03:49,648 --> 00:03:53,773
+It keeps the installation's files and keys
+separate from your own.
+
+43
+00:03:58,880 --> 00:04:00,880
+Watch the counter at the bottom.
+
+44
+00:04:02,051 --> 00:04:04,337
+Each mark represents a phase saved.
+
+45
+00:04:04,337 --> 00:04:07,706
+Some take seconds. Others take several
+minutes.
+
+46
+00:04:10,080 --> 00:04:12,705
+This is where our earlier choice pays off.
+
+47
+00:04:13,849 --> 00:04:17,046
+Metnos can use the three services I already
+have,
+
+48
+00:04:17,046 --> 00:04:19,695
+and download the pieces I'm missing.
+
+49
+00:04:20,945 --> 00:04:23,253
+When a download finishes, the installer
+
+50
+00:04:23,253 --> 00:04:26,216
+checks that it received the file it
+expected.
+
+51
+00:04:31,080 --> 00:04:35,967
+This second download gives Metnos a way to
+interpret images locally.
+
+52
+00:04:38,017 --> 00:04:40,892
+A different machine can take much longer
+here.
+
+53
+00:04:42,799 --> 00:04:47,045
+Follow the byte count on the right. It shows
+how much has arrived.
+
+54
+00:04:49,095 --> 00:04:53,833
+Keep this terminal open, especially if
+you're connected over SSH.
+
+55
+00:04:57,680 --> 00:05:02,460
+This optional download helps the browser
+recognise pictures in a grid.
+
+56
+00:05:03,710 --> 00:05:09,109
+Choosing no saves the download. If a grid
+appears, I'll need to solve it myself.
+
+57
+00:05:13,550 --> 00:05:17,362
+The installer is checking which tools belong
+to this release.
+
+58
+00:05:18,492 --> 00:05:22,611
+A signed catalog lets Metnos check those
+tools when it starts.
+
+59
+00:05:33,200 --> 00:05:36,487
+The timer is still moving. What's taking so
+long?
+
+60
+00:05:37,737 --> 00:05:42,133
+Metnos is building a search index for Tutor,
+its built-in guide.
+
+61
+00:05:43,383 --> 00:05:48,589
+That's how we'll get help about email
+without giving Metnos access to our inbox.
+
+62
+00:05:51,800 --> 00:05:56,738
+If your connection drops, come back to this
+same folder with the same settings.
+
+63
+00:05:57,809 --> 00:05:59,901
+Run the installation command again.
+
+64
+00:05:59,901 --> 00:06:03,250
+Metnos checks what's saved and picks up from
+there.
+
+65
+00:06:11,700 --> 00:06:13,749
+What does this new key protect?
+
+66
+00:06:14,999 --> 00:06:18,196
+The administrator key protects this
+installation.
+
+67
+00:06:18,196 --> 00:06:22,019
+Signing in to an outside service is a
+separate choice.
+
+68
+00:06:23,269 --> 00:06:27,832
+I'll skip this part. The command on the
+right brings you back here later.
+
+69
+00:06:32,680 --> 00:06:35,241
+Now the services start working together.
+
+70
+00:06:36,491 --> 00:06:41,399
+Give the installer a moment to check that
+the web interface actually responds.
+
+71
+00:06:49,480 --> 00:06:52,042
+You can take the suggested settings here.
+
+72
+00:06:53,121 --> 00:06:55,022
+I'd like to see each choice first,
+
+73
+00:06:55,022 --> 00:06:58,022
+so I'll press Enter to review them
+individually.
+
+74
+00:07:02,600 --> 00:07:07,595
+Think about the difference between enabling
+a skill, and signing into an account.
+
+75
+00:07:09,595 --> 00:07:14,397
+I can leave mail available, for example, and
+still keep my inbox private.
+
+76
+00:07:16,847 --> 00:07:19,340
+See that note in parentheses? It tells you
+
+77
+00:07:19,340 --> 00:07:22,075
+what each skill needs before it can work.
+
+78
+00:07:27,400 --> 00:07:31,028
+Watch the highlighted option as I use the
+arrow keys.
+
+79
+00:07:32,278 --> 00:07:36,715
+I'm leaving the paid model off, and I'll
+leave system commands off too.
+
+80
+00:07:49,480 --> 00:07:52,118
+That long address is a private invitation.
+
+81
+00:07:52,118 --> 00:07:55,369
+I've covered the secret part in this
+recording.
+
+82
+00:07:56,619 --> 00:07:59,863
+It works once, and expires after fifteen
+minutes.
+
+83
+00:08:01,113 --> 00:08:03,845
+If you need another one, repeat phase six.
+
+84
+00:08:09,280 --> 00:08:14,273
+If you're working over SSH, open a second
+terminal on your own computer.
+
+85
+00:08:15,673 --> 00:08:18,278
+Replace the last part with your usual login
+
+86
+00:08:18,278 --> 00:08:21,243
+and server name. Leave this command running.
+
+87
+00:08:22,643 --> 00:08:25,955
+It gives your browser a private route back
+to Metnos.
+
+88
+00:08:28,440 --> 00:08:32,628
+Now paste the local link into your browser,
+without opening it yet.
+
+89
+00:08:34,173 --> 00:08:38,718
+Change just the port number. Here, that
+means adding a one at the front.
+
+90
+00:08:40,268 --> 00:08:45,133
+Leave everything after the slash exactly as
+it is. Now open the link.
+
+91
+00:08:47,840 --> 00:08:51,152
+We're in. Let's ask that question from the
+beginning.
+
+92
+00:08:52,365 --> 00:08:55,503
+How do I set up an email account in Metnos?
+
+93
+00:08:56,763 --> 00:09:00,220
+Tutor suggests the words I can use when I'm
+ready.
+
+94
+00:09:01,480 --> 00:09:04,745
+And there's our answer. My inbox is still
+private.
+
+95
+00:09:06,640 --> 00:09:09,952
+Now it's your turn. What would you like to
+try first?
+
+96
+00:09:11,184 --> 00:09:15,473
+Ask how it works first. Then decide what you
+want Metnos to do.

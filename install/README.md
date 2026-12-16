@@ -3,6 +3,11 @@
 One guided installer sets up a complete Metnos server on Linux: a dedicated service account,
 the verified code, models, helper services and a first-access link.
 
+> **[Download the installation video](https://raw.githubusercontent.com/brunialti/metnos/main/support/videos/Metnos-installation-EN.mp4)** (English, 9 min 18 s, MP4, 26.8 MB) · [English subtitles (SRT)](https://raw.githubusercontent.com/brunialti/metnos/main/support/videos/Metnos-installation-EN.srt)
+>
+> Follow all six phases in a real terminal, from the first checks to opening
+> the web interface through an SSH tunnel. Only long waits are shortened.
+
 ## 1. Prepare Ubuntu
 
 Use a regular account with sudo on Ubuntu 24.04 x86-64 with systemd and Internet
