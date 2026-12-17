@@ -1183,6 +1183,14 @@ def _entries_to_2d_matrix(entries: list) -> list[list]:
     return matrix
 
 
+def _limit_deep_crawl(args: dict, query: str) -> None:
+    """Apply the same technical mode limit in serial and parallel preparation."""
+    if args.get("mode") in ("research", "archive") and not _runtime_safety_lexicon.has_deep_crawl_intent(query):
+        log.info("Executor: find_urls mode=%s → default "
+                 "(query informativa, no deep-crawl intent)", args.get("mode"))
+        args["mode"] = "default"
+
+
 def _normalize_values_carrier(args: dict) -> dict:
     """Materialize legacy values only when no record-source map owns them."""
     out = _preserve_explicit_record_source(args)
@@ -2754,10 +2762,8 @@ class Executor:
             if isinstance(top_k, int) and top_k < 100 \
                     and not re.search(r"\b\d+\b", query or ""):
                 args["top_k"] = 100
-        if step.tool == "find_urls" \
-                and args.get("mode") in {"research", "archive"}:
-            if not _runtime_safety_lexicon.has_deep_crawl_intent(query):
-                args["mode"] = "default"
+        if step.tool == "find_urls":
+            _limit_deep_crawl(args, query)
         return args
 
     def _parallel_preflight(
@@ -2913,7 +2919,7 @@ class Executor:
             progress=None) -> RunResult:
         if (_dispatch := sys.modules.get("engine.dispatch")) is not None:
             _dispatch._require_execution()
-        from request_action_authority import (RESUMED_GRANT, UNRESOLVED, active_request, bind_origin,
+        from request_action_authority import (RESUMED_GRANT, UNRESOLVED, active_request, before_effect, bind_origin,
                                               inspect_plan, is_refusal, proposed_grant, refusal,
                                               restore_file_text, rules_at_plan)
         from vaglio import request_action_plan
@@ -2945,6 +2951,12 @@ class Executor:
             reference_steps.append(observation)
 
         def argument_refused(position, tool, args, refusal):
+            if refusal.get("decision") == "needs_inputs":
+                result.final_kind = "ask"
+                result.final_text = ""
+                record(StepRun(step_idx=position, tool=tool, args={}, result=refusal,
+                               ok=True, latency_ms=0))
+                return
             from pipeline_effects import committed_mutations, pipeline_effect_counts
 
             details = []
@@ -3438,12 +3450,8 @@ class Executor:
             # Downgrade research/archive → default salvo intento ESPLICITO di
             # esplorare/archiviare un INTERO sito. Causa generalizzata: enum
             # pericoloso scelto senza la semantica dell'arg (§7.9 code>LLM).
-            if step.tool == "find_urls" and args.get("mode") in ("research", "archive"):
-                if not _runtime_safety_lexicon.has_deep_crawl_intent(query):
-                    log.info("Executor: find_urls mode=%s → default "
-                             "(query informativa, no deep-crawl intent)",
-                             args.get("mode"))
-                    args["mode"] = "default"
+            if step.tool == "find_urls":
+                _limit_deep_crawl(args, query)
 
             date_choice = None
             operand = self._date_operands.get(step.tool)
@@ -3801,8 +3809,12 @@ class Executor:
                     with (_bind_executor_progress(progress),
                           bind_origin(_step_args, reference_steps, self._catalog_map)):
                         from lre_answers import submit_rows_for_resume
-                        r = None
-                        if not (runtime_ctx or {}).get("_rows_continuation"):
+                        r = (before_effect(executor, args, runtime_ctx or {}, query)
+                             if request is not None and executor is not None else None)
+                        if r and r.get("decision") == "needs_inputs":
+                            argument_refused(i + 1, _exec_tool, args, r)
+                            break
+                        if r is None and not (runtime_ctx or {}).get("_rows_continuation"):
                             from filesystem_preflight import move_refusal, move_refusal_observation
                             closed = move_refusal(executor, args, runtime_ctx or {})
                             if closed:

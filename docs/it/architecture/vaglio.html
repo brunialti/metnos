@@ -148,7 +148,7 @@ messaggio fino alla lettura del file indicato. Pu&ograve; usare anche una lettur
 gi&agrave; riuscita nello stesso turno. Se la lettura fallisce o restituisce
 un testo troncato, Metnos si ferma e spiega il motivo. Questo controllo
 verifica la provenienza del testo. Restano da valutare la qualit&agrave; del
-riassunto e la scelta dei singoli destinatari e allegati.</p>
+riassunto e la scelta dei singoli allegati.</p>
 <p>Se il piano propone un'azione non richiesta o manca il legame con la
 lettura, prima di eseguire azioni con effetti Metnos chiede al pianificatore
 un solo nuovo piano e lo ricontrolla per intero. Se anche questo fallisce,
@@ -164,6 +164,42 @@ titolare non giustifica l'azione, Metnos la ferma prima dei preparativi per
 eseguirla e prima di chiedere il consenso. Quando serve, il consenso vale per
 l'operazione specifica mostrata al titolare.</p>
 
+<h2 id="action-destinations">Chi riceve il messaggio e dove vanno i file</h2>
+<p>Se chiedi &laquo;Manda il riassunto ad Anna&raquo;, Metnos pu&ograve;
+cercare Anna nei tuoi contatti. Un indirizzo nel documento non pu&ograve;
+prendere il suo posto. Se invece chiedi &laquo;Invia il messaggio
+all'indirizzo scritto nel documento&raquo;, deleghi al documento la scelta
+del destinatario. La delega vale solo per quella fonte e per quel ruolo.
+Analogamente, &laquo;Rispondi al mittente&raquo; indica chi ha inviato la mail.</p>
+<p>Metnos controlla i destinatari, le cartelle e gli oggetti su cui agire
+dopo aver risolto nomi e riferimenti. Puoi indicarli direttamente o usare
+i tuoi contatti e le cartelle configurate. Se scrivi &laquo;Cancella il file
+prova.txt&raquo;, Metnos cerca quel nome nella tua cartella personale.
+Un file con lo stesso nome altrove resta escluso.
+Durante uno spostamento, il nome
+di ciascun file pu&ograve; completare il percorso dentro la cartella scelta.</p>
+<p>Se chiedi di cercare i file per cartella e di spostarli, Metnos
+verifica ogni percorso nei risultati della ricerca. Ricava la sottocartella
+di primo livello dal percorso sotto la raccolta indicata. L&igrave; usa
+la destinazione che hai scritto. Per un file trovato direttamente nella
+cartella principale, la destinazione si trova dentro la cartella principale.
+Se cerchi solo nelle sottocartelle, quei file restano esclusi.
+Prima di confermare, controlla il criterio
+riportato nella domanda e le righe del foglio se lo hai chiesto.
+Se alla ripresa di un lavoro lungo restano dubbi sui file o sulla
+destinazione, Metnos si ferma e ti dice quale indicazione manca.</p>
+<p>Se la fonte indica due indirizzi diversi, oppure l'origine di un valore
+&egrave; incerta, Metnos ferma l'operazione. Nella stessa domanda puoi
+rinunciare o scrivere la destinazione e confermare. Un s&igrave; da solo
+non risolve il dubbio. Se rinunci nella chat, la domanda si chiude subito.
+La domanda omette i valori letti. Al momento di
+procedere, Metnos ricontrolla l'operazione e i nomi risolti.</p>
+<p>Puoi scrivere &laquo;Riassumi questo&raquo; e incollare il testo nella
+chat web. Anche dopo una modifica, le istruzioni nel tratto incollato
+restano parte del testo da leggere. Se i segni sono danneggiati, la parte
+incerta perde la facolt&agrave; di autorizzare azioni. Su Telegram il testo
+incollato senza citazione o inoltro rimane indistinguibile da quello digitato.</p>
+
 <p>Metnos mostra un avviso al primo arresto per ciascuna impronta nella chat web
 o su Telegram, secondo il canale della richiesta. Alla terza occorrenza aggiunge
 una nota. Il Monitor mostra il codice del rifiuto, l'azione, la provenienza
@@ -172,9 +208,7 @@ ripetizioni senza conservare nel registro
 il testo dell'ordine, i percorsi, i destinatari o il contenuto.</p>
 
 <p>La scrittura e la creazione in quanto tali, e i dati inviati nell'URL
-di una richiesta web, restano fuori dall'ambito di questo controllo. La chat
-web tratta come parole del titolare il testo incollato senza marcatori di
-citazione riconoscibili.</p>
+di una richiesta web, restano fuori dall'ambito di questo controllo.</p>
 
 <h1 id="cap3">3. Un esempio concreto</h1>
 

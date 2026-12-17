@@ -574,7 +574,7 @@ def _process_completion_callback(sender_id: str, dialog_id: str,
     callback = callback if isinstance(callback, dict) else {}
     gated = callback.get("type") in {
         "gate_dispatch", "managed_dependency_resume", "resume_engine_gate",
-        "resume_executor_gate_tail", "resume_lre_rest",
+        "resume_executor_gate_tail", "resume_lre_rest", "resume_action_roles",
     }
     nonce = str(callback.get("nonce") or dialog_id)
     if gated:
@@ -722,6 +722,9 @@ def _dispatch_completion(sender_id: str, dialog_id: str,
                               str(on_complete["request_turn_id"]))
 
     values = state.get("values_collected") or {}
+
+    if callback_type == "resume_action_roles":
+        return _resume_action_roles(on_complete, values, state, actor=actor, channel=channel)
 
     if callback_type == "resume_frozen_plan":
         return _process_frozen_plan_resume(
@@ -1619,6 +1622,7 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                  frozen_record: dict | None = None,
                  request_text: str | None = None,
                  request_action_grant: str | None = None,
+                 role_answer: tuple[dict, dict] | None = None,
                  wait: bool = True) -> dict:
     """Esegue UN executor per conto di un dialogo. Ritorna sempre un result.
 
@@ -1659,6 +1663,11 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                 return {"ok": False, "orchestration_error": True,
                         "error": _msg("MSG_TUTOR_HANDOFF_STALE"),
                         "error_class": "stale_contract"}
+        if role_answer is not None:
+            bound = _bind_role_answer(ex, *role_answer)
+            if not bound:
+                return {"ok": False, "final_message_hint": _msg("MSG_ACTION_ROLE_MISSING")}
+            args, request_action_grant = bound
         import agent_runtime
         from request_action_authority import REQUEST_TEXT, RESUMED_GRANT, bind_request
 
@@ -1747,6 +1756,48 @@ def _messaggio_da_result(res) -> str:
     if isinstance(res, CompletionResult):
         return res.text or _msg("MSG_ACTION_DONE")
     return str(res)
+
+
+def _bind_role_answer(tool, callback, values):
+    from request_action_authority import REQUEST_TEXT, proposed_grant
+    from request_action_roles import answered_arguments
+
+    # Re-resolve the operation exactly as at question time. The only permitted
+    # difference in the second binding is a leaf the owner has just supplied.
+    args, text = callback["args"], callback[REQUEST_TEXT]
+    original, _ = proposed_grant(tool, args, callback, text, answered=True)
+    if not original or original != callback["grant"]:
+        return None
+    try:
+        actual = answered_arguments(args, callback["slots"], values)
+    except (KeyError, TypeError, IndexError, ValueError):
+        return None
+    if not actual:
+        return None
+    grant, _ = proposed_grant(tool, actual, callback, text, answered=True)
+    if not grant:
+        return None
+    return actual, grant
+
+
+def _resume_action_roles(callback, values, state, *, actor, channel):
+    from approval_request import role_approved
+    from request_action_authority import REQUEST_TEXT
+
+    if not role_approved(values):
+        return _msg("MSG_GATE_NO_ACTION")
+    failed = _msg("MSG_ACTION_ROLE_MISSING")
+    if (callback.get("actor") != actor or not callback.get("turn_id")
+            or callback["turn_id"] != state.get("origin_turn_id")):
+        return failed
+    result = _esegui_ramo(
+        callback["tool"], callback["args"], actor=actor, channel=channel,
+        owner_user_id=callback["owner_user_id"],
+        target_device=callback.get("target_device"), turn_id=callback["turn_id"],
+        conversation_id=callback.get("conversation_id") or "",
+        source_request_id=callback.get("source_request_id") or "",
+        request_text=callback[REQUEST_TEXT], role_answer=(callback, values))
+    return _messaggio_da_result(result)
 
 
 def _process_gate_dispatch(on_complete: dict, values: dict,
@@ -3469,10 +3520,18 @@ def orchestrate_needs_inputs(obs: dict, *,
     on_complete = payload.get("on_complete")
     # Runtime-owned callback types are capabilities, not executor output.
     if isinstance(on_complete, dict):
-        if on_complete.get("type") == "resume_frozen_plan":
+        if on_complete.get("type") in {"resume_frozen_plan", "resume_action_roles"}:
             return {"ok": False, "error": "reserved_callback_type"}
         if on_complete.get("type") == "rerun_query_with_record_kind":
             on_complete = dict(on_complete, conversation_id=conversation_id)
+    from approval_request import RoleQuestion
+    if isinstance(payload, RoleQuestion):
+        on_complete = dict(payload.frozen)
+        if (not origin_turn_id or on_complete.get("turn_id") not in (origin_turn_id, None, "")
+                or on_complete.get("owner_user_id") not in (owner_user_id, None, "")
+                or on_complete.get("actor") not in (actor, None, "")):
+            return {"ok": False, "error": _msg("MSG_ACTION_ROLE_MISSING")}
+        on_complete.update(turn_id=origin_turn_id, actor=actor, conversation_id=conversation_id)
     timeout_s = int(payload.get("timeout_s") or 3600)
 
     return invoke_get_inputs_internal(

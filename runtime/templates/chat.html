@@ -741,11 +741,11 @@ function loadCmdBuf(){
     return trimmed;
   } catch(_){ return []; }
 }
-function pushCmdBuf(text){
+function pushCmdBuf(text, mask){
   if(!text || !text.trim()) return;
   const buf = loadCmdBuf();
-  if(buf.length && buf[buf.length-1] === text) return; // dedup consecutivi
-  buf.push(text);
+  if(!mask && buf.length && buf[buf.length-1] === text) return; // dedup consecutivi
+  buf.push(mask ? {text, mask} : text);
   while(buf.length > CMDBUF_MAX) buf.shift();
   try { localStorage.setItem(CMDBUF_KEY, JSON.stringify(buf)); } catch(_){}
 }
@@ -788,7 +788,7 @@ async function retryTurn(turnId){
       console.error('retry: q (input) not in scope');
       return;
     }
-    q.value = data.query;
+    setComposer(data.query, data.paste_mask);
     q.focus();
     // Triggera submit via `form.requestSubmit(btn)` (modo canonico,
     // funziona con addEventListener('submit')) o fallback su btn.click().
@@ -960,7 +960,9 @@ function appendDialogReask(container, bubble, turnId){
       if(turnId && node.dataset.historyTurnId === turnId){ nearest = node; break; }
     }
     if(nearest && !q.value.trim()){
-      q.value = nearest.dataset.copytext;
+      const text = nearest.dataset.copytext;
+      const saved = loadCmdBuf().findLast(item => item.text === text);
+      setComposer(text, saved?.mask || nearest.dataset.pasteMask);
       q.dispatchEvent(new Event('input', {bubbles:true}));
     }
     q.focus();
@@ -1001,7 +1003,7 @@ function add(cls, text, meta, persist, attachments, galleryInfo, htmlMode, histo
         el.style.textDecorationStyle = 'dotted';
         el.title = CHAT_I18N.codePrefillHint;
         el.addEventListener('click', () => {
-          q.value = t;
+          setComposer(t);
           q.focus();
           q.setSelectionRange(t.length, t.length);
         });
@@ -1752,7 +1754,7 @@ function attachDecisionButtons(bubble, decision){
       // buio.
       row.querySelectorAll('button').forEach(x => { x.disabled = true; });
       pendingDecision = {decision: verdict, turn_id: decision.turn_id};
-      q.value = label;
+      setComposer(label);
       form.requestSubmit ? form.requestSubmit()
                          : form.dispatchEvent(new Event('submit', {cancelable: true}));
     });
@@ -2022,7 +2024,42 @@ function autoGrowQ(){
   q.style.height = 'auto';
   q.style.height = Math.min(q.scrollHeight + 2, _qMaxH()) + 'px';
 }
-q.addEventListener('input', () => { _qUserResized = false; autoGrowQ(); });
+// Offsets in the textarea count UTF-16 units. Keep the mark on the text,
+// including when the same letters occur on both sides of an edit.
+let pasteMask = '', beforeEdit, pastePending = false;
+function setComposer(text, mask){
+  q.value = text;
+  pasteMask = mask || '';
+  beforeEdit = null;
+  pastePending = false;
+}
+q.addEventListener('paste', () => { pastePending = true; });
+q.addEventListener('beforeinput', () => {
+  beforeEdit = [q.value, q.selectionStart, q.selectionEnd];
+});
+q.addEventListener('input', event => {
+  const pasted = pastePending || event.inputType === 'insertFromPaste';
+  if(pasted || pasteMask || /^history/.test(event.inputType)){
+    const [old, start, end] = beforeEdit || ['', 0, 0];
+    const current = q.value, inserted = current.length - old.length + end - start;
+    const mask = pasteMask || '0'.repeat(old.length);
+    if(beforeEdit && inserted >= 0 && !/^history/.test(event.inputType)
+        && current.startsWith(old.slice(0, start)) && current.endsWith(old.slice(end))){
+      pasteMask = mask.slice(0, start) + (pasted ? '1' : '0').repeat(inserted) + mask.slice(end);
+    } else if(beforeEdit && !pasted && /^delete/.test(event.inputType)
+              && current === old.slice(0, q.selectionStart) + old.slice(q.selectionStart + old.length - current.length)){
+      const pos = q.selectionStart;
+      pasteMask = mask.slice(0, pos) + mask.slice(pos + old.length - current.length);
+    } else if(event.inputType || pasted){
+      pasteMask = '1'.repeat(current.length);
+    }
+    if(!pasteMask.includes('1')) pasteMask = '';
+  }
+  beforeEdit = null;
+  pastePending = false;
+  _qUserResized = false;
+  autoGrowQ();
+});
 window.addEventListener('resize', () => {
   _qLastAuto = Date.now();
   if(!_qUserResized) autoGrowQ();
@@ -2052,8 +2089,8 @@ q.addEventListener('keydown', (e) => {
   if(e.key === 'ArrowUp'){
     const buf = loadCmdBuf();
     if(!buf.length) return;
-    if(cmdIdx === -1){ cmdDraft = q.value; cmdIdx = buf.length; }
-    if(cmdIdx > 0){ cmdIdx--; q.value = buf[cmdIdx]; e.preventDefault();
+    if(cmdIdx === -1){ cmdDraft = {text:q.value, mask:pasteMask}; cmdIdx = buf.length; }
+    if(cmdIdx > 0){ cmdIdx--; setComposer(buf[cmdIdx].text ?? buf[cmdIdx], buf[cmdIdx].mask); e.preventDefault();
       autoGrowQ();
       requestAnimationFrame(() => q.setSelectionRange(q.value.length, q.value.length));
     }
@@ -2061,8 +2098,8 @@ q.addEventListener('keydown', (e) => {
     if(cmdIdx === -1) return;
     const buf = loadCmdBuf();
     cmdIdx++;
-    if(cmdIdx >= buf.length){ cmdIdx = -1; q.value = cmdDraft; }
-    else { q.value = buf[cmdIdx]; }
+    if(cmdIdx >= buf.length){ cmdIdx = -1; setComposer(cmdDraft.text, cmdDraft.mask); }
+    else { setComposer(buf[cmdIdx].text ?? buf[cmdIdx], buf[cmdIdx].mask); }
     e.preventDefault();
     autoGrowQ();
     requestAnimationFrame(() => q.setSelectionRange(q.value.length, q.value.length));
@@ -2548,6 +2585,9 @@ form.addEventListener('submit', async (e) => {
     return;
   }
   const query = q.value.trim();
+  const start = q.value.length - q.value.trimStart().length;
+  const marked = pasteMask.slice(start, start + query.length);
+  const mask = marked.includes('1') ? marked : '';
   // La decisione vale per QUESTO invio e per nessun altro: la si preleva
   // subito, cosi' un turno scritto a mano dopo un tap non la eredita.
   const decisionForThisTurn = pendingDecision;
@@ -2560,13 +2600,13 @@ form.addEventListener('submit', async (e) => {
   // Slash command: per default gestito client-side. Se handleSlashCommand
   // ritorna false (es. /help, /admin), prosegue al form submit normale
   // cosi' il server runtime lo dispatcha (admin_chat_commands).
-  if(query.startsWith('/')){
+  if(!mask && query.startsWith('/')){
     const handledClientSide = await handleSlashCommand(query);
     if(handledClientSide){
       add('me', query);
       pushCmdBuf(query);
       cmdIdx = -1; cmdDraft = '';
-      q.value = '';
+      setComposer('');
       autoGrowQ();
       q.focus();
       return;
@@ -2584,9 +2624,10 @@ form.addEventListener('submit', async (e) => {
   }
   const submittedQueryBubble = add('me', displayMe);
   const submittedQuery = loadHistory().slice(-1)[0];
-  if(query) pushCmdBuf(query);
+  if(mask) submittedQueryBubble.dataset.pasteMask = mask;
+  if(query) pushCmdBuf(query, mask);
   cmdIdx = -1; cmdDraft = '';
-  q.value = '';
+  setComposer('');
   autoGrowQ();
   // Snapshot files per questo turno + clear UI
   const filesForTurn = attachedFiles.slice();
@@ -2667,6 +2708,7 @@ form.addEventListener('submit', async (e) => {
         // imposta da solo il Content-Type con boundary multipart.
         const fd = new FormData();
         fd.append('query', query || CHAT_I18N.defaultImageQuery);
+        if(mask) fd.append('paste_mask', mask);
         fd.append('conversation_id', conversationId);
         fd.append('device_token', deviceToken);
         filesForTurn.forEach((f, i) => {
@@ -2679,6 +2721,7 @@ form.addEventListener('submit', async (e) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(Object.assign({
             query,
+            ...(mask ? {paste_mask:mask} : {}),
             conversation_id: conversationId,
             device_token: deviceToken,
           }, decisionForThisTurn ? {

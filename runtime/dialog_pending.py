@@ -563,6 +563,16 @@ def _consume_pending_step_unlocked(sender_id: str, dialog_id: str, var: str,
     submissions[var] = {"source": source, "at": submitted_at}
     state["submissions"] = submissions
     state["step_index"] = idx + 1
+    # Full-page submissions consume the whole form in order. In a conversation
+    # the remaining replacement values have no purpose after a refusal.
+    callback = state.get("on_complete")
+    if (var == "decision" and isinstance(callback, dict) and callback.get("type") == "resume_action_roles"
+            and source not in {"http_form_owner", "http_form_capability"}):
+        from approval_request import role_approved
+
+        # The callback verifies a genuine submission for each retained step.
+        if not role_approved(values) and all(step.get("optional") for step in dialog[idx + 1:]):
+            state["dialog"] = dialog = dialog[:idx + 1]
     # Persisti il sender_id NELLO stato (20/6): il callback on_complete
     # (resume_engine_gate / save_credentials_and_resume) legge
     # `state["sender_id"]` per ricaricare il pending — gli executor get_inputs/

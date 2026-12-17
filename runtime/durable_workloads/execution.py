@@ -913,7 +913,8 @@ class DurableExecutionBridge:
                 from undo import row_execution
 
                 request = approved_row_request(context, executor, args, partition=block["partition"])
-                with bind_request(request or "", {"owner_user_id": context.owner_user_id}):
+                with bind_request(request or "", {"owner_user_id": context.owner_user_id,
+                                                  "_sealed_rows": request is not None}):
                     if request is None or invocation_refusal(rules_at_plan(executor, args)) is not None:
                         if usage_sink is not None:
                             usage_sink.complete_local_capture()

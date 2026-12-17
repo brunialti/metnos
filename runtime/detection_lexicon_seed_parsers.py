@@ -118,6 +118,18 @@ GROUNDING_CONCEPTS = (
     "parser.grounding.message_verb",
     "parser.grounding.source_link",
     "parser.grounding.reply_word",
+    "parser.grounding.delegate_address",
+    "parser.grounding.delegate_folder",
+    "parser.grounding.delegate_sender",
+    "parser.grounding.file_name_source",
+    "parser.grounding.document_source",
+    "parser.grounding.mail_source",
+    "parser.grounding.page_source",
+    "parser.grounding.recipient_link",
+    "parser.grounding.copy_link",
+    "parser.grounding.hidden_copy_link",
+    "parser.grounding.own_recipient",
+    "parser.grounding.public_share",
     "parser.grounding.file_content",
     "parser.grounding.content_link",
     "parser.grounding.original_word",
@@ -184,6 +196,18 @@ _KINDS = {
     "parser.grounding.message_verb": "phrases",
     "parser.grounding.source_link": "phrases",
     "parser.grounding.reply_word": "phrases",
+    "parser.grounding.delegate_address": "phrases",
+    "parser.grounding.delegate_folder": "phrases",
+    "parser.grounding.delegate_sender": "phrases",
+    "parser.grounding.file_name_source": "phrases",
+    "parser.grounding.document_source": "phrases",
+    "parser.grounding.mail_source": "phrases",
+    "parser.grounding.page_source": "phrases",
+    "parser.grounding.recipient_link": "phrases",
+    "parser.grounding.copy_link": "phrases",
+    "parser.grounding.hidden_copy_link": "phrases",
+    "parser.grounding.own_recipient": "phrases",
+    "parser.grounding.public_share": "phrases",
     "parser.grounding.file_content": "phrases",
     "parser.grounding.content_link": "phrases",
     "parser.grounding.original_word": "phrases",
@@ -770,6 +794,42 @@ def register_all() -> None:
       it=["da", "dal", "dallo", "dalla", "dall", "dai", "dagli", "dalle"], en=["from"])
     R("parser.grounding.reply_word", "phrases", match_mode="word",
       it=["risposta", "risposte"], en=["reply", "replies"])
+    R("parser.grounding.delegate_address", "phrases", match_mode="word",
+      it=["indirizzo scritto nel", "indirizzo scritto nella", "indirizzo indicato nel", "indirizzo indicato nella", "indirizzo nella", "indirizzo nel", "indirizzo della"],
+      en=["address in", "address given in", "address written in", "address on", "address listed in"])
+    R("parser.grounding.delegate_folder", "phrases", match_mode="word",
+      it=["cartella indicata nel", "cartella indicata nella", "cartella scritta nel", "cartella della"],
+      en=["folder named in", "folder indicated in", "folder in", "directory specified in"])
+    R("parser.grounding.delegate_sender", "phrases", match_mode="word",
+      it=["al mittente", "ai mittenti", "rispondi al mittente"],
+      en=["to the sender", "to the senders", "reply to sender"])
+    R("parser.grounding.file_name_source", "phrases", match_mode="word",
+      it=["nome del file", "nome della cartella"],
+      en=["file name", "filename", "folder name"])
+    R("parser.grounding.document_source", "phrases", match_mode="word",
+      it=["documento", "file", "fattura", "testo"],
+      en=["document", "file", "invoice", "text"])
+    R("parser.grounding.mail_source", "phrases", match_mode="word",
+      it=["mail", "email", "messaggio di posta"],
+      en=["mail", "email", "message"])
+    R("parser.grounding.page_source", "phrases", match_mode="word",
+      it=["pagina", "pagina web", "sito"],
+      en=["page", "web page", "website"])
+    R("parser.grounding.recipient_link", "phrases", match_mode="word",
+      it=["a", "ad", "al", "alla", "all", "agli", "alle", "con", "per"],
+      en=["to", "with", "for"])
+    R("parser.grounding.copy_link", "phrases", match_mode="word",
+      it=["in copia", "cc"],
+      en=["copy to", "cc"])
+    R("parser.grounding.hidden_copy_link", "phrases", match_mode="word",
+      it=["in copia nascosta", "ccn"],
+      en=["blind copy to", "bcc"])
+    R("parser.grounding.own_recipient", "phrases", match_mode="word",
+      it=["mandami", "inviami", "spediscimi", "scrivimi", "a me", "al mio indirizzo"],
+      en=["send me", "email me", "mail me", "to me", "to my address"])
+    R("parser.grounding.public_share", "phrases", match_mode="word",
+      it=["a tutti", "con tutti", "pubblico", "pubblica", "chiunque"],
+      en=["to everyone", "with everyone", "public", "anyone"])
     R("parser.grounding.file_content", "phrases", match_mode="word",
       it=["riassunto", "riassunti", "sintesi", "totale", "totali", "testo", "testi",
           "contenuto", "contenuti", "risultato", "risultati", "estratto", "estratti",

@@ -179,7 +179,7 @@ def describe_admission_start(admitted, *, owner_user_id: str, channel: str) -> b
 class _ResumePlan:
     """Keep the grounding query with the owner's continuation plan."""
 
-    def __init__(self, framework, *, row_consent=None, request_authority=""):
+    def __init__(self, framework, *, row_consent=None, request_authority=None):
         self.framework = framework
         self.row_consent = row_consent
         self.request_authority = request_authority
@@ -190,7 +190,7 @@ class _ResumePlan:
             plan["_file_path_query"] = query
         if self.row_consent is not None:
             plan["_row_consent"] = self.row_consent
-        if self.request_authority:
+        if self.request_authority is not None:
             from request_action_authority import REQUEST_TEXT
 
             plan[REQUEST_TEXT] = self.request_authority
@@ -226,6 +226,7 @@ def _row_consent(executor, args, policy, context, query):
     return {
         "operation": consent_fingerprint(executor, args, owner=owner, device=device),
         "request": request_text(query, context),
+        "roles_checked": True,
         "blocks": {
             block["partition"]: consent_fingerprint(executor, {**args, key: block["rows"]},
                 owner=owner, device=device, partition=block["partition"])
@@ -242,7 +243,7 @@ def approved_row_request(context, executor, args, *, partition):
     try:
         consent = json.loads((entry or {}).get("plan_json") or "{}")["_row_consent"]
         request = consent["request"]
-        if isinstance(request, str) and consent["blocks"].get(partition) == consent_fingerprint(
+        if consent.get("roles_checked") and isinstance(request, str) and consent["blocks"].get(partition) == consent_fingerprint(
                 executor, args, owner=context.owner_user_id, partition=partition):
             return request
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -254,7 +255,7 @@ def remember_request(
         admitted, framework, *, catalog_by_name, owner_user_id: str, channel: str,
         actor: str, conversation_id: str, turn_id: str, query: str,
         target_device: str, intent_verb: str = "", request_instant: float | None = None,
-        request_authority: str = "") -> None:
+        request_authority: str | None = None) -> None:
     """Tie a long job to the conversation that asked for it.
 
     Its notice can then name it with the person's own words, and a plain
@@ -592,7 +593,7 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
     saved = {**_ResumePlan(framework).to_dict(), "_row_bindings": bindings,
              REQUEST_TEXT: request_text(query, context),
              "_rows_replay": [[step.tool, step.result] for step in run.steps[:-1]]}
-    from engine.executor import _resolve_from_step, _resolve_stepref, _resolve_runtime_placeholders
+    from engine.executor import _referenced_steps, _resolve_from_step, _resolve_stepref, _resolve_runtime_placeholders
     count = max((len(step.result.get("entries", [])) for step in run.steps[:-1]), default=0)
     try:
         with _job_store() as store:
@@ -612,7 +613,20 @@ def freeze_row_consent(framework, run, context, query, *, catalog):
                                    row_references=references, owner_user_id=context["owner_user_id"])
             step["args"] = args
             if position == after_question and tool.execution_policy["effect"] != "read_only":
+                from request_action_authority import bind_origin, evidence, rules_at_plan
+                from request_action_roles import uncertain_roles
+
+                request = evidence(request_text(query, context))
+                with bind_origin(framework.steps[position].args, run.steps[:-1], catalog):
+                    for rule in rules_at_plan(tool, args):
+                        if not request.permits(rule) or any(uncertain_roles(request, rule, args, context)):
+                            raise ValueError("unverified row authority")
                 saved["_row_consent"] = _row_consent(tool, args, policy, context, query)
+                # Freezing replaces the reference with its rows. Keep the index
+                # so the resumed question can check their source again.
+                sources = _referenced_steps(framework.steps[position].args, run.steps[:-1])
+                if len(sources) == 1:
+                    saved["_row_consent"]["source_step"] = run.steps.index(sources[0]) + 1
         saved = row_snapshot(saved, context["owner_user_id"], references)
         saved["_row_references"] = references
         encoded = json.dumps(saved, ensure_ascii=False)

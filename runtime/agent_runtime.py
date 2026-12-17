@@ -2407,6 +2407,12 @@ def _invoke_executor_impl(executor, args, timeout_s=30, *, autonomy="supervised"
     request_actions = rules_at_plan(executor, args)
     if stopped := invocation_refusal(request_actions):
         return stopped
+    if request_actions and not _folder_probe:
+        from request_action_authority import active_request, before_effect
+        current = active_request.get()
+        if current and not current.context.get("_sealed_rows"):
+            if stopped := before_effect(executor, args, current.context, current.text):
+                return stopped
     # Validate temporal values again at the common invocation boundary. This
     # also covers direct API calls and form resumes, which have no query to
     # reinterpret. A clarification is not an additional authorization gate.
@@ -5175,6 +5181,8 @@ class TurnLog:
         # Scrubbing credenziali prima della serializzazione (ADR 0082):
         # passiamo da asdict (snapshot) e ri-iniettiamo le entry pulite.
         record = asdict(self)
+        if getattr(self, "paste_mask", ""):
+            record["paste_mask"] = self.paste_mask
         if self.notice is None:
             record.pop("notice", None)
         try:
@@ -7345,6 +7353,12 @@ def run_turn(user_query, *, model=None, k=None, k_min=5, k_max=8, progress=None,
             prepare_credentials_for_routing(user_query))
     authority_text = (redacted_query if _request_action_text is None else
                       _scrub_credentials(_request_action_text)[0])
+    if channel == "http" and _request_action_text is not None:
+        raw = redacted_query.encode("utf-16-le")
+        marked = authority_text.encode("utf-16-le")
+        log.paste_mask = ("".join("0" if raw[i:i+2] == marked[i:i+2] else "1"
+                                  for i in range(0, len(raw), 2)) if len(raw) == len(marked)
+                          else "1" * (len(raw) // 2))
     user_query_for_run = redacted_query
     enclosed = redacted_query.strip()
     if len(enclosed) > 2 and enclosed[0] not in enclosed[1:-1]:

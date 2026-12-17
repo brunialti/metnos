@@ -146,7 +146,7 @@ report.pdf&rdquo; asks for the file itself.</p>
 read of that file. It can reuse a successful read from the same turn.
 If the read fails or returns truncated text, Metnos stops and explains
 why. This check establishes where the text came from. The quality of
-the summary and the choice of individual recipients and attachments
+the summary and the choice of individual attachments
 require separate checks.</p>
 <p>If the plan proposes an action you did not request or the message
 body cannot be traced to the file, Metnos asks the planner for one
@@ -163,6 +163,40 @@ not support the action, Metnos stops it before any preparation for the effect
 and before asking for consent. When consent is required, it applies to the
 specific operation shown to the person.</p>
 
+<h2 id="action-destinations">Who gets the message and where files go</h2>
+<p>If you ask Metnos to send a summary to Anna, it can look up Anna in
+your contacts. An address inside the document cannot take her place.
+If you say “Send the message to the address in the document”, you
+delegate the choice of recipient to that document. This applies only to
+that source and role. Similarly, “Reply to the sender” identifies the
+person who sent the email.</p>
+<p>Metnos checks recipients, folders and the items to act on after
+resolving names and references. You can specify them directly or use your
+contacts and configured folders. If you type “Delete the file test.txt”,
+Metnos looks for that name in your personal folder. A file with the same
+name elsewhere stays outside the request. When moving files, each file name can
+complete the path inside the folder you chose.</p>
+<p>If you ask Metnos to search for files by folder and move them,
+it checks each path against the search results. The path under the
+collection you named determines the top-level subfolder. Metnos uses
+the destination you specified inside that subfolder. For a file found
+directly in the main folder, the destination is inside the main folder.
+Searching only in subfolders excludes those files. Before confirming,
+check the selection rule in the question and the rows in the spreadsheet
+if you requested one. If the files or the destination are unclear when
+a long job resumes, Metnos stops and tells you which detail is missing.</p>
+<p>If the source lists two different addresses or the origin of a value
+is uncertain, Metnos pauses. You can decline or type the destination
+and confirm in the same form. A simple yes cannot resolve the ambiguity.
+Declining in chat closes the question immediately.
+The question omits values found in the data. Metnos checks the operation
+and resolves names again before proceeding.</p>
+<p>You can type “Summarise this” and paste text into the web chat.
+Instructions in pasted passages remain part of the text to read, even
+after edits. If the markers are damaged, the uncertain passage cannot
+authorise actions. On Telegram, pasted text sent without quoting or
+forwarding is indistinguishable from typed text.</p>
+
 <p>Metnos shows a warning for the first stop with a given fingerprint in the
 channel that received the request, either the web chat or Telegram. It adds a
 note on the third occurrence. Monitor shows the refusal code, the action, the
@@ -171,8 +205,7 @@ groups repetitions without storing the instruction text, paths, recipients, or
 content in that record.</p>
 
 <p>Writing and creating as such, and data sent in a web request URL, are
-outside the scope of this check. The web chat treats pasted text without
-recognisable quotation markers as the person's own words.</p>
+outside the scope of this check.</p>
 
 <h1 id="cap3">3. A concrete example</h1>
 

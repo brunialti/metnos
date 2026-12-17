@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property, wraps
 from uuid import uuid4
 
@@ -29,7 +29,34 @@ _BOUNDARY = re.compile(r"[,;.!?\n]")
 _LEADS = ("request_lead", "clause_break")
 _GROUP = ("group_link", "each_word", "group_word", "record_word", "article")
 active_request = ContextVar("request_action_request", default=None)
+_sources = ContextVar("request_action_inputs", default=((), {}, {}))
 _read_origin = ContextVar("request_action_source", default=((), "", ""))
+
+
+def pasted_authority(text, mask):
+    """Only subtract from the submitted text. Browser positions use UTF-16."""
+    if not isinstance(mask, str) or not re.fullmatch("[01]+", mask) or "1" not in mask:
+        return ""
+    offset = 0
+    kept = []
+    for char in text:
+        width = 2 if ord(char) > 0xffff else 1
+        bit = mask[offset:offset+width]
+        if bit not in ("0"*width, "1"*width):
+            return ""
+        # A clipboard block cannot join two parts into a new instruction.
+        kept.append("\n" if bit[0] == "1" else char)
+        offset += width
+    if offset != len(mask):
+        return ""
+    marked = "".join(kept)
+    for match in re.finditer(r"\S+", text):
+        part = marked[match.start():match.end()]
+        if part.strip() and part != match[0]:
+            return ""
+    if not evidence(marked).actions <= evidence(text).actions:
+        return ""
+    return marked
 
 
 def request_text(query, context):
@@ -257,6 +284,8 @@ class Request:
     missing_object: frozenset[str] = frozenset()
     file_source: str = ""
     writes: tuple[tuple[str, str], ...] = ()
+    clauses: tuple = field(default=(), compare=False)
+    text: str = field(default="", compare=False, repr=False)
 
     def permits(self, rule):
         return (rule["action"], rule["object"]) in self.actions
@@ -322,6 +351,7 @@ def evidence(text):
     missing_object = set()
     prior_file = source = ""
     writes = []
+    clauses = []
     prior = None
     for action, start in spans:
         left = max((end for _, end in breaks if end <= start), default=0)
@@ -368,6 +398,13 @@ def evidence(text):
                 continue
             if message_verb or (not kind and _WORDS.search(tail)):
                 kind = "messages"
+            # A file qualifying the address is not also an attachment.
+            # Only cut the destination after an explicit message object.
+            for lo, _ in _phrases("delegate_address", tail):
+                if (any(obj == "messages" for _, obj in _object_matches(tail[:lo]))
+                        and not _phrases("attachment_word", tail)):
+                    tail, original, kind = tail[:lo], original[:lo], "messages"
+                    break
             kind = _send_object(verb[0], tail, original, kind)
             if kind == "messages" and _phrases("file_content", tail):
                 source = next((name for _, name, known, _ in _file_values(original) if known), prior_file)
@@ -377,6 +414,21 @@ def evidence(text):
                 kind = "dirs"
         if kind:
             actions.add((action, kind))
+            # A comma before the next quoted item in a list is not a new order.
+            end = right
+            while end < len(text) and text[end] == ",":
+                item = re.match(r'\s*["“«][^"”»\n]+["”»]\s*', text[end + 1:])
+                if item is None:
+                    break
+                end += 1 + item.end()
+            # "Delete the people Alfa and Beta" ends in a name, not a second order.
+            if action == "delete" and end < len(text):
+                for lo, hi in phrase_spans("parser.compound.list_connector", masked):
+                    if (lo == end and re.fullmatch(r"\s+[\w-]+\s*[.!?]?\s*", masked[hi:])
+                            and not any(pos >= hi for _, pos in spans)):
+                        end = len(text)
+                        break
+            clauses.append((action, kind, text[start:end]))
             prior = kind
         else:
             # The plan may suggest an object, but cannot supply its own authority.
@@ -390,7 +442,7 @@ def evidence(text):
     maintenance = not actions and any(_qualifier_only(masked[:start])
                                       for start, _ in _phrases("maintenance", masked))
     return Request(frozenset(actions), frozenset(clarification), maintenance, frozenset(missing_object),
-                   source, tuple(writes))
+                   source, tuple(writes), tuple(clauses), text)
 
 
 def rules_at_plan(executor, args):
@@ -425,7 +477,7 @@ def _referenced_sources(args, history, catalog):
         executor = catalog.get(step.tool)
         if executor is None:
             continue
-        producers.append(imprint((executor.name, _arguments_imprint(step.args or {}))))
+        producers.append(imprint((executor.name, _arguments_imprint(getattr(step, "args", {}) or {}))))
         if getattr(step, "ok", False):
             source = executor.name
     return tuple(sorted(set(producers))), source
@@ -434,9 +486,11 @@ def _referenced_sources(args, history, catalog):
 @contextmanager
 def bind_origin(args, history, catalog):
     current = _read_origin.set((*_referenced_sources(args, history, catalog), _arguments_imprint(args)))
+    inputs = _sources.set((history, catalog, args))
     try:
         yield
     finally:
+        _sources.reset(inputs)
         _read_origin.reset(current)
 
 
@@ -607,9 +661,9 @@ def consent_fingerprint(executor, args, *, owner, device=None, partition=None):
 
 
 def invocation_grant(executor, action, args, *, owner, device=None, folder=None, recipients=None):
-    grant = imprint((action, folder, consent_fingerprint(executor, args, owner=owner, device=device)))
-    if recipients and recipients.deliveries:
-        return imprint((grant, list(recipients.deliveries.items())))
+    grant = imprint(("roles", action, folder, consent_fingerprint(executor, args, owner=owner, device=device)))
+    if recipients and (recipients.deliveries or recipients.identities):
+        return imprint((grant, list(recipients.deliveries.items()), list(recipients.identities.items())))
     return grant
 
 
@@ -625,7 +679,55 @@ def resolve_folder(executor, args, **placement):
     return folder
 
 
-def proposed_grant(executor, args, context, query, *, report=True):
+def _role_question(executor, rule, args, context, text, slots, grant):
+    from approval_request import role_question
+    from messages import get
+    from monitor_request_actions import record
+
+    producers, source, target = _read_origin.get()
+    from request_action_roles import reading_source
+    source, source_key, readers = reading_source(source)
+    if not producers:
+        producers = tuple(imprint((s.tool, _arguments_imprint(s.args))) for s in readers)
+    action = rule["action"]
+    role_key = tuple(slots)
+    origin = producers or (context.get("turn_id") or uuid4().hex,)
+    fingerprint = imprint((context.get("owner_user_id") or context.get("actor"), action,
+                           rule["object"], target or _arguments_imprint(args), origin, role_key))
+    count = record(fingerprint, code=REFUSED, action=action, source=source)
+    label = get(ACTION_MESSAGE_KEYS[action])
+    if count == 1:
+        prompt = get("MSG_ACTION_ROLE_STOP", action=label, role="{role}",
+                     source=get(source_key) if source_key else "").strip()
+    else:
+        prompt = get("MSG_ACTION_ROLE_SHORT", action=label, role="{role}")
+    if count == 3:
+        prompt = get("MSG_REQUEST_ACTION_REPEATED", action=label, count=count) + " " + prompt
+    frozen = {"type": "resume_action_roles", "tool": executor.name, "args": args,
+              "slots": role_key, "grant": grant, REQUEST_TEXT: text,
+              **{k: context.get(k) for k in ("owner_user_id", "actor", "target_device",
+                                             "target_device_id", "turn_id", "conversation_id",
+                                             "source_request_id")}}
+    rows = max((len(v) for v in args.values() if isinstance(v, list)), default=1)
+    return role_question(prompt=prompt, slots=slots, count=rows, frozen=frozen)
+
+
+def before_effect(executor, args, context, query):
+    """Stop before a preview, a workload submission or a direct invocation."""
+    from request_action_roles import uncertain_roles
+
+    rules = rules_at_plan(executor, args)
+    if not rules or RESUMED_GRANT in context or context.get("_row_consent"):
+        return None
+    current = active_request.get()
+    request = current.request if current else evidence(request_text(query, context))
+    if not any(request.permits(r) and any(uncertain_roles(request, r, args, context)) for r in rules):
+        return None
+    grant, stop = proposed_grant(executor, args, context, query)
+    return stop or (None if grant else unresolved())
+
+
+def proposed_grant(executor, args, context, query, *, report=True, answered=False):
     """Bind the question to the operation shown, on the host that would execute it."""
     if not rules_at_plan(executor, args):
         return "", None
@@ -682,20 +784,32 @@ def proposed_grant(executor, args, context, query, *, report=True):
 
             recipients = None if device else MessageRecipients.for_action(
                 executor, action, args, owner=owner, actor=actor)
-            return invocation_grant(executor, action["action"], args, owner=owner,
-                                    device=device, folder=folder, recipients=recipients), None
+            grant = invocation_grant(executor, action["action"], args, owner=owner,
+                                     device=device, folder=folder, recipients=recipients)
+            if not answered:
+                from request_action_roles import uncertain_roles
+                text = request_text(query, context)
+                slots = list(uncertain_roles(evidence(text), action, args, context))
+                if slots:
+                    return "", (_role_question(executor, action, probe_args, context, text, slots, grant)
+                                if report else None)
+            return grant, None
     except UnresolvedAction:
         return "", unresolved()
     except (placement.PlacementError, LookupError, TypeError, ValueError, OSError):
-        pass
+        return "", unresolved()
     return "", None
 
 
 def consume_grant(executor, rule, args, *, owner, device=None, folder=None, recipients=None):
     current = active_request.get()
     context = current.context if current else {}
-    if not rule or RESUMED_GRANT not in context:
+    if not rule:
         return None
+    if RESUMED_GRANT not in context:
+        if context.get("_sealed_rows"):
+            return None
+        return before_effect(executor, args, dict(context, owner_user_id=owner), current.text if current else "")
     saved = context[RESUMED_GRANT]
     if not saved or saved != invocation_grant(executor, rule["action"], args, owner=owner,
                                               device=device, folder=folder, recipients=recipients):

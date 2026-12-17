@@ -44,3 +44,38 @@ def approval_request(*, prompt: str, title: str, on_approve: dict,
         },
         "final_message_hint": prompt,
     }
+
+
+def role_approved(values):
+    """Only explicit approval of the role question permits a replacement."""
+    return values.get("decision") == APPROVE
+
+
+class RoleQuestion(dict):
+    """The operation travels only to the owner's pending state, never to the form."""
+
+
+def role_question(*, prompt, slots, count, frozen):
+    fields = {"target": "MSG_ACTION_ROLE_TARGET", "recipient": "MSG_ACTION_ROLE_RECIPIENT",
+              "folder": "MSG_ACTION_ROLE_FOLDER", "audience": "MSG_ACTION_ROLE_AUDIENCE"}
+    def label(path, role):
+        if "cc" in path:
+            return _msg("MSG_ACTION_ROLE_CC")
+        if "bcc" in path:
+            return _msg("MSG_ACTION_ROLE_BCC")
+        return _msg(fields[role])
+
+    title = prompt.format(role=label(*slots[0]))
+    decision = {"var": "decision", "prompt": title,
+                "schema": {"kind": "choice", "choices": [
+                    {"label": _msg("MSG_ACTION_ROLE_DECLINE"), "value": "reject"},
+                    {"label": _msg("MSG_ACTION_ROLE_APPROVE"), "value": APPROVE}]}}
+    dialog = [decision]
+    for i, (path, role) in enumerate(slots):
+        dialog.append({"var": f"role{i}", "optional": True, "schema": {"kind": "text"},
+                       "prompt": _msg("MSG_ACTION_ROLE_ENTRY", number=i+1, role=label(path, role))})
+    description = _msg("MSG_ACTION_ROLE_SINGLE") if count == 1 else _msg("MSG_ACTION_ROLE_COUNT", count=count)
+    question = RoleQuestion(title=title, description=description, fmt="auto", dialog=dialog)
+    question.frozen = frozen
+    return {"ok": True, "decision": "needs_inputs", "needs_inputs": question,
+            "final_message_hint": title, "unanswered_message": title}

@@ -1594,6 +1594,11 @@ async def _resolve_open_http_turn(
     )
 
 
+def _action_input(request):
+    return ({"_request_action_text": request["request_action_text"]}
+            if "request_action_text" in request else {})
+
+
 async def _preprocess_turn(request: web.Request):
     """Pre-elabora una richiesta di turno (JSON o multipart immagini) in modo
     condiviso fra `turn()` (streaming inline legacy) e `turn_submit()`
@@ -1719,6 +1724,13 @@ async def _preprocess_turn(request: web.Request):
                     status, reason, _msg("ERR_CHAT_SESSION_WRITE_DENIED"),
                 ), None
 
+    # Pasted content remains input for reading. It cannot answer an open
+    # dialog, select a capability or supply the text of an instruction.
+    fields = form if ctype.startswith("multipart/") else body
+    if "paste_mask" in fields:
+        from request_action_authority import pasted_authority
+        request["request_action_text"] = pasted_authority(query, fields["paste_mask"])
+
     # One canonical structural pass before any LLM. Raw values may still be
     # consumed by a trusted pending dialog below, but Tutor never receives
     # them and no returned/prepared payload retains them.
@@ -1735,7 +1747,7 @@ async def _preprocess_turn(request: web.Request):
     # intenzione nuova, e piu' sotto azzera comunque lo stato pendente.
     _body = body if not ctype.startswith("multipart/") else {}
     _decision = str((_body or {}).get("decision") or "").strip().lower()
-    if _decision in ("yes", "no"):
+    if "request_action_text" not in request and _decision in ("yes", "no"):
         _q_run, _consumed, _immediate = _apply_cap_pending(
             sender_id, query, actor=actor, owner_user_id=user_id,
             decision=_decision,
@@ -1781,6 +1793,15 @@ async def _preprocess_turn(request: web.Request):
             credential_meta=credential_meta,
             redacted_fields=prepared_fields,
         )
+
+    if "request_action_text" in request:
+        import agent_runtime
+        prepared, meta, redacted = agent_runtime.prepare_credentials_for_routing(query)
+        return None, _preprocessed_turn_data(
+            query_for_run=prepared, immediate_msg=None, immediate_source="", immediate_turn_id="",
+            actor=actor, user_id=user_id, conversation_id=conversation_id, sender_id=sender_id,
+            reference_images=reference_images, original_query=safe_original_query, credential_meta=meta,
+            redacted_fields=redacted)
 
     # Dialog cancel intercept: la forma esatta manual/native-ready cancella il
     # dialog invece di essere routata a undo o accettata come valore testuale.
@@ -1988,6 +2009,7 @@ async def _turn_json(request: web.Request, agent_runtime, query: str, actor: str
                 reference_images=refs or None,
                 credential_meta=credential_meta,
                 credentials_prepared=True,
+                **_action_input(request),
                 redacted_fields=redacted_fields,
             ),
         )
@@ -2076,6 +2098,7 @@ async def _turn_sse(request: web.Request, agent_runtime,
             reference_images=refs or None,
             credential_meta=credential_meta,
             credentials_prepared=True,
+            **_action_input(request),
             redacted_fields=redacted_fields,
         )
 
@@ -3873,6 +3896,7 @@ async def turn_submit(request: web.Request) -> web.Response:
                     reference_images=refs or None,
                     credential_meta=runtime_credentials,
                     credentials_prepared=True,
+                    **_action_input(request),
                     redacted_fields=runtime_redacted_fields,
                 ),
             )
@@ -4591,6 +4615,7 @@ async def turn_retry_handler(request: web.Request) -> web.Response:
 
     return web.json_response({
         "ok": True, "query": query,
+        **({"paste_mask": turn["paste_mask"]} if turn.get("paste_mask") else {}),
         "submit_url": "/agent/turn/submit",
         "conversation_id": turn.get("conversation_id"),
         "deleted_cache_entries": deleted,
