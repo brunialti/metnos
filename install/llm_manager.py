@@ -401,32 +401,34 @@ def _rocm_runtime_complete() -> bool:
 
 
 def _pick_llama_asset(assets: list, backend: str) -> dict | None:
-    """Sceglie l'asset prebuilt giusto da una release ggml-org/llama.cpp.
-
-    Guard anti fallback-CPU-silenzioso: backend `rocm` con runtime ROCm
-    incompleto (rocminfo presente ma librocblas assente) → si preferisce
-    l'asset Vulkan, che accelera davvero sulle stesse GPU AMD."""
-    if backend == "rocm" and not _rocm_runtime_complete():
-        print("    ! Incomplete ROCm runtime (missing librocblas). "
-              "Using Vulkan to avoid silently falling back to the CPU.")
-        backend = "vulkan"
+    """Select the requested Linux x86-64 backend or announce a switch to Vulkan."""
     cand = [a for a in assets
             if _re.search(r"(ubuntu|linux)", a["name"], _re.I)
             and _re.search(r"(x64|x86_64|amd64)", a["name"], _re.I)
             and a["name"].lower().endswith((".zip", ".tar.gz", ".tgz", ".tar.xz"))]
-    if not cand:
-        cand = [a for a in assets if a["name"].lower().endswith((".zip", ".tar.gz"))]
-    kw = {"cuda": "cuda", "rocm": "(hip|rocm)", "vulkan": "vulkan",
-          "metal": "macos", "cpu": "cpu"}.get(backend, "cpu")
-    pref = [a for a in cand if _re.search(kw, a["name"], _re.I)]
-    if pref:
-        return pref[0]
-    # Plain CPU build: escludi OGNI variante specializzata (che richiede runtime
-    # extra: openvino/cann/sycl/musa/kompute oltre a cuda/hip/rocm/vulkan). Il
-    # live-test ha mostrato che un build openvino non parte senza i suoi libs.
-    _SPECIAL = r"cuda|hip|rocm|vulkan|sycl|musa|openvino|cann|kompute"
-    plain = [a for a in cand if not _re.search(_SPECIAL, a["name"], _re.I)]
-    return (plain or cand or [None])[0]
+
+    def package(pattern):
+        return next((a for a in cand if _re.search(pattern, a["name"], _re.I)), None)
+
+    if backend == "cpu":
+        # Allow explicit CPU and plain packages only. Other variants need extra libraries.
+        return package(r"cpu") or package(r"(ubuntu|linux)-(x64|x86_64|amd64)\.")
+    if backend == "vulkan":
+        return package("vulkan")
+    if backend not in ("rocm", "cuda"):
+        return None
+
+    incomplete = backend == "rocm" and not _rocm_runtime_complete()
+    if not incomplete:
+        preferred = package("hip|rocm" if backend == "rocm" else "cuda")
+        if preferred:
+            return preferred
+    fallback = package("vulkan")
+    if fallback:
+        reason = ("Incomplete ROCm runtime (missing librocblas)" if incomplete
+                  else f"No compatible {backend} package")
+        print(f"    ! {reason}. Using Vulkan.")
+    return fallback
 
 
 def _find_llama_bin(root: Path, name: str) -> Path | None:

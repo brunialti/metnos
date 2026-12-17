@@ -336,6 +336,11 @@ The root-owned launcher `metnos-synth-review` signs generated executors. It runs
 - Units must not export temperature, thinking or reasoning-budget settings: those belong to
   the tier configuration. Operations may still set output ceilings, deadlines, grammars and
   tool schemas.
+- For a managed llama.cpp download, select a Linux x86-64 archive for the requested
+  backend. If the requested GPU package is missing or ROCm is incomplete, setup
+  announces the switch to Vulkan when available. It selects a CPU build only for
+  CPU requests. If no compatible archive is available, setup reports the missing
+  package and stops before downloading the model.
 - BGE-M3 (ONNX model and tokenizer) is mandatory. Phase 2 puts it where the in-process
   embedder reads it and checks the pinned SHA-256 values; a missing or corrupt file aborts.
 - Pin every downloaded model in the release pipeline: an immutable source revision and a
