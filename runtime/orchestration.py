@@ -1683,7 +1683,7 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
             # one of them yields an empty/non-JSON process instead of invoking
             # its in-process handler.
             with bind_request(context[REQUEST_TEXT], context):
-                return agent_runtime.invoke_tool_by_name(
+                result = agent_runtime.invoke_tool_by_name(
                     executor, args, catalog=list(cat.executors.values()),
                     actor=actor, channel=channel,
                     target_device=target_device,
@@ -1691,6 +1691,14 @@ def _esegui_ramo(executor: str, args: dict, *, actor: str,
                     conversation_id=conversation_id,
                     turn_id=turn_id,
                     source_request_id=source_request_id)
+                if request_action_grant and isinstance(result, dict):
+                    from request_action_authority import active_request
+                    from request_action_roles import address_source, recipient_line
+
+                    source = address_source(active_request.get().request)
+                    if receipt := recipient_line(source, ex, args, result):
+                        return {**result, "final_message_hint": receipt}
+                return result
 
         # ContextVar authority must remain in this exact callback context.
         # Running frozen-plan apply in a fresh pool would silently discard the

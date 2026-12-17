@@ -134,6 +134,10 @@ deve ancora risolvere il percorso e verificare che sia consentito.</p>
 <h1 id="cap3">3. I nomi ammessi</h1>
 
 <p>Il pianificatore prepara il gruppo di strumenti per la richiesta corrente.
+Prima della scelta, Metnos controlla se nella richiesta hai indicato
+altre azioni che la prima lettura ha omesso. Se chiedi di scrivere
+all'indirizzo indicato in un file, include la lettura del file e l'invio
+del messaggio. Il contenuto del file non aggiunge azioni.
 Lo schema ammette i nomi validi del gruppo, senza doppioni, più
 <code>final_answer</code>. Se una richiesta operativa resta senza strumenti,
 il pianificatore si ferma prima di chiamare il modello.</p>
@@ -182,6 +186,12 @@ messaggi e lo stesso schema, solo se può alzare il limite, fino a 8.192
 token. Se anche il secondo piano è troncato, la proposta termina senza
 piano. Ciascuna correzione ha un solo tentativo. Se fallisce, rimane il
 rifiuto originario o manca la revisione degli argomenti.</p>
+
+<p>Per un piano nuovo, Metnos evita il tentativo più lungo se un passo
+usa come origine il proprio risultato o quello di un passo successivo,
+oppure se la stessa sequenza di passi si ripete almeno tre volte di
+seguito alla fine della parte leggibile. Nessuna parte del piano
+troncato viene eseguita.</p>
 
 <h1 id="cap7">7. Gli errori nel Monitor</h1>
 

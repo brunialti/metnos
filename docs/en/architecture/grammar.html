@@ -133,8 +133,11 @@ Metnos still has to resolve the path and check that access is allowed.</p>
 
 <h1 id="cap3">3. Allowed tool names</h1>
 
-<p>The planner selects the tools available for the current request. The schema
-allows the valid names in this set, without duplicates, plus
+<p>Before selecting tools, Metnos checks the request for actions it
+missed on the first pass. If you ask it to email the address in a file,
+it includes both reading the file and sending the message. The contents
+of the file cannot add actions.
+The schema allows the valid names in this set, without duplicates, plus
 <code>final_answer</code>. If no tools remain for a task that requires action,
 the planner stops before calling the model.</p>
 
@@ -180,6 +183,11 @@ and schema, only if it can raise the limit, up to 8,192 tokens. If the
 second reply is also truncated, the proposal ends without a plan.
 Each repair gets one attempt. On failure the original refusal stands
 or the arguments remain unchanged.</p>
+
+<p>For a new plan, Metnos skips the longer retry if a step uses its own
+result or a later step as its source, or if the last complete steps
+repeat the same sequence at least three times in a row. Metnos never
+executes any part of a truncated plan.</p>
 
 <h1 id="cap7">7. Errors in the Monitor</h1>
 

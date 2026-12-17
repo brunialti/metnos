@@ -741,7 +741,8 @@ class SimpleProposer:
                     break
             except SchemaResponseError as error:
                 log.info("SimpleProposer: %s", error.code)
-                if error.code != "json_truncated":
+                # A continuation can refer to steps outside this response.
+                if error.code != "json_truncated" or (error.stalled and not prior_steps):
                     return None
             except Exception as ex:
                 log.warning("SimpleProposer LLM call failed: %r", ex)

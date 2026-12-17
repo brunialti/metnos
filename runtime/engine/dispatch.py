@@ -9211,6 +9211,8 @@ def run_turn(*, query: str, intent: Intent, catalog: list,
     # compound o senza store-sink.
     _normalize_store_clauses(intent, query, catalog)
     _measure("observe", "_normalize_store_clauses", intent)
+    from request_action_roles import complete_requested_actions
+    complete_requested_actions(intent, query, runtime_ctx)
     # Pool reduction via prefilter (ADR 0164 fix): invece di passare TUTTO
     # il catalog (~80 tool, prompt 400+ righe) a Mētis, prefiltriamo per
     # intent semantic match. Top-K (default 12) coprono >90% intent canonici

@@ -32,9 +32,10 @@ class LocalModelUnavailable(ProviderError):
 
 
 class SchemaResponseError(ProviderError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, stalled: bool = False):
         super().__init__(code)
         self.code = code
+        self.stalled = stalled
 
 
 def external_models_denied() -> bool:

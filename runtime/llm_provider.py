@@ -284,7 +284,10 @@ def unique_json_object(pairs):
 
 def _read_schema_response(content, finish_reason, validator):
     if finish_reason == "length":
-        raise _monitor.SchemaResponseError("json_truncated")
+        from engine.grammar_framework import stalled_plan
+
+        stalled = stalled_plan(content, json.JSONDecoder(object_pairs_hook=unique_json_object))
+        raise _monitor.SchemaResponseError("json_truncated", stalled=stalled)
 
     def reject_constant(_constant):
         raise _monitor.SchemaResponseError("json_invalid")

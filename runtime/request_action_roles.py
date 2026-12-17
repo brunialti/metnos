@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from email.utils import parseaddr
 from pathlib import PurePath
 
-from args_extractor import _extract_emails, _extract_paths
+from args_extractor import _EMAIL_RE, _extract_emails, _extract_paths
 from detection_lexicon import phrase_spans
 from naming_grammar import parse_name
-from request_action_authority import _mask, _object_matches, _phrases, _sources
+from request_action_authority import _file_values, _mask, _object_matches, _phrases, _sources
 from request_grounding import _path_key, _says_path
 
 
@@ -100,8 +101,7 @@ def _folder_names(text):
                 yield candidates[0]["path"]
 
 
-def _source_rows(source, readings):
-    """A named record must match as well as the kind of reader."""
+def _source_spec(source):
     masked = _mask(source)
     for concept, obj, field in (("file_name_source", "files", "name"),
                                 ("document_source", "files", "content"),
@@ -116,18 +116,25 @@ def _source_rows(source, readings):
             if lo == 0:
                 qualifier = qualifier[hi:].strip()
                 break
-        for name, step, row in readings:
-            if name.obj != obj or field != "name" and name.verb != "read":
+        return obj, field, qualifier
+
+
+def _source_rows(spec, readings):
+    """A named record must match as well as the kind of reader."""
+    if not spec:
+        return
+    obj, field, qualifier = spec
+    for name, step, row in readings:
+        if name.obj != obj or field != "name" and name.verb != "read":
+            continue
+        if qualifier:
+            path = (row.get("metadata") or {}).get("path") or row.get("path") or step.args.get("path")
+            labels = (path, PurePath(path).name if isinstance(path, str) else None,
+                      row.get("url"), *parseaddr(str(row.get("from") or "")))
+            if not any(isinstance(v, str) and qualifier.strip('"“”«»').casefold() == v.casefold()
+                       for v in labels):
                 continue
-            if qualifier:
-                path = (row.get("metadata") or {}).get("path") or row.get("path") or step.args.get("path")
-                labels = (path, PurePath(path).name if isinstance(path, str) else None,
-                          row.get("url"), *parseaddr(str(row.get("from") or "")))
-                if not any(isinstance(v, str) and qualifier.strip('"“”«»').casefold() == v.casefold()
-                           for v in labels):
-                    continue
-            yield step, row, field
-        break
+        yield step, row, field
 
 
 def _values(data):
@@ -138,6 +145,191 @@ def _values(data):
             yield from _values(item)
 
 
+def _source_values(step, row, field):
+    """Only a complete file can establish that a mailbox is unique."""
+    if field == "content":
+        meta = row.get("metadata") or row
+        if (step.result.get("truncated") or row.get("truncated") or meta.get("read_offset")
+                or meta.get("bytes") != meta.get("file_size")):
+            return
+        if field not in row:
+            rows, headers = row.get("rows"), row.get("headers") or []
+            if (not isinstance(rows, list) or len(rows) != row.get("row_count")
+                    or len(row.get("all_sheets", [])) > 1 or len(set(headers)) != len(headers)
+                    or any(_extract_emails(h) for h in headers)):
+                return
+            field = "rows"
+    yield from _values(row.get(field))
+
+
+def _destination(text, *, folder=False):
+    masked = _mask(text)
+    link = _phrases("delegate_folder" if folder else "delegate_address", masked)
+    if len(link) != 1 or _phrases("negation", masked):
+        return None
+    # Merely mentioning an address in the content is not a delegation.
+    prefix = text[:link[0][0]]
+    marker = "place_link" if folder else "recipient_link"
+    if not any(not rest or (0, len(rest)) in _phrases("article", rest)
+               for rest in (piece.strip() for piece in _linked(prefix, marker))):
+        return None
+    if not folder:
+        tail = text[link[0][1]:].lstrip(" \t:").rstrip(".")
+        if _EMAIL_RE.match(tail):
+            return None
+    return link[0]
+
+
+def _linked_source(text, *, folder=False):
+    span = _destination(text, folder=folder)
+    if not span:
+        return None
+    tail = text[span[1]:].lstrip(" \t:")
+    if folder:
+        return _source_spec(tail)
+    # The source follows a preposition, independently of the words qualifying the address.
+    masked = _mask(tail)
+    links = [*_phrases("place_link", masked), *_phrases("content_link", masked)]
+    if links:
+        source = tail[min(links)[1]:].lstrip(" \t'’")
+        if spec := _source_spec(source):
+            return spec
+        for start, name, _, ext in _file_values(source):
+            if ext and not ext.isdecimal() and not start and source.strip('"“”«» .!?,') == name:
+                return "files", "content", name
+    # Destination specified, but no usable source. Ask even if the plan suggests the actor.
+    return "", "", ""
+
+
+def complete_requested_actions(intent, query, context=None):
+    """Complete routing once from the person's own words. Grant no permission."""
+    from request_action_authority import evidence, request_text
+
+    if intent.kind in ("conversation", "metnos_help") or not intent.is_complete():
+        return
+    request = evidence(request_text(query, context))
+    if not request.actions:
+        return
+    actions = list(intent.actions or [{"verb": intent.verb, "object": intent.object}])
+    pairs = {(a.get("verb"), a.get("object")) for a in actions}
+    start = len(actions)
+    for verb, obj, clause in request.clauses:
+        if (verb, obj) not in pairs:
+            actions.append({"verb": verb, "object": obj})
+            pairs.add((verb, obj))
+        if (verb, obj) == ("send", "messages") and (source := _linked_source(clause)):
+            if source[0] and ("read", source[0]) not in pairs:
+                actions.insert(0, {"verb": "read", "object": source[0]})
+                pairs.add(("read", source[0]))
+    if len(actions) > start:
+        intent.actions = actions
+
+
+def address_source(request):
+    clauses = [text for verb, obj, text in request.clauses if (verb, obj) == ("send", "messages")]
+    if len(clauses) == 1:
+        return _linked_source(clauses[0])
+
+
+def _mail_rule(executor, args):
+    from request_action_authority import rules_at_plan
+
+    return any("messages.to" in r.get("destinations", ()) and r["action"] == "send"
+               for r in rules_at_plan(executor, args))
+
+
+def prepare_address(plan, source, catalog):
+    """Don't search for an unspecified source or have a model infer the destination."""
+    from execution_effects import resolve_execution_effect
+    from request_action_authority import rules_at_plan
+
+    if not source or len(plan.steps) < 2 or plan.steps[-1].tool != "final_answer":
+        return plan
+    *prefix, send, end = plan.steps
+    if not _mail_rule(catalog.get(send.tool), send.args):
+        return plan
+    args = send.args
+    rows = args.get("messages")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return plan
+    row = rows[0]
+    if set(row) - {"body", "subject", "to_user"} or send.if_prev_entries_nonempty:
+        return plan
+    # Only the address may depend on the preparation. Preserve other operations and gates.
+    body = {k: v for k, v in row.items() if k != "to_user"}
+    if set(args) - {"messages", "to_user"} or any("${" in v for v in _values(body)):
+        return plan
+    keep = []
+    for index, step in enumerate(prefix):
+        name = parse_name(step.tool)
+        tool = catalog.get(step.tool)
+        if (tool is None or not name or step.if_prev_entries_nonempty or rules_at_plan(tool, step.args)
+                or resolve_execution_effect(tool, step.args) not in {None, "read_only"}):
+            return plan
+        if name.verb == "extract":
+            continue
+        if (name.verb not in {"find", "read"} or source[0] and name.obj != source[0]
+                or source[2] and len(keep) != index):
+            return plan
+        if source[2]:
+            keep.append(step)
+    return replace(plan, steps=[*keep, replace(send, args={"messages": [body]}), end],
+                   final_message="")
+
+
+def bind_address(source, executor, args, history, catalog):
+    """Discard user lookup entirely. Obtain email only from the actual signed reader."""
+    if not source or not _mail_rule(executor, args):
+        return args
+    rows = args.get("messages")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return args
+    from request_action_authority import bind_origin
+
+    with bind_origin(args, history, catalog):
+        matches = list(_source_rows(source, _readings()))
+    address = ""
+    if source[2] and len(matches) == 1:
+        found = {v for part in _source_values(*matches[0]) for v in _extract_emails(part)}
+        if len(found) == 1:
+            address, = found
+    out = dict(args, messages=[])
+    default = out.pop("to_user", None)
+    for row in rows:
+        item = row.copy()
+        if item.pop("to_user", default) is not None or not item.get("to"):
+            item["to"] = address if len(rows) == 1 else ""
+        out["messages"].append(item)
+    return out
+
+
+def recipient_line(source, executor, args, result=None):
+    """Show the approved mailbox. For completion require the transport's matching receipt."""
+    if not source or not _mail_rule(executor, args):
+        return ""
+    rows = args.get("messages")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return ""
+    address = rows[0].get("to")
+    if not isinstance(address, str) or address not in _extract_emails(address):
+        return ""
+    from messages import get
+
+    line = get("MSG_ACTION_ROLE_RECIPIENT").capitalize() + " · " + address
+    if result is None:
+        return line
+    sent = result.get("results") if isinstance(result, dict) else None
+    if (not isinstance(sent, list) or len(sent) != 1 or not isinstance(sent[0], dict)
+            or not result.get("ok") or result.get("failed") or result.get("fail_count")):
+        return ""
+    record = sent[0]
+    if record.get("rejected_recipients"):
+        return get("MSG_MUTATE_PARTIAL", n=1, detail=line)
+    if record.get("to") not in (address, [address]) or not record.get("ok", record.get("id")):
+        return ""
+    return get("MSG_ACTION_DONE") + "\n" + line
+
+
 def _delegated(value, text, readings, path, *, folder=False, reply=False):
     from engine.executor import _referenced_steps
 
@@ -145,23 +337,16 @@ def _delegated(value, text, readings, path, *, folder=False, reply=False):
     if _phrases("negation", masked):
         return False
     sender = _phrases("delegate_sender", masked)
-    link = _phrases("delegate_folder" if folder else "delegate_address", masked)
     extract = _extract_paths if folder else _extract_emails
     if sender and not folder:
         rest = text[max(end for _, end in sender):].strip()
         if rest:
-            candidates = [(step, row, "from") for step, row, field in _source_rows(rest, readings)
+            candidates = [(step, row, "from") for step, row, field in _source_rows(_source_spec(rest), readings)
                           if field == "body"]
         else:
             candidates = [(step, row, "from") for name, step, row in readings if name.obj == "messages"]
-    elif len(link) == 1 and not reply:
-        # Merely mentioning an address in the content is not a delegation.
-        prefix = text[:link[0][0]]
-        marker = "place_link" if folder else "recipient_link"
-        if not any(not rest or (0, len(rest)) in _phrases("article", rest)
-                   for rest in (piece.strip() for piece in _linked(prefix, marker))):
-            return False
-        candidates = list(_source_rows(text[link[0][1]:], readings))
+    elif not reply:
+        candidates = list(_source_rows(_linked_source(text, folder=folder), readings))
     else:
         return False
     if len(candidates) != 1:
@@ -179,7 +364,7 @@ def _delegated(value, text, readings, path, *, folder=False, reply=False):
     refs = _referenced_steps({"value": leaf, "from_step": raw.get("from_step")}, list(history))
     if refs and refs != [step]:
         return False
-    found = {v for part in _values(row.get(field)) for v in extract(part)}
+    found = {v for part in _source_values(step, row, field) for v in extract(part)}
     if reply:
         return len(found) == 1 and value in (row.get("id"), row.get("uid"), row.get("message_id"))
     return found == {value}
@@ -201,7 +386,7 @@ def _recipient(value, key, text, readings, context, path):
                 return True
             if value and value == _build_runtime_resolvers(context).get("actor_email"):
                 return True
-        if _delegated(value, text, readings, path):
+        if key != "to_user" and _delegated(value, text, readings, path):
             return True
     addresses = set()
     for name, _, row in readings:
@@ -430,6 +615,10 @@ def uncertain_roles(request, rule, args, context):
     if rule["action"] == "share" and args.get("type") == "anyone":
         if not _phrases("public_share", _mask(text)):
             yield ("type",), "audience"
+    if "messages.to" in dest and _linked_source(text):
+        for i, row in enumerate(args.get("messages") or ()):
+            if isinstance(row, dict) and not row.get("to"):
+                yield ("messages", i, "to"), "recipient"
     for selector in dest:
         for path, value in _slots(args, selector.split(".")):
             if grouped and selector == "dst_template":

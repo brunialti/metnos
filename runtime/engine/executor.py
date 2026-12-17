@@ -2937,6 +2937,9 @@ class Executor:
                 return RunResult(final_text=stopped["error"], final_kind="ask" if stopped["ask"] else "answer",
                                  aborted_reason=stopped["error_class"])
         from empty_folder_removal import known_nonempty, prepare, resolved_targets
+        from request_action_roles import address_source, bind_address, prepare_address, recipient_line
+        delegated_source = address_source(request) if request else None
+        framework = prepare_address(framework, delegated_source, self._catalog_map)
         folder_request = framework.file_path_query or query
         framework = prepare(framework, folder_request, self._catalog_map.values())
         result = RunResult()
@@ -3116,7 +3119,15 @@ class Executor:
             # su una copia: in precedenza il ramo senza from_step restituiva
             # lo stesso dict e l'auto-wire vi inseriva entries materializzate,
             # contaminando il piano dopo il run (e il successivo record L0).
-            _step_args = dict(step.args or {})
+            _step_args = bind_address(delegated_source, self._catalog_map.get(step.tool), dict(step.args or {}),
+                                      reference_steps, self._catalog_map)
+            branch = _step_args.get("on_approve") if delegated_source else None
+            if isinstance(branch, dict) and isinstance(branch.get("args"), dict):
+                key = branch.get("tool") or branch.get("executor")
+                if isinstance(key, str):
+                    bound = bind_address(delegated_source, self._catalog_map.get(key), branch["args"],
+                                         reference_steps, self._catalog_map)
+                    _step_args["on_approve"] = {**branch, "args": bound}
             if (self.seed_steps and "from_step" not in _step_args
                     and len(result.steps) == len(self.seed_steps)):
                 _se = _seed_entries(self.seed_steps)
@@ -3314,6 +3325,7 @@ class Executor:
                 import server_filesystem
 
                 preview, refused = "", {}
+                destination = ""
                 stop = None
                 context = runtime_ctx or {}
                 branch = args.get("on_approve")
@@ -3323,6 +3335,7 @@ class Executor:
                         and isinstance(branch.get("args"), dict)):
                     with bind_origin(branch["args"], reference_steps, self._catalog_map):
                         question_grant, stop = proposed_grant(target, branch["args"], context, query)
+                        destination = recipient_line(delegated_source, target, branch["args"])
                     if stop:
                         argument_refused(i + 1, step.tool, args, stop)
                         break
@@ -3334,7 +3347,8 @@ class Executor:
                     target = self._catalog_map.get(following.tool)
                     if target is None:
                         continue
-                    following_args = dict(following.args or {})
+                    following_args = bind_address(delegated_source, target, dict(following.args or {}),
+                                                  reference_steps, self._catalog_map)
                     check_move = (not context.get("_gate_approved")
                                   and possible_move_refusal(target, following_args))
                     check_paths = bool(question_template and not preview and runtime_ctx
@@ -3378,6 +3392,7 @@ class Executor:
                                             action_args, folder_request, reference_steps, self._catalog_map, context)
                                     with bind_origin(following_args, reference_steps, self._catalog_map):
                                         question_grant, stop = proposed_grant(target, action_args, context, query)
+                                        destination = recipient_line(delegated_source, target, action_args)
                             if check_move and not stop:
                                 move_stop = move_refusal(target, placed, context, before_approval=True)
                                 if move_stop:
@@ -3395,6 +3410,8 @@ class Executor:
                     options = {"fixed_note": preview, "refused_files": refused} if preview else {}
                     args["prompt"] = _partition_question_text(
                         question_template, args.get("prompt"), reference_steps, **options)
+                if question_grant and destination:
+                    args["prompt"] = (args.get("prompt") or "") + "\n" + destination
             # Resolver EXEC-ONLY (backend/self_recipient/calendar): dipendono da
             # runtime ctx/creds → override deterministico LLM-invisibile. Registro
             # ArgTransform scope="exec-only" (ADR 0155/0163/0136; razionali
@@ -4017,6 +4034,11 @@ class Executor:
                 empty_mutation_skipped=empty_mutation_skipped,
                 reference_steps=reference_steps)
         if result.final_kind == "answer":
+            if delegated_source and result.steps:
+                last = result.steps[-1]
+                if last.ok and isinstance(last.result, dict):
+                    result.final_text = recipient_line(delegated_source, self._catalog_map.get(last.tool),
+                                                       last.args, last.result) or result.final_text
             notices = {row.result["_list_partial_notice"]: bool(row.result.get("_read_failure_notice"))
                        for row in result.steps if isinstance(row.result, dict)
                        and row.result.get("_list_partial_notice")}

@@ -795,8 +795,7 @@ def register_all() -> None:
     R("parser.grounding.reply_word", "phrases", match_mode="word",
       it=["risposta", "risposte"], en=["reply", "replies"])
     R("parser.grounding.delegate_address", "phrases", match_mode="word",
-      it=["indirizzo scritto nel", "indirizzo scritto nella", "indirizzo indicato nel", "indirizzo indicato nella", "indirizzo nella", "indirizzo nel", "indirizzo della"],
-      en=["address in", "address given in", "address written in", "address on", "address listed in"])
+      it=["indirizzo"], en=["address", "email address"])
     R("parser.grounding.delegate_folder", "phrases", match_mode="word",
       it=["cartella indicata nel", "cartella indicata nella", "cartella scritta nel", "cartella della"],
       en=["folder named in", "folder indicated in", "folder in", "directory specified in"])

@@ -390,6 +390,12 @@ def evidence(text):
         if action not in ACTIONS or not _qualifier_only(prefix):
             continue
         group = _object_matches(prefix) if _phrases("each_word", prefix) else ()
+        if action == "send":
+            from request_action_roles import _destination
+
+            # Identify the payload before considering any file used to find its recipient.
+            if (span := _destination(original)) and not _phrases("attachment_word", tail):
+                tail, original = tail[:span[0]], original[:span[0]]
         kind = _clause_object(tail, original, group[0][1] if group else prior, action=action)
         if action == "send":
             # A leading noun with a source is not an instruction to send.
@@ -398,13 +404,6 @@ def evidence(text):
                 continue
             if message_verb or (not kind and _WORDS.search(tail)):
                 kind = "messages"
-            # A file qualifying the address is not also an attachment.
-            # Only cut the destination after an explicit message object.
-            for lo, _ in _phrases("delegate_address", tail):
-                if (any(obj == "messages" for _, obj in _object_matches(tail[:lo]))
-                        and not _phrases("attachment_word", tail)):
-                    tail, original, kind = tail[:lo], original[:lo], "messages"
-                    break
             kind = _send_object(verb[0], tail, original, kind)
             if kind == "messages" and _phrases("file_content", tail):
                 source = next((name for _, name, known, _ in _file_values(original) if known), prior_file)

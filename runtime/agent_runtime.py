@@ -7209,6 +7209,8 @@ def _strato3_routing_changed(user_query: str, *, lang: str) -> bool:
         )
         if not intent.is_complete():
             return False  # intent incerto → preserva escalation
+        from request_action_roles import complete_requested_actions
+        complete_requested_actions(intent, user_query)
         pool = build_routing_pool(user_query, intent, catalog)
         if not pool:
             return False
