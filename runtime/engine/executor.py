@@ -2687,6 +2687,7 @@ class Executor:
 
     def __init__(self, *,
                  invoke_executor: Callable[[str, dict], dict],
+                 replay_step: Optional[Callable[..., Optional[dict]]] = None,
                  submit_executor: Optional[Callable[[str, dict], object]] = None,
                  can_parallelize: Optional[Callable[[str], bool]] = None,
                  llm_call_fast: Optional[Callable] = None,
@@ -2696,6 +2697,7 @@ class Executor:
                  seed_steps: Optional[list] = None,
                  catalog: Optional[list] = None):
         self.invoke = invoke_executor
+        self.replay_step = replay_step
         self.submit = submit_executor
         self.can_parallelize = can_parallelize
         self.llm_fast = llm_call_fast
@@ -3303,7 +3305,8 @@ class Executor:
             server_paths = {} if (runtime_ctx or {}).get("target_device") else None
             args = _resolve_runtime_placeholders(
                 args, runtime_ctx or {}, resolved=resolved, server_paths=server_paths)
-            if approval_step:
+            # A saved answer needs no new preview. Consume it only at the invocation point.
+            if approval_step and (not self.replay_step or self.replay_step(step.tool, peek=True) is None):
                 from .dispatch import _partition_question_text
                 from filesystem_preflight import (
                     move_refusal, move_refusal_observation, possible_move_refusal,
@@ -3809,8 +3812,10 @@ class Executor:
                     with (_bind_executor_progress(progress),
                           bind_origin(_step_args, reference_steps, self._catalog_map)):
                         from lre_answers import submit_rows_for_resume
-                        r = (before_effect(executor, args, runtime_ctx or {}, query)
-                             if request is not None and executor is not None else None)
+                        # A recorded result is read only. Every new effect still goes through the guard.
+                        r = self.replay_step(_exec_tool) if self.replay_step else None
+                        if r is None and request is not None and executor is not None:
+                            r = before_effect(executor, args, runtime_ctx or {}, query)
                         if r and r.get("decision") == "needs_inputs":
                             argument_refused(i + 1, _exec_tool, args, r)
                             break

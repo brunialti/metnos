@@ -708,28 +708,38 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
         return {"ok": False, "error_class": "continuation_failed",
                 "error": message("MSG_ORCH_CONTINUATION_FAILED", detail=tool)}
 
-    def _invoke(tool: str, args: dict) -> dict:
-        nonlocal consent_used
+    def _unasked(tool):
         removals = unasked.get(tool, [])
-        forbidden = removals.pop(0) if removals else False
-        if waiting and tool != entry["tool"]:
+        return removals.pop(0) if removals else False
+
+    def _recorded(tool: str, *, peek=False) -> dict | None:
+        if not waiting and tool != entry["tool"]:
+            return None
+        if peek:
+            if tool == entry["tool"]:
+                return result
+            return waiting[0][1] if waiting[0][0] == tool else None
+        _unasked(tool)  # Keep the gate aligned with the next removal of the same kind.
+        if tool != entry["tool"]:
             name, observation = waiting.pop(0)
             if name != tool:
                 waiting.clear()
                 return _not_again(tool)
             observed.append((tool, dict(observation)))
             return dict(observation)
-        if tool == entry["tool"]:
-            # The job ran it, once: its result is the step's result.
-            if answered:
-                return _not_again(tool)
-            answered.append(tool)
-            # Shown as the tool declares, as when a chat turn runs it.
-            shown = next((getattr(item, "presentation", None) for item in catalog
-                          if getattr(item, "name", None) == tool), None)
-            observed.append((tool, dict(result)))
-            return {**result, "_presentation_contract": shown} if shown else dict(result)
-        if forbidden:
+        # The job ran it, once: its result is the step's result.
+        if answered:
+            return _not_again(tool)
+        answered.append(tool)
+        # Shown as the tool declares, as when a chat turn runs it.
+        shown = next((getattr(item, "presentation", None) for item in catalog
+                      if getattr(item, "name", None) == tool), None)
+        observed.append((tool, dict(result)))
+        return {**result, "_presentation_contract": shown} if shown else dict(result)
+
+    def _invoke(tool: str, args: dict) -> dict:
+        nonlocal consent_used
+        if _unasked(tool):
             # The question could not be put before this step: it does not run.
             return {"ok": False, "error_class": "continuation_failed",
                     "error_code": "unasked_removal",
@@ -754,7 +764,7 @@ def _rest_of_request(entry: dict, result: dict, *, replay=(), approved: bool = F
         observed.append((tool, value))
         return value
 
-    run = Executor(invoke_executor=_invoke, llm_call_fast=_fill,
+    run = Executor(invoke_executor=_invoke, replay_step=_recorded, llm_call_fast=_fill,
                    vaglio_guard=guard_check, catalog=catalog).run(
         framework, query=entry["query"], runtime_ctx=context)
     if run.aborted_reason in {REFUSED, STALE_CONSENT} and not run.steps:
