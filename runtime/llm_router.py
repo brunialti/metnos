@@ -28,6 +28,9 @@ API:
 """
 from __future__ import annotations
 
+from copy import copy
+from threading import Lock
+from time import monotonic
 import fnmatch
 import os
 import sys
@@ -43,7 +46,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent))
 import config as _C  # §7.11
 from llm_provider import (  # noqa: E402
-    ChatResult, ToolUseResult, make_provider_from_spec,
+    ChatResult, LlamaCppProvider, ToolUseResult, make_provider_from_spec,
 )
 
 
@@ -87,6 +90,109 @@ CONFIG_PATH = _default_config_path()
 # pure-abstract: l'endpoint REALE vive in llm_tiers.toml, vedi
 # `tier_endpoint`). Niente altri ":8080" hardcoded nel runtime.
 LOCAL_DEFAULT_ENDPOINT = "http://127.0.0.1:8080"
+
+# The second service has no slot API and shares no decoding settings
+# with the base tier. Only workloads measured on this profile can select it.
+_GUFO = dict(endpoint="http://127.0.0.1:8094", model="local", temperature=0,
+             think=True, reasoning_budget=512, reasoning_effort="low")
+_SERVICE_SETTINGS = {"planner.grammar": "planner-service"}
+_GUFO_TIMEOUT_S = 40
+_PAUSE_S = 60
+_FAILURE_LIMIT = 2
+
+
+class _PlannerRoute:
+    """One circuit shared by all turn threads and the Monitor in this process."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.failures = 0
+        self.retry_at = 0
+        self.bad_setting = None
+
+    def select(self, workload, *, observe=False):
+        try:
+            with (_C.PATH_USER_CONFIG / _SERVICE_SETTINGS[workload]).open("rb") as stream:
+                choice = stream.read(65)
+            if len(choice) <= 64:
+                choice = choice.strip()
+        except OSError:
+            choice = b"llamacpp"
+        with self.lock:
+            if choice not in (b"gufo", b"llamacpp"):
+                if observe:
+                    return "invalid"
+                if choice != self.bad_setting:
+                    self.bad_setting = choice
+                    return "invalid_setting"
+                return "llamacpp"
+            self.bad_setting = None
+            if choice == b"llamacpp":
+                return "llamacpp"
+            return "paused" if monotonic() < self.retry_at else "gufo"
+
+    def record(self, success):
+        with self.lock:
+            self.failures = 0 if success else self.failures + 1
+            if self.failures >= _FAILURE_LIMIT:
+                self.retry_at = monotonic() + _PAUSE_S
+
+    def chat(self, workload, primary, system, user, options):
+        from llm_invocation import LocalModelUnavailable, SchemaResponseError
+        from monitor_capture import failure_status
+        from monitor_metrics import binding_revision
+
+        route = self.select(workload)
+        if route == "gufo":
+            secondary = LlamaCppProvider(model=_GUFO["model"], endpoint=_GUFO["endpoint"])
+            secondary.service = route
+            secondary.slot_observer = primary
+            secondary._monitor_binding_revision = binding_revision(dict(_GUFO, provider=secondary.name))
+            timeout = min(options.get("request_timeout_s") or _GUFO_TIMEOUT_S, _GUFO_TIMEOUT_S)
+            kwargs = {**options, **{k: _GUFO[k] for k in INFERENCE_POLICY_KEYS}, "request_timeout_s": timeout}
+            try:
+                result = secondary.chat(system, user, **kwargs)
+            except SchemaResponseError as error:
+                route = "empty" if error.code == "empty_response" else "schema"
+            except LocalModelUnavailable as error:
+                route = failure_status(error)
+            else:
+                self.record(True)
+                return result
+            self.record(False)
+        if route != "llamacpp":
+            # Never annotate the shared client, including on concurrent turns.
+            primary = copy(primary)
+            primary.fallback_reason = route
+        return primary.chat(system, user, **options)
+
+
+_planner_route = _PlannerRoute()
+
+
+def planner_service_status():
+    return _planner_route.select("planner.grammar", observe=True)
+
+
+def planner_observation_spec():
+    return dict(provider=LlamaCppProvider.name, endpoint=_GUFO["endpoint"])
+
+
+def planner_service_info():
+    """Public projection for Models and Monitor, without endpoints or I/O to the model."""
+    import re
+    from model_identity import model_for_alias
+
+    status = planner_service_status()
+    info = {"planner_service": status}
+    if status == "gufo":
+        model = model_for_alias(**planner_observation_spec(), alias=_GUFO["model"])
+        if model:
+            info["planner_model"] = re.sub(r"(?:-\d{5}-of-\d{5})?\.gguf$", "", model, flags=re.I)
+            info["planner_budget"] = _GUFO["reasoning_budget"]
+            info["planner_effort"] = _GUFO["reasoning_effort"]
+    return info
+
 
 FAST_LEVEL_ORDER = ("micro", "procedural", "fidelity")
 FAST_DEFAULT_LEVEL = "micro"
@@ -235,8 +341,14 @@ class _TierBoundProvider:
     def chat(self, system, user, **kwargs):
         from llm_telemetry import tier_context
 
+        from llm_workloads import workload_for_request
+
         call_kwargs = self._call_kwargs(kwargs)
         with tier_context(self._tier):
+            workload = workload_for_request(self._tier)
+            if (workload in _SERVICE_SETTINGS and call_kwargs.get("schema") is not None
+                    and isinstance(self._provider, LlamaCppProvider)):
+                return _planner_route.chat(workload, self._provider, system, user, call_kwargs)
             return self._provider.chat(system, user, **call_kwargs)
 
     def chat_with_tools(self, system, user, tools, history=None, **kwargs):

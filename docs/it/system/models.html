@@ -52,6 +52,21 @@ alternative. Per attività fedeli o verificabili Metnos preferisce contratti a
 bassa variabilità. Il livello <code>frontier</code> può comportare l'uso di risorse
 esterne e richiede una configurazione esplicita.</p>
 
+<h2 id="pianificatore">Dove viene preparato il piano</h2>
+
+<p>Le pagine <strong>Servizi → Modelli</strong> e <strong>Monitor → Modelli</strong>
+indicano quale servizio preparerà il prossimo piano. Appena Gufo conferma il
+nome del modello, compare anche il nome con il limite di ragionamento.
+Il Monitor può mostrare <code>local</code> nelle chiamate in cui il nome
+non era ancora disponibile.</p>
+<p>Se il servizio dedicato Gufo è attivo, solo il
+piano e le sue correzioni passano a Qwen4. Le altre attività, come riconoscere
+la richiesta o riassumere un documento, conservano il modello configurato.</p>
+<p>Se Gufo non restituisce un piano valido in tempo, Metnos riprova con
+llama.cpp. Nel dettaglio della richiesta si vedono entrambi i tentativi e il
+motivo del passaggio. Dopo due guasti consecutivi Gufo resta in pausa per un
+minuto. La prima richiesta successiva lo riprova in automatico.</p>
+
 <h2 id="modifica">Che cosa si può modificare</h2>
 
 <p>I modelli locali per immagini e volti devono restare disponibili quando

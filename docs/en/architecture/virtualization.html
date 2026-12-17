@@ -436,6 +436,18 @@ constraint. The <a href="grammar.html#cap8">planner</a> requests a plan
 and repairs using JSON schemas. Configuration determines the provider,
 model and endpoint.</p>
 
+<p>The router can select a local service by workload. For
+<code>planner.grammar</code> it reads <code>planner-service</code> in
+the service’s private configuration on every call. The value
+<code>gufo</code> selects the dedicated service without slot affinity.
+The value <code>llamacpp</code>, a missing or unreadable file and an
+unknown value all keep the base service. This choice also covers the
+two repairs. Other <code>wise</code> workloads keep their settings.</p>
+<p>For llama.cpp services the periodic observer reads <code>/props</code>.
+If a response reports the alias recently observed at the same endpoint,
+the Monitor shows the model filename without its directory. Otherwise it
+keeps the reported alias. Rendering a page never queries the service.</p>
+
 <table>
 <thead><tr><th>Tier</th><th>Current use</th><th>Why</th></tr></thead>
 <tbody>

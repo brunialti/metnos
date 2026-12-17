@@ -471,7 +471,10 @@ the system <em>provider-agnostic</em>. A recurring theme of the design is
 <h3>LLM abstraction (provider-agnostic interface) <span class="tag concept">pattern</span></h3>
 <p>Every use of a language model passes through a common interface rather
 than a provider-specific client. The same principle applies to embeddings
-and other AI services. The separation has three purposes.</p>
+and other AI services. For example, the
+<a href="architecture/grammar.html#cap8">planner</a> can switch from
+Gufo to llama.cpp while keeping the same plan schema.
+The separation has three purposes.</p>
 <ul style="margin-top:4px;">
 <li><strong>Freedom of choice</strong>: swapping one model for another &mdash;
 from a commercial frontier to a local model, or back &mdash; is a

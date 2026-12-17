@@ -364,7 +364,7 @@ def set_outcome(value):
         segment.outcome = value
 
 
-def _failure_status(exc):
+def failure_status(exc):
     # Provider adapters wrap transport errors. Inspect types only, including
     # URLError.reason; never copy exception messages into Monitor events.
     pending, seen = [exc], set()
@@ -408,7 +408,7 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
     try:
         yield record
     except BaseException as exc:
-        record["status"] = _failure_status(exc)
+        record["status"] = failure_status(exc)
         record.setdefault("error_code", record["status"])
         raise
     finally:
@@ -424,7 +424,7 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
                              "calls": [record], "calls_started": 1, "calls_closed": 1})
 
 
-def observe_response(data):
+def observe_response(data, *, endpoint=None):
     """Copia solo campi numerici e nome attestato; mai risposte o prompt."""
     record = _call.get()
     if record is None or not isinstance(data, dict):
@@ -439,6 +439,9 @@ def observe_response(data):
                      "cache_creation_input_tokens", "cache_read_input_tokens"):
             if numeric(usage.get(name)):
                 selected[name] = usage[name]
+        completion = usage.get("completion_tokens_details")
+        if isinstance(completion, dict) and numeric(completion.get("reasoning_tokens")):
+            record["reasoning_tokens"] = completion["reasoning_tokens"]
         details = usage.get("prompt_tokens_details")
         if isinstance(details, dict) and numeric(details.get("cached_tokens")):
             selected["prompt_tokens_details"] = {"cached_tokens": details.get("cached_tokens")}
@@ -448,7 +451,14 @@ def observe_response(data):
         if numeric(timings.get(name))
     } if isinstance(timings, dict) else {}}
     if isinstance(data.get("model"), str):
-        record["physical_model_reported"] = data["model"][:256]
+        reported = data["model"]
+        if endpoint:
+            from model_identity import model_for_alias
+
+            reported = model_for_alias(record.get("provider"), endpoint, reported) or reported
+            if reported.startswith(("/", "\\")):
+                reported = reported.replace("\\", "/").rsplit("/", 1)[-1]
+        record["physical_model_reported"] = reported[:256]
 
 
 def upstream_metadata(value):

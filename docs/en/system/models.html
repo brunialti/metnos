@@ -51,6 +51,20 @@ alternatives. Metnos favours low-variation contracts for faithful or verifiable
 work. The <code>frontier</code> tier may use external resources and must be
 configured explicitly.</p>
 
+<h2 id="planner">Where Metnos prepares the plan</h2>
+
+<p>Both <strong>Services → Models</strong> and <strong>Monitor → Models</strong>
+show which service will prepare the next plan. Once Gufo confirms the model
+name, both pages also show the name and reasoning limit. The Monitor may
+show <code>local</code> for calls made before that information was available.</p>
+<p>When the dedicated Gufo service is active, only the
+plan and its repairs go to Qwen4. Other tasks, such as identifying the request
+or summarising a document, keep their configured model.</p>
+<p>If Gufo fails to return a valid plan in time, Metnos tries again with
+llama.cpp. The request details show both attempts and the reason for the
+switch. After two consecutive failures, Metnos pauses Gufo for one minute.
+The next request after that pause automatically tries Gufo again.</p>
+
 <h2 id="editing">What can be changed</h2>
 
 <p>Local image and face models must remain available when Metnos changes

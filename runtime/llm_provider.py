@@ -310,6 +310,8 @@ class LlamaCppProvider:
     """
     mode = "local"
     name = "llamacpp"
+    service = name
+    slot_observer = None
     supports_grammar = True
 
     def __init__(self, model="local",
@@ -340,7 +342,8 @@ class LlamaCppProvider:
             return json.loads(resp.read().decode("utf-8"))
 
     def chat(self, system, user, *, max_tokens=512, temperature=0, think=None,
-             reasoning_budget=1024, grammar: str | None = None, schema: dict | bool | None = None,
+             reasoning_budget=1024, reasoning_effort=None, grammar: str | None = None,
+             schema: dict | bool | None = None,
              seed: int | None = None, request_timeout_s=None):
         """think semantics (allineato a suprastructure/openai_compat):
             False  → enable_thinking=False, niente reasoning budget. Risposta
@@ -383,6 +386,9 @@ class LlamaCppProvider:
         elif think is True:
             payload["chat_template_kwargs"] = {"enable_thinking": True}
             payload["reasoning_budget_tokens"] = reasoning_budget
+            if reasoning_effort is not None:
+                payload["reasoning_effort"] = reasoning_effort
+                payload["max_tokens"] += reasoning_budget
         validator = None
         if schema is not None:
             if grammar is not None:
@@ -395,9 +401,10 @@ class LlamaCppProvider:
                 raise ValueError("schema requires a registered workload")
             Draft202012Validator.check_schema(schema)
             validator = Draft202012Validator(schema)
+            name = re.sub(r"[^A-Za-z0-9_-]", "_", workload)[:64]
             payload["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": workload, "strict": False, "schema": schema},
+                "json_schema": {"name": name, "strict": False, "schema": schema},
             }
         elif grammar is not None:
             payload["grammar"] = grammar
@@ -497,9 +504,16 @@ class LlamaCppProvider:
             f"{self.endpoint}/v1/chat/completions",
             data=body, headers={"Content-Type": "application/json"}, method="POST",
         )
-        with urllib.request.urlopen(
-                req, timeout=_request_timeout(request_timeout_s, 600)) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        timeout = _request_timeout(request_timeout_s, 600)
+        started = time.monotonic()
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+        if self.service != self.name:
+            if time.monotonic() - started > timeout:
+                raise TimeoutError
+            if not raw.strip():
+                raise _monitor.SchemaResponseError("empty_response")
+        return json.loads(raw.decode("utf-8"))
 
     @_monitor.provider_call("llamacpp")
     def _call(self, payload, expect_tools, *, grammar_mode: bool = False,
@@ -524,16 +538,26 @@ class LlamaCppProvider:
         else:
             t0 = time.time()
             data = measure(self, payload, _encode_payload, request_timeout_s)
-        _monitor.observe_response(data)
+        _monitor.observe_response(data, endpoint=self.endpoint)
         latency = int((time.time() - t0) * 1000)
 
-        choice = (data.get("choices") or [{}])[0]
-        msg = choice.get("message") or {}
-        reasoning_content = msg.get("reasoning_content") or ""
-        if schema_validator is not None:
+        try:
+            choice = (data.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
             text = msg.get("content")
+            usage = data.get("usage") or {}
+            in_toks, out_toks = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+        except (AttributeError, TypeError, KeyError) as error:
+            raise ValueError("invalid_completion") from error
+        if schema_validator is not None:
+            if (self.service != self.name and choice.get("finish_reason") != "length"
+                    and (text is None or isinstance(text, str) and not text.strip())):
+                raise _monitor.SchemaResponseError("empty_response")
             try:
                 value = _read_schema_response(text, choice.get("finish_reason"), schema_validator)
+                # Reject leaked thought markers even inside a valid JSON field.
+                if self.service != self.name and re.search(r"</?think>", json.dumps(value), re.I):
+                    raise _monitor.SchemaResponseError("json_schema_mismatch")
             except _monitor.SchemaResponseError as error:
                 if measure is not None:
                     from planning_measure import CURRENT
@@ -541,8 +565,9 @@ class LlamaCppProvider:
                     if state and state.model_calls:
                         state.model_calls[-1]["error"] = error.code
                 raise
-            thinking = reasoning_content
+            thinking = ""
         else:
+            reasoning_content = msg.get("reasoning_content") or ""
             raw_content = msg.get("content") or ""
             thinking = ""
             m = _LOCAL_THOUGHT_RE.search(raw_content)
@@ -553,10 +578,6 @@ class LlamaCppProvider:
             text = _strip_thought(raw_content)
             if not text and not msg.get("tool_calls") and reasoning_content:
                 text = reasoning_content
-
-        usage = data.get("usage") or {}
-        in_toks = usage.get("prompt_tokens", 0)
-        out_toks = usage.get("completion_tokens", 0)
 
         if expect_tools:
             tcs: list[ToolCall] = []

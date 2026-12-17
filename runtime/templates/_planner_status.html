@@ -1,0 +1,11 @@
+{% set planner_services = {
+  'gufo': 'UI_MONITOR_PLANNER_GUFO',
+  'llamacpp': 'UI_MONITOR_PLANNER_LLAMACPP',
+  'paused': 'UI_MONITOR_PLANNER_PAUSED',
+  'invalid': 'UI_MONITOR_PLANNER_INVALID'
+} %}
+{% if planner.planner_model|default('') and planner.planner_effort == 'low' %}
+{{ msg('UI_MONITOR_PLANNER_LOW', model=planner.planner_model, tokens=planner.planner_budget) }}
+{% elif planner.planner_service|default('') in planner_services %}
+{{ msg(planner_services[planner.planner_service]) }}
+{% endif %}

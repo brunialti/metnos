@@ -513,10 +513,13 @@ def snapshot(*, edit_family: str = "") -> dict[str, Any]:
     secret values.
     """
 
+    from llm_router import planner_service_info
+
     if edit_family not in UI_EDITABLE_FAMILIES:
         edit_family = ""
 
     return {
+        **planner_service_info(),
         "read_only": not bool(edit_family),
         "secrets_redacted": True,
         "families": [

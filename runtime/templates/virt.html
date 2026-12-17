@@ -110,6 +110,9 @@
     <p class="eyebrow">{{ msg("UI_SERVICES_EYEBROW") }}</p>
     <h1>{{ msg("UI_VIRT_TITLE") }}</h1>
     <p class="page-sub">{{ msg("UI_VIRT_LEAD") }}</p>
+    {% if snapshot.planner_service|default('') %}
+    <p class="page-sub"><strong>{% with planner=snapshot %}{% include '_planner_status.html' %}{% endwith %}</strong></p>
+    {% endif %}
   </div>
   <div class="virt-hero-actions">
     <a class="btn" href="/admin/virt">{{ msg("UI_VIRT_RELOAD") }}</a>

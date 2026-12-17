@@ -24,7 +24,11 @@
   <div class="kpi"><div class="kpi-label">{{ msg('UI_MONITOR_ACTIVE_MEDIAN') }}</div><div class="kpi-value">{{ m.duration(summary.active_p50_ms) }} <small>{{ msg('UI_MONITOR_SECONDS') }}</small></div><p class="monitor-kpi-note">{{ msg('UI_MONITOR_P95') }}: {{ m.duration(summary.active_p95_ms) }} {{ msg('UI_MONITOR_SECONDS') }}{% if view != 'models' %} · {{ msg('UI_MONITOR_WALL_MEDIAN') }}: {{ m.duration(summary.wall_p50_ms) }} {{ msg('UI_MONITOR_SECONDS') }}{% endif %}</p></div>
   {% endif %}
 </div>
-{% if view == 'models' %}<p class="monitor-note">{{ msg('UI_MONITOR_CALL_SPEED_HELP') }}</p>{% else %}
+{% if view == 'models' %}
+{% if monitor.planner_service|default('') %}
+<p class="monitor-note">{% with planner=monitor %}{% include '_planner_status.html' %}{% endwith %}</p>
+{% endif %}
+<p class="monitor-note">{{ msg('UI_MONITOR_CALL_SPEED_HELP') }}</p>{% else %}
 <div class="monitor-quality" aria-label="{{ msg('UI_MONITOR_DATA_QUALITY') }}">
   <span{% if summary.incomplete_requests %} class="warning"{% endif %}>{{ msg('UI_MONITOR_INCOMPLETE') }}: <strong>{{ m.number(summary.incomplete_requests) }}</strong></span>
   <span{% if summary.dropped_events %} class="warning"{% endif %}>{{ msg('UI_MONITOR_DROPPED_EVENTS') }}: <strong>{{ m.number(summary.dropped_events) }}</strong></span>

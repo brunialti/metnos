@@ -161,6 +161,38 @@ def observation_for(spec: Mapping[str, Any]) -> dict[str, Any]:
         return _public_observation(_CACHE.get(_discovery_key(provider, safe_endpoint)))
 
 
+def _server_model(endpoint: str, timeout_s: float) -> dict | None:
+    """A single served file and its alias come from the same observation."""
+    try:
+        props = _read_json(endpoint + "/props", timeout_s)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(props, Mapping):
+        return None
+    path = props.get("model_path")
+    alias = props.get("model_alias")
+    if not isinstance(path, str) or not path.lower().endswith(".gguf") or not isinstance(alias, str):
+        return None
+    model = _identity(path)
+    if (not model or not path.isprintable() or not alias or not alias.isprintable()
+            or any(c in path for c in ("?", "#", "://"))):
+        return None
+    return {"source": "model_props", "status": "observed", "identities": [model],
+            "alias_digest": hashlib.sha256(alias.encode("utf-8")).digest()}
+
+
+def model_for_alias(provider: str, endpoint: str, alias: str) -> str | None:
+    """Resolve this exact alias at this endpoint, without I/O or a historical relabel."""
+    if not alias or not alias.isprintable():
+        return None
+    with _LOCK:
+        row = _CACHE.get(_discovery_key(provider, endpoint))
+        if (row and row.get("alias_digest") == hashlib.sha256(alias.encode("utf-8")).digest()
+                and _public_observation(row)["status"] == "observed"):
+            return row["identities"][0]
+    return None
+
+
 def refresh_specs(
         specs: Iterable[Mapping[str, Any]], *, timeout_s: float = _DEFAULT_TIMEOUT_S,
 ) -> dict[str, int]:
@@ -182,13 +214,12 @@ def refresh_specs(
     for key, (_provider, endpoint, source, discover) in unique.items():
         now = time.time()
         try:
-            identities = _bounded_identities(
-                discover(endpoint, max(0.05, float(timeout_s))))
-            status = (
-                "observed" if len(identities) == 1
-                else "ambiguous" if identities else "empty"
-            )
-            row = {"status": status, "identities": identities, "source": source}
+            timeout = max(0.05, float(timeout_s))
+            row = _server_model(endpoint, timeout) if _provider == "llamacpp" else None
+            if row is None:
+                identities = _bounded_identities(discover(endpoint, timeout))
+                status = ("observed" if len(identities) == 1 else "ambiguous" if identities else "empty")
+                row = {"status": status, "identities": identities, "source": source}
             refreshed += 1
         except (OSError, TimeoutError, ValueError, json.JSONDecodeError,
                 urllib.error.URLError, urllib.error.HTTPError):
@@ -206,10 +237,13 @@ def refresh_specs(
 def configured_specs() -> list[dict[str, Any]]:
     """Resolve effective model specs from the same authorities as factories."""
 
-    from llm_router import FAST_LEVEL_ORDER, LLMRouter, TIER_ORDER, complete_tier_spec
+    from llm_router import (FAST_LEVEL_ORDER, LLMRouter, TIER_ORDER, complete_tier_spec,
+                            planner_observation_spec, planner_service_status)
     from virt import DEFAULT_EMBEDDERS, DEFAULT_VLM, tiers
 
     specs: list[dict[str, Any]] = []
+    if planner_service_status() in ("gufo", "paused"):
+        specs.append(planner_observation_spec())
     try:
         resolved = LLMRouter().tiers
         for role in TIER_ORDER:

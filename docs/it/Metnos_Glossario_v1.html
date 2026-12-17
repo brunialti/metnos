@@ -474,7 +474,10 @@ indipendente dal fornitore. Una questione ricorrente dell'architettura è
 <h3>interfaccia LLM (astrazione del fornitore) <span class="tag concept">schema</span></h3>
 <p>L'uso dei modelli linguistici passa per un'interfaccia comune, non per il
 client di un fornitore specifico. Lo stesso principio vale per embedding e
-altri servizi di intelligenza artificiale. La separazione ha tre scopi.</p>
+altri servizi di intelligenza artificiale. Per esempio, il
+<a href="architecture/grammar.html#cap8">pianificatore</a> può passare da
+Gufo a llama.cpp mantenendo lo stesso schema per il piano.
+La separazione ha tre scopi.</p>
 <ul style="margin-top:4px;">
 <li><strong>Libertà di scelta</strong>: cambiare modello &mdash; da un
 tier <code>frontier</code> commerciale a un modello locale, o viceversa &mdash; richiede una riga di

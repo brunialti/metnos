@@ -58,7 +58,7 @@ def normalize_call(raw: Mapping[str, Any]) -> dict[str, Any]:
     fields = (
         "call_id", "parent_call_id", "provider", "level", "workload",
         "physical_model_requested", "physical_model_reported", "binding_revision",
-        "kind", "origin_process", "error_code",
+        "kind", "origin_process", "error_code", "service", "fallback_reason",
     )
     reasons = _retained_reasons(raw, fields + ("started_at", "finished_at"))
     for name in fields:
@@ -91,6 +91,7 @@ def normalize_call(raw: Mapping[str, Any]) -> dict[str, Any]:
         "ok", "error", "timeout", "cancelled", "late",
     } else "unknown"
     result["attempt_no"] = count(raw.get("attempt_no"))
+    result["reasoning_tokens"] = count(raw.get("reasoning_tokens"))
     metrics = raw.get("metrics")
     result.update(normalize_metrics(metrics if isinstance(metrics, Mapping) else raw))
     return result

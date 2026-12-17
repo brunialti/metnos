@@ -168,7 +168,13 @@ If no argument is marked <code>added</code>, there is no revised proposal.</p>
 
 <h1 id="cap6">6. When the model retries</h1>
 
-<p>If the reply reaches the token limit, Metnos discards the plan even
+<p>Before returning a response to the planner, the router can retry
+the same request once on the base service. It does so if Gufo takes more
+than 40 seconds, returns an error, sends an empty reply or produces an
+invalid plan, including a truncated one. Only the validated result reaches
+the planner. No step runs during these attempts.</p>
+
+<p>If the base service reaches the token limit, Metnos discards the plan even
 when the JSON looks complete. It may retry once with the same messages
 and schema, only if it can raise the limit, up to 8,192 tokens. If the
 second reply is also truncated, the proposal ends without a plan.
@@ -183,8 +189,9 @@ or the arguments remain unchanged.</p>
 <li><code>json_invalid</code> means unreadable JSON or a duplicate key, even within <code>args</code>.</li>
 <li><code>json_schema_mismatch</code> means readable JSON that violates the schema, such as a step missing its arguments or naming an excluded tool.</li>
 </ul>
-<p>A format error stops the proposal. A timeout indicates that the service
-did not respond in time.</p>
+<p>Each call shows which service handled it. The details of the retry
+on the base service show why Metnos switched. The Monitor counts reasoning
+tokens and excludes the reasoning text.</p>
 
 <h1 id="cap8">8. The request to the model service</h1>
 
@@ -193,6 +200,10 @@ did not respond in time.</p>
 messages in <code>response_format.json_schema</code>. The common reader
 checks the reply and passes the validated object to the planner. A failed
 call never triggers an unconstrained text generation attempt.</p>
+<p>The schema name is <code>planner_grammar</code>. On Gufo the router
+asks Qwen4 for <code>low</code> reasoning and reserves an extra 512 tokens
+for it. The plan comes solely from <code>content</code>. Reasoning stays
+off on the base service.</p>
 
 <h1 id="cap9">9. Source files</h1>
 

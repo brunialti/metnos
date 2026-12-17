@@ -116,6 +116,9 @@ def _read(query, view, request_id=None):
         # i nomi dei modelli, senza sostituire stato o metriche della pagina.
         result["items"] = [adapt_request(row, result["charts"]["available_series"]) for row in page["items"]]
         if view == "models":
+            from llm_router import planner_service_info
+
+            result.update(planner_service_info())
             result["items"] = result["model_items"]
             for field in ("input_tokens", "output_tokens"):
                 result["summary"][field] = result["summary"][f"call_{field}"]

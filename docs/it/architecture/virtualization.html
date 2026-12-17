@@ -452,6 +452,20 @@ Il <a href="grammar.html#cap8">pianificatore</a> chiede il piano e le
 correzioni con uno schema JSON. La configurazione determina fornitore, modello
 e punto di accesso.</p>
 
+<p>Il router può scegliere il servizio locale per singolo lavoro.
+Per <code>planner.grammar</code> legge a ogni chiamata il file
+<code>planner-service</code> nella configurazione privata del servizio.
+Il valore <code>gufo</code> seleziona il servizio dedicato senza vincolo di
+slot. Il valore <code>llamacpp</code>, un file assente o illeggibile e
+un valore sconosciuto mantengono il servizio di base. La scelta si applica
+anche alle due correzioni. Gli altri lavori di <code>wise</code> mantengono
+la loro configurazione.</p>
+<p>Per i servizi compatibili con llama.cpp, la verifica periodica legge
+<code>/props</code>. Se la risposta del modello dichiara lo stesso alias
+osservato di recente sullo stesso servizio, il Monitor mostra il nome
+del file del modello senza il percorso. In caso di dubbio resta l’alias
+dichiarato nella risposta. La pagina non interroga il servizio.</p>
+
 <table>
 <thead><tr><th>Tier</th><th>Uso corrente</th><th>Perch&eacute;</th></tr></thead>
 <tbody>

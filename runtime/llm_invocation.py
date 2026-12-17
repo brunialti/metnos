@@ -75,6 +75,8 @@ def call_scope(*, provider, model=None, level=None, kind="chat", binding_revisio
     with _monitor_scope(provider=provider, model=model, level=level, kind=kind,
                         workload=workload_for_request(level),
                         binding_revision=binding_revision) as observation:
+        if observation is not None:
+            observation["service"] = provider
         mark_call_started()
         try:
             yield observation
@@ -103,7 +105,10 @@ def provider_call(provider):
             with call_scope(provider=provider, model=self.model, level=current_tier(),
                             kind="tools" if tools else "chat",
                             mode=getattr(self, "mode", None),
-                            binding_revision=getattr(self, "_monitor_binding_revision", None)):
+                            binding_revision=getattr(self, "_monitor_binding_revision", None)) as observation:
+                if observation is not None:
+                    observation.update(service=getattr(self, "service", provider),
+                                       fallback_reason=getattr(self, "fallback_reason", None))
                 return function(self, *args, **kwargs)
         return wrapped
     return decorate

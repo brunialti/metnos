@@ -169,7 +169,14 @@ alcun <code>added</code>, non produce una nuova proposta.</p>
 
 <h1 id="cap6">6. Quando il modello riprova</h1>
 
-<p>Se la risposta raggiunge il limite di token, Metnos scarta il piano
+<p>Prima di consegnare una risposta al pianificatore, il router può
+ripetere la stessa richiesta una volta sul servizio di base. Lo fa se Gufo
+non risponde entro 40 secondi, restituisce un errore, lascia la risposta
+vuota o produce un piano non valido, anche troncato. Solo il risultato
+verificato arriva al pianificatore. Nessun passo viene eseguito durante
+questi tentativi.</p>
+
+<p>Se la risposta del servizio di base raggiunge il limite di token, Metnos scarta il piano
 anche se il JSON sembra completo. Può riprovare una volta con gli stessi
 messaggi e lo stesso schema, solo se può alzare il limite, fino a 8.192
 token. Se anche il secondo piano è troncato, la proposta termina senza
@@ -184,8 +191,9 @@ rifiuto originario o manca la revisione degli argomenti.</p>
 <li><code>json_invalid</code> indica JSON illeggibile o una chiave ripetuta, anche dentro <code>args</code>.</li>
 <li><code>json_schema_mismatch</code> indica JSON leggibile che viola lo schema, ad esempio un passo senza argomenti o un nome escluso.</li>
 </ul>
-<p>Un errore di formato ferma la proposta. Un tempo di attesa scaduto
-indica invece un problema di risposta del servizio.</p>
+<p>Ogni chiamata indica il servizio usato. Il dettaglio del tentativo
+sul servizio di base indica la causa del ritorno. Il Monitor conta i token
+di ragionamento e ne esclude il testo.</p>
 
 <h1 id="cap8">8. La richiesta al servizio del modello</h1>
 
@@ -194,6 +202,10 @@ indica invece un problema di risposta del servizio.</p>
 messaggi, in <code>response_format.json_schema</code>. Il lettore comune
 controlla la risposta e passa al pianificatore l'oggetto già verificato.
 Un errore della chiamata non attiva una nuova generazione a testo libero.</p>
+<p>Il nome dello schema è <code>planner_grammar</code>. Su Gufo il
+router chiede a Qwen4 un ragionamento di livello <code>low</code> e
+riserva altri 512 token a questo scopo. Il piano proviene soltanto da
+<code>content</code>. Sul servizio di base il ragionamento rimane spento.</p>
 
 <h1 id="cap9">9. I riferimenti nel codice</h1>
 

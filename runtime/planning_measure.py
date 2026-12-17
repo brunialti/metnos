@@ -111,12 +111,13 @@ def _wait_for_slot(provider, own_slot) -> str:
 
 def _observable_response(provider, body, timeout, own_slot, call) -> dict:
     done = Event()
+    observer = provider.slot_observer or provider
     observed = "free"
 
     def watch():
         nonlocal observed
         while not done.wait(_SLOT_POLL_S):
-            observed = _other_slot(provider, own_slot)
+            observed = _other_slot(observer, own_slot)
             if observed != "free":
                 return
 
@@ -127,7 +128,7 @@ def _observable_response(provider, body, timeout, own_slot, call) -> dict:
     finally:
         done.set()
         worker.join()
-        call["other_slot"] = observed if observed != "free" else _other_slot(provider, own_slot)
+        call["other_slot"] = observed if observed != "free" else _other_slot(observer, own_slot)
 
 
 def _measured_completion(state, provider, payload, encode, timeout) -> dict:
@@ -136,11 +137,15 @@ def _measured_completion(state, provider, payload, encode, timeout) -> dict:
 
     body = encode({**payload, "cache_prompt": False})
     actual = json.loads(body)
-    own_slot = actual.get("id_slot")
+    # Check contention on the shared voice server even when generation
+    # runs on a separate server with no slot API.
+    observer = provider.slot_observer or provider
+    own_slot = observer.id_slot
     request = {"workload": workload_for_request(current_tier()) or "unknown", "request_sha256": sha256(body).hexdigest(),
-               "parts": _request_parts(actual), "cache_prompt": actual["cache_prompt"]}
+               "parts": _request_parts(actual), "cache_prompt": actual["cache_prompt"],
+               "service": provider.service, "fallback_reason": getattr(provider, "fallback_reason", None)}
     def send_attempt():
-        status = _wait_for_slot(provider, own_slot)
+        status = _wait_for_slot(observer, own_slot)
         call = {**request, "other_slot": status, "used": True}
         state.model_calls.append(call)
         try:
@@ -151,7 +156,11 @@ def _measured_completion(state, provider, payload, encode, timeout) -> dict:
         except (OSError, ValueError, HTTPException) as error:
             call["error"] = type(error).__name__
             raise
-        call["response_sha256"] = _response_digest(data)
+        try:
+            call["response_sha256"] = _response_digest(data)
+        except (AttributeError, TypeError) as error:
+            call["error"] = "invalid_completion"
+            raise ValueError("invalid_completion") from error
         return data, call, status
 
     data, call, initial_status = send_attempt()
